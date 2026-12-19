@@ -296,3 +296,33 @@ fn recover_an_older_version_after_two_direct_saves() -> Result<()> {
     assert_eq!(fs::read(copy)?, b"external change");
     Ok(())
 }
+
+#[test]
+fn crash_after_restore_swap_rebinds_the_retained_version() -> Result<()> {
+    let s = Session::new()?;
+    let item = s.item("04.mp3")?;
+    let original = fs::read(&item.track.path)?;
+    let result = save::run(
+        s.plan(std::slice::from_ref(&item))?,
+        &s.journal,
+        &s.cancel,
+        |_| {},
+    )?;
+    let latest = fs::read(&item.track.path)?;
+    let mut entry = Journal::open(&result.journal)?.records.remove(0);
+    entry.phase = Phase::Restoring;
+    let mut log = fs::OpenOptions::new().append(true).open(&result.journal)?;
+    writeln!(log, "{}", serde_json::to_string(&entry)?)?;
+    log.sync_all()?;
+    drop(log);
+    save::storage::exchange(&entry.source, entry.temporary.as_ref().unwrap())?;
+    // Simulate exit before the post-exchange journal entry was appended.
+    let mut j = Journal::open(&result.journal)?;
+    assert_eq!(j.records[0].phase, Phase::Restored);
+    assert_eq!(fs::read(&entry.source)?, original);
+    let recovered = j.extract(0, &s.output.join("Displaced.mp3"), &s.cancel)?;
+    assert_eq!(fs::read(recovered)?, latest);
+    j.cleanup(0)?;
+    assert_eq!(fs::read(&entry.source)?, original);
+    Ok(())
+}

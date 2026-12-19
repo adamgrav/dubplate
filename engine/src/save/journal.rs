@@ -254,7 +254,24 @@ impl Journal {
             }
         }
         for r in &mut records {
+            let previous = r.phase;
             r.phase = r.infer().unwrap_or(Phase::Conflict);
+            // An exchange can finish before its next journal record. Once
+            // infer has matched both inodes, bind the post-rename ctimes to
+            // their current roles. The old retained version changed sides.
+            if r.update
+                && let Some(tmp) = &r.temporary
+            {
+                if r.phase == Phase::Restored && previous == Phase::Restoring {
+                    r.retained = Some(Stamp::read(tmp)?);
+                    r.installed = Some(Stamp::read(&r.source)?);
+                    r.recovered = None;
+                } else if matches!(r.phase, Phase::Completed | Phase::Swapped)
+                    && r.retained.is_none()
+                {
+                    r.retained = Some(Stamp::read(tmp)?);
+                }
+            }
         }
         Ok(Self {
             path: path.to_path_buf(),

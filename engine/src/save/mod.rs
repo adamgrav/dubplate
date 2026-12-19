@@ -25,7 +25,11 @@ pub struct Report {
     pub error: Option<String>,
 }
 
+type StageFile =
+    fn(&media::Track, &crate::edit::Patch, &mut tempfile::NamedTempFile, &Cancel) -> Result<()>;
+
 fn perform(
+    stage: StageFile,
     step: &Step,
     index: usize,
     j: &mut Journal,
@@ -53,7 +57,7 @@ fn perform(
     staging.prepared = Some(Stamp::read(tmp.path())?);
     j.persist(index)?;
     report(&j.records[index]);
-    tag::prepare_into(t, &step.item.patch, &mut tmp, cancel)?;
+    stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
         storage::preserve(t, tmp.as_file())?;
     }
@@ -130,7 +134,16 @@ pub fn run(
     plan: Plan,
     base: &Path,
     cancel: &Cancel,
+    report: impl FnMut(&Record),
+) -> Result<Report> {
+    run_with_stage(plan, base, cancel, report, tag::prepare_into)
+}
+fn run_with_stage(
+    plan: Plan,
+    base: &Path,
+    cancel: &Cancel,
     mut report: impl FnMut(&Record),
+    stage: StageFile,
 ) -> Result<Report> {
     cancel.check()?;
     let mut j = Journal::create(base, &plan)?;
@@ -140,7 +153,7 @@ pub fn run(
         error: None,
     };
     for (index, step) in plan.steps.iter().enumerate() {
-        match perform(step, index, &mut j, cancel, &mut report)
+        match perform(stage, step, index, &mut j, cancel, &mut report)
             .with_context(|| step.item.track.title().to_string())
         {
             Ok(()) => result
@@ -161,4 +174,47 @@ pub fn run(
         }
     }
     Ok(result)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn short_write_enospc_drops_the_private_stage_and_stops_before_the_next_track() -> Result<()> {
+        let cancel = Cancel::default();
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let mut items = Vec::new();
+        for filename in ["01.flac", "02.flac"] {
+            let path = root.join(filename);
+            fs::copy(samples.join(filename), &path)?;
+            let track = media::read(&path, &cancel)?;
+            let mut patch = crate::edit::Patch::default();
+            patch.put(&track.tags, "TITLE", vec!["Retitle".into()])?;
+            items.push(Item { track, patch });
+        }
+        let plan = Plan::build(items.clone(), Mode::Update, &cancel)?;
+        let result = run_with_stage(
+            plan,
+            &root.join("operations"),
+            &cancel,
+            |_| {},
+            |_, _, tmp, _| {
+                tmp.write_all(&[1; 4096])?;
+                Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+            },
+        )?;
+        assert!(result.completed.is_empty());
+        assert!(result.error.is_some());
+        let j = Journal::open(&result.journal)?;
+        assert_eq!(j.records[0].phase, Phase::Failed);
+        assert!(storage::missing(j.records[0].temporary.as_ref().unwrap())?);
+        assert_eq!(j.records[1].phase, Phase::Pending);
+        for i in items {
+            i.track.stamp.check(&i.track.path)?;
+        }
+        Ok(())
+    }
 }
