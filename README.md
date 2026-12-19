@@ -1,20 +1,89 @@
 # Dubplate
 
-An offline audio workbench for inspecting recordings, editing album metadata
-and converting tracks on Apple Silicon Macs. Built with Rust and
-[Rune](https://github.com/anomalyco/rune).
+Inspect a recording, edit an album and make listening copies in one offline Mac app.
+Dubplate opens files directly from Finder. Browsing and analysis are silent. There
+is no library import, account, network lookup or telemetry.
 
-See the [roadmap](ROADMAP.md) for planned workflows and acceptance criteria.
+![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/compare.png)
 
-## Local development
+## Run it
 
-On an Apple Silicon Mac with macOS 14 or newer and Nix flakes enabled, run
-`nix develop -c just run`. The first run fetches build dependencies and
-generates the original *Tidal Studies* demo recordings. The initial comparison
-renders two versions of Breakwater, one with a 12 kHz low-pass filter.
+The current target is Apple Silicon with macOS 14 or newer. To build from source,
+install the Apple command line tools and Nix with flakes enabled. From the repository
+root, run
 
-Use `nix develop` or allow the included `.envrc` in direnv. In that shell,
-`just check` checks formatting, runs Clippy and tests, and builds the app.
-`just snapshot` renders the demo to `target/dubplate.png`. The development
-shell supplies FFmpeg and ffprobe. Regenerate the icon with
-`node scripts/icon.cjs` and the test media with `just fixtures`.
+```sh
+nix develop -c just bundle
+open target/Dubplate.app
+```
+
+The first build fetches dependencies and generates **Tidal Studies**, an original
+synthetic demo album. The locally signed app contains its own FFmpeg, ffprobe,
+runtime libraries and demo recordings. It runs without a Nix shell. This build
+is for local testing and has no Developer ID signature or notarization.
+
+## Try a track
+
+1. Open the demo with **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
+   A stays pinned while the selection drives B. Compare the energy above 12 kHz.
+   A cutoff alone cannot establish a recording’s source or encoding history.
+2. Drag on either plot to zoom both. Use **←** and **→** to pan, **⌘0** to fit
+   and **⇧⌘E** to export a labeled PNG. The FFT and Scale menus control detail,
+   channel, frequency range and color mapping.
+3. Press **Space** to listen. Click the waveform to seek, drag to loop and press
+   **⌘\\** to switch sources at the same time position. **Match** attenuates
+   the louder side once both full tracks have loudness measurements.
+4. Press **⌘1** to return to the split view. **⌘/** opens the offline shortcut guide.
+
+## Prepare an album
+
+Start with a disposable copy. Drop a folder or press **⌘O**. Enable subfolders in
+Settings if needed. **⌘F** filters the table, **⌘A** selects the visible rows
+and **⌘R** rereads the files. **⇧⌘O** reopens the most recent folder.
+
+- Set **Album artist** on the selection. Untouched mixed values retain individual
+  credits. Use the × beside a field to clear it across the selection. Separate
+  multiple artists, composers or genres with a semicolon and a space.
+- Double-click a cell or press **F2** to edit. Return advances to the next row.
+  **⌘C** and **⌘V** use visible editable columns in table order. In tabular
+  paste, an empty cell keeps its value and a single dash clears it.
+- Drop one JPEG or PNG to stage a front cover. In **Art**, choose the cover role
+  first to replace a back cover or booklet. Review the selection before applying.
+- Use **⌘J** to number each disc in table order, then preview a rename such as
+  `Disc {disc}/{track:02} - {title}`. The extension is automatic. **From name**
+  reads the same pattern from existing paths. Apply stages one undoable change.
+- **⌘Z** and **⇧⌘Z** undo and redo edits. **⇧⌘S** shows drafts across folders.
+
+## Save, recover or convert
+
+**⌘S** opens review. Check the files, fields, artwork and names before confirming.
+**Export copies** leaves originals and drafts in place. The demo only allows copies.
+On eligible local APFS files, **Update originals** replaces one verified file at
+a time and retains the old file beside it. An album can finish partially.
+
+Open **History & recovery** with **⇧⌘H** to inspect each result, restore a file
+or export a retained version to a new name. Leave hidden `.dubplate-*` files in
+place. Cleanup can permanently remove the retained versions. Keep a separate backup.
+
+**⌘E** opens conversion. For FLAC to Opus, choose **Opus**, review the default
+160 kbps VBR at 48 kHz, choose the metadata policy and destination, then start.
+Browse while the queue runs. Compare a finished file with its source or retry
+unfinished jobs. Conversion always creates new files.
+
+See [formats and verification](docs/formats.md) for supported tags, output
+presets and limitations. Preferences, recent paths, draft metadata, staged artwork
+and operation history live in `~/Library/Application Support/Dubplate/`.
+
+## Develop and contribute
+
+Enter `nix develop` or use the included `.envrc` with direnv. Run `just run`
+for a development window, `just check` for the workspace and `just simulate`
+for randomized interaction tests. The [testing guide](docs/testing.md) covers
+replay, visual checks, independent verification and profiling.
+
+The [Rust engine](engine/src) owns media, edits and file operations. The
+[desktop](desktop/src) uses [Rune](https://github.com/anomalyco/rune) throughout.
+Keep slow work off the UI thread, test changes with generated material, and
+include a focused regression test with a fix. Use Conventional Commits. Reproduce
+reports with synthetic files before sharing traces or screenshots. See the
+[roadmap](ROADMAP.md) for remaining release work.

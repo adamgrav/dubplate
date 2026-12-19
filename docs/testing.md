@@ -1,0 +1,110 @@
+# Testing Dubplate
+
+Run the following commands inside `nix develop` on an Apple Silicon Mac. Tests use
+the generated [Tidal Studies album](../fixtures/README.md) and disposable files.
+Use a writable local APFS volume for the recovery tests. Keep `samples/` reserved
+for the generator. The automated tests do not send sound to an output device.
+
+## Pick a check
+
+| Command | What it exercises |
+| --- | --- |
+| `just check` | Formatting, Clippy, unit and integration tests, engine properties, Rune interactions and the debug build |
+| `just test-ui` | Desktop interactions, including actual background jobs and filesystem operations |
+| `just simulate-regressions` | Two identical replays of each saved failure sequence |
+| `just simulate` | Ten trials per model using seed 41, with 24 actions per trial |
+| `just simulate-deep` | One hundred trials per seed and model, seeds 41 through 45 |
+| `just ui-gallery` | Rune renders and element trees in compact light and wide dark windows |
+| `just check-kid3` | An independent reader for the mixed-artist, two-disc export. Set `KID3_CLI` if `kid3-cli` is outside PATH. |
+| `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
+| `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
+
+Open `target/ui-gallery/index.html` to inspect the captures. The overlay marks
+the reserved macOS window controls. The script checks clearance, dimensions,
+control bounds and accessible names. Expand **Compare with previous** on changed
+views to see the last capture and the difference image. Black pixels are unchanged.
+A failed render leaves the previous gallery in place. Check clipping and keyboard
+focus manually. A tree with labels cannot establish VoiceOver usability.
+
+## Reproduce an interaction
+
+[Tear](https://github.com/anomalyco/tear) drives the same Rune controls as the
+desktop tests. Its host and property library are development dependencies. The
+runner builds the CLI from the locked checkout into `target/tear-cli/`.
+No global installation is needed.
+
+| Model | Checks |
+| --- | --- |
+| `selection` | Filtering, sort order, range anchors and active rows |
+| `edits` | Mixed album credits, clearing, repeated values and undo |
+| `batch` | Delayed previews, two-disc numbering and filename changes |
+| `timeline` | Unequal A/B durations, zoom, seeking, loops and silent transport |
+| `covers` | Image jobs completing after selection and page changes |
+| `scan` | Partial reads, reloads, cancellation and stale replies |
+| `conversion` | Preset changes, destination checks and stopping queued work |
+| `recovery` | Real temporary saves, renames, restore conflicts and cleanup |
+
+The host uses a private home and temporary directory. Controlled worker delivery
+makes ordering reproducible. The regular tests cover the concurrent workers,
+real codec processes and silent output callback separately.
+
+```sh
+just simulate batch --seeds 7..9 --runs 20 --max-steps 50
+just simulate timeline --runs 2 --record
+```
+
+On failure, run the printed `just simulate-replay` command with its model and
+`tpbt1_` token. To record a replay, run
+`just simulate MODEL --replay TOKEN --record` with the same values. Open the
+printed recording directory’s `index.html`. The most recent JSON result for
+each model is under `target/simulate-MODEL.json` and is replaced on the next run.
+
+For a new regression, save the minimized token and expected ordered actions in
+[regressions.json](../desktop/src/simulate/regressions.json). Fix the invariant,
+then run both replay and fresh trials. The runner rejects stale tokens, masked
+failures, different action sequences and incomplete runs.
+
+Engine properties use a separate replay format. To extend the normal run, use
+
+```sh
+PBT_SEED=125902 PBT_MAX_RUNS=2000 cargo test --locked -p dubplate-engine --test properties
+```
+
+For a single property, pass its printed `tpbt2_` token as `PBT_REPLAY` and
+select the test by name with `-- --exact`. Keep generated failure caches and
+recordings out of Git.
+
+## Profile a release build
+
+- `just bench` measures first rows and full discovery for 10,000 tiny mono WAVs,
+  480 headless scroll steps, selection and cancellation latency, and sampled
+  process memory during repeated A/B zooms. These are CPU timings and samples.
+- `just bench-window` opens a temporary window, reports first presentation,
+  idle process CPU time and resident memory, scrolls 10,000 synthetic rows and
+  closes itself. Keep it visible. Compare two runs on the same display.
+- `just bench-long` generates a two-hour FLAC under `target/bench/` and measures
+  the analyzer and rasterizer with `/usr/bin/time -l`. Its peak resident size
+  excludes the rest of the desktop and the decoder process.
+
+For an independent spectrum check, compare `01.flac` and `02.flac` with Spek
+using the left channel, a 2048-point Hann window and linear frequency.
+Look above 12 kHz in both tracks. For a numerical comparison the
+[profile example](../engine/examples/profile.rs) accepts an optional second
+argument containing 1600 time columns of 1024 little-endian float32 dB levels.
+It reports relative band maxima and dominant-bin offsets because the window
+normalization and time aggregation can differ.
+
+## Manual release checks
+
+1. Launch the bundle from outside the checkout on a Mac without Nix. Try Finder
+   **Open With**, file and folder drops, a narrow window, full screen, both
+   appearances and VoiceOver. Confirm the three window controls remain clear.
+2. On disposable album copies, mix credits across two discs, change a cover,
+   restart, rename, export and reopen in a second reader. Interrupt a save.
+   Inspect History and restore the retained files before testing cleanup.
+3. At a comfortable volume, play a quiet fixture alongside another app. Switch
+   outputs, disconnect and reconnect Bluetooth, then try sleep and wake.
+   Check for a clear stop and an explicit resume after an interruption. Verify
+   the app releases output on pause and quit, and leaves system settings alone.
+
+[Back to Dubplate](../README.md)

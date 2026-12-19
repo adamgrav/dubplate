@@ -1,0 +1,90 @@
+# Formats and verification
+
+## Opening and tagging
+
+Dubplate uses the first audio stream for inspection, listening and conversion.
+Files that can be decoded may still be read-only for tags. The Info panel and
+save review report format restrictions.
+
+| Container and codec | Tag editing | Limits |
+| --- | --- | --- |
+| FLAC | Vorbis comments and native picture blocks | A single comment block. Untouched comments retain their order, spelling and repeated values. |
+| Ogg Vorbis and Ogg Opus | Vorbis comments and embedded pictures | Single logical stream with supported header pages. Invalid checksums, chains and multiplexed streams stop a write. |
+| MP3 | ID3v2.3 and ID3v2.4 | Keeps the version. ID3v2.3 replacements take one value and a four-digit year. Older or flagged layouts and files with only secondary tags are protected. Tempo is a whole number. |
+| MPEG-4 AAC and ALAC | iTunes-style metadata | One track, unfragmented container. Track and disc values are numeric, so padding may disappear. One untyped cover role and whole-number tempo. |
+| WAV, AIFF, AIFC, ADTS AAC, WavPack, Monkey’s Audio | Read-only | Inspection depends on decoder support. A pure rename or plain copy can retain the complete original byte stream. |
+
+Use the **Fields** tab to see the text fields exposed by the reader. Untouched
+metadata such as ReplayGain, embedded cue sheets and private frames stays in the
+source format when tagging. Unsupported structures can cause review or verification
+to refuse a write. Do not expect every binary frame to appear as editable text.
+
+JPEG and PNG imports are limited to 32 MiB each, with separate decoded-image
+limits. Replacing a role replaces every picture of that role on the selection.
+Extract any pictures you want to keep first. M4A only accepts a front-cover edit.
+
+## Choosing an output
+
+| Preset | Output | Settings | Source metadata |
+| --- | --- | --- | --- |
+| Opus | `.opus` | 96–320 kbps VBR, 48 kHz | Tags and pictures |
+| MP3 | `.mp3` | V0, V2 or 128–320 kbps | Tags and pictures |
+| AAC | `.m4a` | 96–320 kbps | Tags and one cover |
+| Vorbis | `.ogg` | Quality 3–10 | Tags and pictures |
+| FLAC | `.flac` | 16 or 24 bit | Tags and pictures |
+| ALAC | `.m4a` | 16 or 24 bit | Tags and one cover |
+| WAV and AIFF | `.wav`, `.aiff` | Integer PCM, 16, 24 or 32 bit | Audio only |
+| AAC in ADTS | `.aac` | 96–320 kbps | Audio only |
+
+Settings are discrete presets. Lossy output accepts mono or stereo. Available
+rates depend on the encoder. Check the planned rate and bit depth in the queue.
+Converting a lossy source to a lossless format cannot recover discarded information.
+
+Conversion starts from the edited view of each track. **Tags + artwork** carries
+portable descriptive fields and supported pictures. M4A takes the front image
+or the first available picture. Other tagged presets accept one picture per role.
+**Tags only** omits pictures. **Audio only** omits all source metadata. An encoder
+may add its own identification.
+
+The queue lists skipped fields. Conversion omits source measurements such as
+ReplayGain, cue sheets and unrecognized fields. Use **Export copies** when you
+need to retain the original encoded audio and its native metadata.
+
+## What happens on disk
+
+1. Review checks source identity, format limits, destination paths, permissions
+   and available space. Collisions include duplicate names, case-only changes,
+   normalization aliases and rename cycles. New files require unused names.
+2. Dubplate stages each result beside its destination. For a tag edit it reopens
+   the file, checks tags, pictures and stream properties, and compares a digest of
+   the encoded audio packets with the source. A plain copy or rename compares all
+   bytes. It rechecks source identity before publication.
+3. For conversion, Dubplate checks the output codec, rate, channel count, requested
+   depth and decoded duration. For recognized lossless sources with a known depth
+   and lossless outputs at the same rate and at least that depth, it also compares
+   the decoded 32-bit integer PCM streams. Resampling and bit-depth reduction can
+   change samples.
+4. Direct updates require a writable local APFS volume and an owned, writable,
+   single-link file with ordinary permissions and flags. Dubplate copies filesystem
+   metadata and checks permissions, ownership, modification time and extended
+   attributes. It swaps in the staged version atomically and retains the original.
+   A rename needs a second filesystem operation. The journal tracks each step.
+
+Folder scans skip symbolic links and hidden children. Writes to network volumes
+are disabled. A mounted share can still involve network access by the OS when read.
+
+## Recovery
+
+- **Unsaved drafts** (⇧⌘S) lists staged changes. If a source changes, review the
+  draft separately before discarding it. A failed draft write keeps the window
+  open so you can retry or export your edits.
+- **History & recovery** (⇧⌘H) lists saves and copies, including incomplete
+  operations. After cancellation or a crash, check each file before trying again.
+  Restore the newest version first when several saves affect the same path.
+- If a name has been reused or a newer edit blocks restoration, **Export backup**
+  can recover a retained file to a new name. Verify the recovered file before
+  cleaning up. Cleanup does not undo a save.
+- Retained versions consume space on the same volume. Keep the originals, hidden
+  recovery files and operation journals together until the album is verified.
+
+[Back to Dubplate](../README.md)
