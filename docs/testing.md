@@ -82,7 +82,8 @@ recordings out of Git.
   process memory during repeated A/B zooms. These are CPU timings and samples.
 - `just bench-window` opens a temporary window, reports first presentation,
   idle process CPU time and resident memory, scrolls 10,000 synthetic rows and
-  closes itself. Keep it visible. Compare two runs on the same display.
+  closes itself. Compare externally timed 60 Hz updates with continuous scrolling
+  on Rune’s frame clock. Keep the window visible and use the same display.
 - `just bench-long` generates a two-hour FLAC under `target/bench/` and measures
   the analyzer and rasterizer with `/usr/bin/time -l`. Its peak resident size
   excludes the rest of the desktop and the decoder process.

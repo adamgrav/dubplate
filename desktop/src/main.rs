@@ -57,6 +57,8 @@ pub struct State {
     pub wake: Waker,
     pub drag_over: bool,
     pub layout: Layout,
+    #[cfg(feature = "window-bench")]
+    measure_scroll: Option<std::time::Instant>,
 
     pub started: bool,
     pub ephemeral: bool,
@@ -79,6 +81,8 @@ impl Default for State {
             wake: std::sync::Arc::new(|| {}),
             drag_over: false,
             layout: Layout::Split,
+            #[cfg(feature = "window-bench")]
+            measure_scroll: None,
             started: false,
             ephemeral: true,
         }
@@ -358,6 +362,10 @@ impl State {
         true
     }
     fn poll(&mut self, _now: f64, tx: &mut Tx) -> bool {
+        #[cfg(feature = "window-bench")]
+        if let Some(start) = self.measure_scroll {
+            window_bench::scroll(start, tx);
+        }
         let mut changed = false;
         let scanning = self.library.scan.is_some();
         let mut updates = Job::drain(&mut self.library.priority, 2);

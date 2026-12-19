@@ -23,6 +23,58 @@ fn sample(label: &str) {
     }
 }
 
+#[derive(Default)]
+struct Measurement {
+    draws: usize,
+    presentations: Vec<Instant>,
+    dispatch: Vec<f64>,
+}
+
+impl Measurement {
+    fn report(&mut self, label: &str) {
+        let Self {
+            draws,
+            mut presentations,
+            mut dispatch,
+        } = std::mem::take(self);
+        if !dispatch.is_empty() {
+            dispatch.sort_by(f64::total_cmp);
+            println!(
+                "{label} · {} requests received · delivery p95 {:.2} ms · max {:.2} ms",
+                dispatch.len(),
+                dispatch[dispatch.len() * 95 / 100],
+                dispatch.last().unwrap()
+            );
+        }
+        presentations.sort_unstable();
+        let mut gaps: Vec<_> = presentations
+            .windows(2)
+            .map(|w| (w[1] - w[0]).as_secs_f64() * 1000.)
+            .collect();
+        gaps.sort_by(f64::total_cmp);
+        if gaps.is_empty() {
+            println!("{label} · {draws} draws · No presentation clock available");
+        } else {
+            println!(
+                "{label} · {draws} draws · {} presentations · interval p50 {:.2} ms p95 {:.2} ms · {} gaps over 25 ms",
+                presentations.len(),
+                gaps[gaps.len() / 2],
+                gaps[gaps.len() * 95 / 100],
+                gaps.iter().filter(|v| **v > 25.).count()
+            );
+        }
+    }
+}
+
+// Continuous motion and a separately timed stream of input can produce
+// different presentation counts even at the same scrolling speed.
+pub fn scroll(start: Instant, tx: &mut rune::Tx) {
+    let rows = 240. + start.elapsed().as_secs_f32() * 60.;
+    tx.scroll_to_instant("viewport", 0., (rows * crate::ui::ROW_HEIGHT).round());
+    tx.wake_after(Duration::ZERO);
+    tx.instant();
+}
+
 pub fn run(start: Instant) {
     let app = crate::app().with_state(State::default());
     let control = app.handle();
@@ -30,7 +82,8 @@ pub fn run(start: Instant) {
     let mut rows = false;
     let mut loaded = false;
     let mut presented = false;
-    let times = Arc::new(Mutex::new(Vec::new()));
+    let times = Arc::new(Mutex::new(Measurement::default()));
+    let rendered = times.clone();
     let output = times.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_secs(2));
@@ -53,39 +106,38 @@ pub fn run(start: Instant) {
             tx.instant();
         });
         thread::sleep(Duration::from_millis(250));
-        times.lock().unwrap().clear();
+        *times.lock().unwrap() = Measurement::default();
         let scroll = Instant::now();
         for n in 1..=240 {
             let deadline = scroll + Duration::from_secs_f64(n as f64 / 60.);
             thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            let events = times.clone();
             control.update(move |_, tx| {
-                tx.scroll_to_instant("viewport", 0., n as f32 * 32.);
+                events
+                    .lock()
+                    .unwrap()
+                    .dispatch
+                    .push(deadline.elapsed().as_secs_f64() * 1000.);
+                tx.scroll_to_instant("viewport", 0., n as f32 * crate::ui::ROW_HEIGHT);
                 tx.instant();
             });
         }
         thread::sleep(Duration::from_millis(250));
-        let stamps = times.lock().unwrap();
-        let mut gaps: Vec<f64> = stamps
-            .windows(2)
-            .map(|w: &[Instant]| w[1].saturating_duration_since(w[0]).as_secs_f64() * 1000.)
-            .collect();
-        gaps.sort_by(f64::total_cmp);
-        if !gaps.is_empty() {
-            println!(
-                "{} presentations · 240 requests at 60 Hz · interval p50 {:.2} ms p95 {:.2} ms · {} gaps over 25 ms",
-                stamps.len(),
-                gaps[gaps.len() / 2],
-                gaps[gaps.len() * 95 / 100],
-                gaps.iter().filter(|v| **v > 25.).count()
-            );
-        } else {
-            println!("No presentation clock available");
-        }
-        drop(stamps);
+        times.lock().unwrap().report("External 60 Hz");
+        sample("After input");
+        control.update(|s, tx| {
+            s.measure_scroll = Some(Instant::now());
+            tx.wake_after(Duration::ZERO);
+        });
+        thread::sleep(Duration::from_millis(250));
+        *times.lock().unwrap() = Measurement::default();
+        thread::sleep(Duration::from_secs(4));
+        times.lock().unwrap().report("Continuous 4 s");
         sample("After scroll");
         control.quit();
     });
     app.on_frame_drawn(move |rt| {
+        rendered.lock().unwrap().draws += 1;
         if first {
             println!(
                 "First frame drawn {:.1} ms",
@@ -124,7 +176,7 @@ pub fn run(start: Instant) {
                 );
                 presented = true;
             }
-            output.lock().unwrap().push(at);
+            output.lock().unwrap().presentations.push(at);
         }
     })
     .run()
