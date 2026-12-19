@@ -601,6 +601,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
             .label(format!("Sort by {}", col.label()))
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.library.sort(col);
+                s.refresh();
                 tx.scroll_to_instant("viewport", 0., 0.);
             })
             .child(label(text, 11.5, 600., p.muted).w_full());
@@ -954,7 +955,7 @@ fn status(s: &State, p: Palette) -> El {
     }
     let busy = l.scan.is_some() || s.inspect.busy() || s.scope.busy();
     let message = if s.drag_over {
-        "Drop to open".into()
+        "Drop audio to open or an image to stage artwork".into()
     } else if l.scan.is_some() {
         format!("Reading tags   {}/{}", l.loaded, l.rows.len())
     } else if s.scope.export.is_some() {
@@ -1085,5 +1086,5 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             tx.instant();
         })
         .on_drop_hover_within(|s: &mut State, over, _| s.drag_over = over)
-        .on_drop_files(|s: &mut State, files, tx| s.open(files.to_vec(), false, tx))
+        .on_drop_files(|s: &mut State, files, tx| s.dropped(files, tx))
 }

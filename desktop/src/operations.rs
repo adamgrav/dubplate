@@ -114,7 +114,7 @@ pub struct Operations {
     pub error: Option<String>,
     pub message: String,
     pub writing: bool,
-    waiting_scan: bool,
+    waiting_inputs: bool,
     waiting_queue: bool,
     pub quit: bool,
     pub revision: u64,
@@ -141,7 +141,7 @@ impl Operations {
         self.message = "Stopping after the current file…".into();
     }
     fn reset(&mut self) {
-        self.waiting_scan = false;
+        self.waiting_inputs = false;
         self.waiting_queue = false;
         self.task = None;
         self.error = None;
@@ -260,7 +260,7 @@ impl State {
         self.poll_edits();
         self.transport.pause();
         self.ops.page = Page::Review;
-        let dirty = self.library.rows.iter().any(|r| r.edited.is_some());
+        let dirty = self.artwork.pending() || self.library.rows.iter().any(|r| r.edited.is_some());
         self.ops.direct = self.can_update() && dirty;
         self.ops.group = if dirty {
             Group::Edits
@@ -281,21 +281,27 @@ impl State {
         tx.blur();
         tx.instant();
     }
-    pub fn needs_scan(&self, group: Group) -> bool {
-        self.library.scan.is_some()
+    pub fn waiting_for(&self, group: Group) -> Option<&'static str> {
+        if self.artwork.pending() {
+            return Some("Waiting for artwork…");
+        }
+        (self.library.scan.is_some()
             && (group != Group::Selection
                 || self
                     .library
                     .selected
                     .iter()
-                    .any(|&i| self.library.rows[i].track.is_none()))
+                    .any(|&i| self.library.rows[i].track.is_none())))
+        .then_some("Waiting for the folder scan…")
     }
     pub fn items(&self, group: Group) -> Result<Vec<Item>> {
         ensure!(
             !self.editor.fields.iter().any(|f| f.error.is_some()),
             "Correct invalid tag values before continuing."
         );
-        ensure!(!self.needs_scan(group), "Waiting for the folder scan…");
+        if let Some(message) = self.waiting_for(group) {
+            bail!("{message}");
+        }
         if group == Group::Folder {
             ensure!(
                 !self.library.cancelled,
@@ -356,9 +362,9 @@ impl State {
                 return;
             }
         }
-        if self.needs_scan(self.ops.group) {
-            self.ops.waiting_scan = true;
-            self.ops.message = "Waiting for the folder scan…".into();
+        if let Some(message) = self.waiting_for(self.ops.group) {
+            self.ops.waiting_inputs = true;
+            self.ops.message = message.into();
             return;
         }
         let items = match self.items(self.ops.group) {
@@ -768,7 +774,7 @@ impl State {
         if self.ops.page == Page::Review
             && !self.ops.writing
             && (self.editor.revision != self.ops.revision
-                || self.ops.waiting_scan && !self.needs_scan(self.ops.group)
+                || self.ops.waiting_inputs && self.waiting_for(self.ops.group).is_none()
                 || self.ops.waiting_queue && !self.queue.running)
         {
             self.check_plan(tx);

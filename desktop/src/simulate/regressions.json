@@ -31,5 +31,16 @@
       "Zoom",
       "Compare"
     ]
+  },
+  {
+    "model": "covers",
+    "token": "tpbt1_VFBCVAEBzwHe8g3lK2cFAAIHAAAAAAAABwAAAAAABAgAAAAAAAUIAAAAAAABAgAAAAB9h4eX",
+    "steps": [
+      "SelectAll",
+      "DropFront",
+      "Sort",
+      "Review",
+      "Deliver"
+    ]
   }
 ]

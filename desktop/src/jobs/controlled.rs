@@ -10,6 +10,24 @@ thread_local! {
 pub struct Workers(PhantomData<Rc<()>>);
 
 impl Workers {
+    // Artwork jobs produce at most one result each and can run synchronously.
+    // Streaming workers must stay parked to avoid blocking on a full pipe.
+    pub fn deliver_art(&self) -> bool {
+        let task = QUEUE.with_borrow_mut(|q| {
+            let queue = q.as_mut()?;
+            let i = queue
+                .iter()
+                .position(|(lane, _)| matches!(lane, Lane::Artwork))?;
+            queue.remove(i)
+        });
+        if let Some((_, task)) = task {
+            task.dispatch();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn hold() -> Self {
         QUEUE.with_borrow_mut(|q| assert!(q.replace(VecDeque::new()).is_none()));
         Self(PhantomData)

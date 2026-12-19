@@ -99,6 +99,7 @@ impl State {
         self.transport = Default::default();
         self.exit_review(tx);
         self.queue.auto_compare = false;
+        self.artwork.cancel_imports();
         self.scope.conversion = None;
         self.started = true;
         self.inspect = Inspect::default();

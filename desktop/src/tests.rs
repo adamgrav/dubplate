@@ -246,7 +246,7 @@ fn artwork_add_export_resize_and_undo() {
     rt.resolve_file_dialog(Some(pic.clone())).unwrap();
     wait(&mut rt, |s| !s.artwork.busy());
     assert_eq!(rt.state.pictures().len(), 2);
-    assert_eq!(rt.state.artwork.preview.as_ref().unwrap().width, 640);
+    assert_eq!(rt.state.artwork.preview().unwrap().width, 640);
     let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("back.jpg");
     rt.click("extract-1");
@@ -258,7 +258,7 @@ fn artwork_add_export_resize_and_undo() {
     rt.frame(DT);
     rt.resolve_popup(Some("320")).unwrap();
     wait(&mut rt, |s| !s.artwork.busy());
-    assert_eq!(rt.state.artwork.preview.as_ref().unwrap().width, 320);
+    assert_eq!(rt.state.artwork.preview().unwrap().width, 320);
     rt.click("remove-art");
     rt.frame(DT);
     assert_eq!(rt.state.pictures().len(), 1);
@@ -1048,4 +1048,53 @@ fn retry_queue_keeps_verified_files_and_rechecks_late_collisions() {
     assert!(rt.presented("retry-queue").is_none());
     stamp.check(&first).unwrap();
     assert!(second.metadata().unwrap().len() > 1024);
+}
+
+#[test]
+fn image_drops_stage_the_selection_without_reopening_the_album() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    let at = Some((404., 320.));
+    let image = library::samples().join("cover.jpg");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    rt.drop_files(vec![image.clone(), image.clone()], at);
+    rt.frame(DT);
+    assert_eq!(rt.state.library.chosen().len(), 5);
+    assert!(rt.state.editor.history.pending().is_empty());
+    assert!(rt.state.status.contains("one JPEG"));
+    rt.drop_files(vec![image.clone()], at);
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert!(rt.state.library.demo);
+    assert_eq!(rt.state.editor.history.pending().len(), 5);
+    assert_eq!(rt.state.front().unwrap().width, 640);
+    rt.click("back");
+    rt.frame(DT);
+    assert!(rt.state.artwork.preview().is_none());
+    assert_eq!(rt.state.front().unwrap().width, 640);
+    rt.drop_files(vec![image.clone()], at);
+    wait(&mut rt, |s| !s.artwork.busy());
+    for e in rt.state.editor.history.pending().values() {
+        assert_eq!(e.patch.art.keys().copied().collect::<Vec<_>>(), [3, 4]);
+    }
+    rt.key(KeyEvent::from(Key::Command('z')));
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.front().unwrap().width, 640);
+    assert!(rt.state.artwork.preview().is_none());
+    rt.key(KeyEvent::from(Key::Command('z')));
+    rt.frame(DT);
+    assert!(rt.state.editor.history.pending().is_empty());
+    rt.drop_files(vec![image, library::samples().join("02.flac")], at);
+    wait(&mut rt, |s| {
+        s.library.scan.is_none() && s.library.loaded == 1
+    });
+    assert!(
+        rt.state
+            .library
+            .current()
+            .unwrap()
+            .path
+            .ends_with("02.flac")
+    );
+    assert!(rt.state.editor.history.pending().is_empty());
 }

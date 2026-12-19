@@ -320,27 +320,29 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
     let pic = pics.iter().find(|p| p.kind == kind);
     let side = width - 30.;
     let mut panel = el().size(side, side).radius(9.).fill(p.line).center();
-    if let Some(preview) = &art.preview {
+    if let Some(preview) = art.preview() {
         panel = panel
             .pixels_fit(&preview.pixels, rune::SurfaceFit::Fit)
             .clip_rounded(9.);
     } else {
-        let message = if let Some(error) = &art.error {
-            error.as_str()
+        let message = if let Some(error) = art.error() {
+            error
         } else if art.busy() {
             "Reading…"
         } else {
-            "Choose an image"
+            "Drop a JPEG or PNG here"
         };
         panel = panel.child(label(message, 12., 550., p.muted).shrink());
     }
     body = body.child(
         panel
             .key("image-well")
+            .label("Choose artwork")
+            .help("Choose an image or drop a JPEG or PNG onto the window")
             .cursor(Cursor::Pointer)
             .on_press(State::choose_image),
     );
-    if let Some(preview) = &art.preview
+    if let Some(preview) = art.preview()
         && let Some(pic) = pic
     {
         body = body.child(label(

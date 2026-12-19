@@ -1,5 +1,6 @@
 //! Tear drives the same Rune runtime as the interaction tests. A trial owns
 //! its window and holds background jobs until the model delivers work.
+mod covers;
 mod editor;
 mod selection;
 mod timeline;
@@ -94,6 +95,7 @@ fn serve() -> std::io::Result<()> {
     );
     tear_host::serve_tests(vec![
         test::<selection::Selection>(),
+        test::<covers::Covers>(),
         test::<editor::Editor>(),
         test::<timeline::Timeline>(),
     ])
@@ -114,7 +116,7 @@ fn samples() -> Vec<Track> {
 
 struct Window {
     rt: Runtime<State>,
-    _workers: Workers,
+    workers: Workers,
 }
 
 impl Window {
@@ -130,10 +132,7 @@ impl Window {
         }
         rt.state.refresh();
         rt.frame(DT);
-        Self {
-            rt,
-            _workers: workers,
-        }
+        Self { rt, workers }
     }
 
     fn tick(&mut self) {

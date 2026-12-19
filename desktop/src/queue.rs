@@ -47,7 +47,7 @@ pub struct Queue {
     pub finished: bool,
     pub auto_compare: bool,
     task: Option<Job<Event>>,
-    checked: Option<(Settings, Group, u64, bool)>,
+    checked: Option<(Settings, Group, u64, Option<&'static str>)>,
 }
 impl Queue {
     pub fn busy(&self) -> bool {
@@ -160,7 +160,7 @@ impl State {
             settings.clone(),
             group,
             self.editor.revision,
-            self.needs_scan(group),
+            self.waiting_for(group),
         );
         if self.queue.checked.as_ref() == Some(&key) {
             return false;
