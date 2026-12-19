@@ -1499,3 +1499,146 @@ fn accessibility_can_seek_and_adjust_volume_without_starting_audio() {
     rt.frame(DT);
     assert_eq!(rt.state.library.chosen(), [1]);
 }
+
+// Exercise the handoff between batch previews, drafts, review and the next
+// folder scan. The originals must stay unchanged, even after reopening copies.
+#[test]
+fn two_disc_paste_rename_restart_and_export() -> anyhow::Result<()> {
+    use dubplate_engine::art;
+    use std::fs;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let (source, output) = (root.join("Source"), root.join("Listening copies"));
+    fs::create_dir(&source)?;
+    fs::create_dir(&output)?;
+    let names = ["01.flac", "02.flac", "03.m4a", "04.mp3"];
+    for name in names {
+        fs::copy(library::samples().join(name), source.join(name))?;
+    }
+    let cover = art::embedded(&source.join(names[0]))?[0].resized(320)?;
+    let image = root.join("Cover.jpg");
+    fs::write(&image, &cover.data)?;
+    let open = || {
+        let mut rt = app()
+            .with_state(State {
+                ephemeral: false,
+                editor: editor::Editor::open_drafts(&root),
+                ..Default::default()
+            })
+            .headless_runtime((1120., 720.), Env::new(false, 1.));
+        rt.state.ops.base = Some(root.join("Operations"));
+        rt.frame(DT);
+        rt.drop_files(vec![source.clone()], Some((400., 300.)));
+        wait(&mut rt, |s| {
+            s.library.loaded == 4 && s.library.scan.is_none()
+        });
+        rt
+    };
+    let replace = |rt: &mut Runtime<State>, id: &str, text: &str| {
+        rt.click(id);
+        rt.key(KeyEvent::from(Key::Command('a')));
+        rt.key(KeyEvent::from(Key::Text(text.into())));
+        rt.frame(DT);
+        rt.frame(DT);
+    };
+    let choose = |rt: &mut Runtime<State>, mode: &str| {
+        rt.click("batch");
+        rt.frame(DT);
+        rt.click(mode);
+        rt.frame(DT);
+    };
+    let stage = |rt: &mut Runtime<State>| {
+        wait(rt, |s| !s.batch.busy());
+        assert_eq!(
+            rt.state.batch.changes.len(),
+            4,
+            "{:?} · {:?}",
+            rt.state.batch.error,
+            rt.state.batch.input.text
+        );
+        rt.click("stage-batch");
+        rt.frame(DT);
+        assert!(!rt.state.batch.active);
+    };
+
+    let mut rt = open();
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    choose(&mut rt, "tsv");
+    replace(&mut rt, "batch-key", "DISCNUMBER ARTIST");
+    rt.click("batch-input");
+    rt.paste("01\tRiver\r\n1\tTide\r\n2\tDelta\r\n02\tBay\r\n");
+    rt.frame(DT);
+    rt.frame(DT);
+    stage(&mut rt);
+    replace(&mut rt, "tag-ALBUMARTIST", "North Pier Collective");
+    rt.drop_files(vec![image], Some((400., 300.)));
+    wait(&mut rt, |s| !s.artwork.busy());
+    choose(&mut rt, "number");
+    stage(&mut rt);
+    choose(&mut rt, "rename");
+    replace(
+        &mut rt,
+        "batch-input",
+        "Disc {disc:01}/{track:02} - {title}",
+    );
+    stage(&mut rt);
+    let mut quit = rt.request_quit(rune::QuitReason::User);
+    if quit == rune::QuitResponse::Defer {
+        quit = finish_deferred_quit(&mut rt);
+    }
+    assert_eq!(quit, rune::QuitResponse::Quit);
+    drop(rt);
+
+    let mut rt = open();
+    assert_eq!(rt.state.editor.history.pending().len(), 4);
+    rt.key(KeyEvent::from(Key::Command('s')));
+    rt.frame(DT);
+    rt.click("copies");
+    rt.frame(DT);
+    rt.click("copy-folder");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(output.clone())).unwrap();
+    wait(&mut rt, |s| !s.ops.busy());
+    assert_eq!(rt.state.ops.count, 4);
+    assert!(
+        rt.state.ops.plan.as_ref().is_some_and(|p| !p.update),
+        "{:?}",
+        rt.state.ops.error
+    );
+    rt.click("write");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.error.is_none(), "{:?}", rt.state.ops.error);
+    assert_eq!(rt.state.editor.history.pending().len(), 4);
+
+    rt.click("done");
+    rt.frame(DT);
+    rt.click("settings");
+    rt.resolve_popup(Some("recursive")).unwrap();
+    rt.frame(DT);
+    rt.drop_files(vec![output.clone()], Some((400., 300.)));
+    rt.frame(DT);
+    wait(&mut rt, |s| s.library.scan.is_none());
+    assert_eq!(
+        rt.state.library.roots.as_slice(),
+        std::slice::from_ref(&output)
+    );
+    assert_eq!(rt.state.library.loaded, 4, "{}", rt.state.status);
+    for (i, row) in rt.state.library.rows.iter().enumerate() {
+        let t = row.track.as_ref().unwrap();
+        assert_eq!(t.get("ARTIST"), ["River", "Tide", "Delta", "Bay"][i]);
+        assert_eq!(t.get("ALBUMARTIST"), "North Pier Collective");
+        assert_eq!(t.get("TRACKTOTAL"), "2");
+        assert_eq!(t.get("TRACKNUMBER").parse::<usize>()?, i % 2 + 1);
+        let stem = format!("Disc {}/{:02} - {}", i / 2 + 1, i % 2 + 1, t.title());
+        let ext = names[i].split_once('.').unwrap().1;
+        assert_eq!(t.path, output.join(format!("{stem}.{ext}")));
+        assert_eq!(art::embedded(&t.path)?[0].data, cover.data);
+        assert_eq!(
+            fs::read(source.join(names[i]))?,
+            fs::read(library::samples().join(names[i]))?
+        );
+        assert!(!row.conflict && row.edited.is_none());
+    }
+    Ok(())
+}
