@@ -4,10 +4,10 @@ mod inspect;
 mod jobs;
 mod library;
 mod prefs;
+mod scope;
 #[cfg(test)]
 mod tests;
 mod ui;
-use dubplate_engine::analysis::Request;
 use inspect::Inspect;
 use jobs::Job;
 use library::{Found, Library};
@@ -15,12 +15,14 @@ use prefs::Settings;
 use rune::{
     App, AppSpec, FileDialogOptions, Key, KeyEvent, MenuItem, Shortcut, TextEdit, Tx, Waker,
 };
+use scope::Scope;
 use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
     pub prefs: Settings,
     pub inspect: Inspect,
+    pub scope: Scope,
     pub search: TextEdit,
     pub status: String,
     pub wake: Waker,
@@ -37,6 +39,7 @@ impl Default for State {
             library: Library::default(),
             prefs: Settings::default(),
             inspect: Inspect::default(),
+            scope: Scope::default(),
             search: TextEdit::new(""),
             status: String::new(),
             wake: std::sync::Arc::new(|| {}),
@@ -67,6 +70,8 @@ impl State {
         }
         self.started = true;
         self.inspect = Inspect::default();
+        self.scope.range = None;
+        self.scope.reference = None;
         self.search = TextEdit::new("");
         self.status.clear();
         if !demo && let Some(p) = paths.first() {
@@ -100,20 +105,31 @@ impl State {
         self.open(vec![library::samples()], true, tx);
     }
     fn analyze(&mut self) {
+        let request = self.scope.request(&self.prefs);
+        self.scope.pointer = None;
+        if let Some(r) = &mut self.scope.reference {
+            r.view.start(&r.track, request, &self.wake);
+        }
         if let Some(t) = self.library.track() {
-            let request = Request {
-                fft: self.prefs.fft,
-                channel: self.prefs.channel,
-                ..Request::default()
-            };
             self.inspect.start(t, request, &self.wake);
         } else {
             self.inspect = Inspect::default();
         }
+        self.align();
     }
     fn refresh(&mut self) {
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
-            self.analyze();
+            if self.scope.reference.is_none() {
+                self.scope.range = None;
+            }
+            self.scope.pointer = None;
+            if let Some(t) = self.library.track() {
+                self.inspect
+                    .start(t, self.scope.request(&self.prefs), &self.wake);
+            } else {
+                self.inspect = Inspect::default();
+            }
+            self.align();
         }
     }
     fn select(&mut self, i: usize, tx: &mut Tx) {
@@ -139,10 +155,17 @@ impl State {
         if self.library.scan.take().is_some() {
             self.status = "Scan cancelled. Reopen to finish reading tags.".into();
         }
+        self.scope.cancel();
         self.inspect.cancel();
     }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
+            Key::Command('=') | Key::Command('+') => self.zoom(0.5),
+            Key::Command('-') => self.zoom(2.),
+            Key::Command('0') => self.reset_scope(),
+            Key::Command('b') => self.compare(tx),
+            Key::Left if self.scope.range.is_some() => self.pan(-1.),
+            Key::Right if self.scope.range.is_some() => self.pan(1.),
             Key::Command('o') => self.choose(tx),
             Key::Command('f') => tx.focus("search", true),
             Key::Command('a') => self.library.select_all(),
@@ -212,7 +235,7 @@ impl State {
         if changed {
             self.refresh();
         }
-        changed |= self.inspect.poll(&self.prefs);
+        changed |= self.poll_scope();
         if changed {
             tx.instant();
         }
@@ -233,7 +256,7 @@ fn app() -> App<State> {
         setup: Some(|s: &mut State, wake| s.wake = wake),
         poll: Some(State::poll),
         on_key: Some(State::key),
-        scenes: &[("album", scene)],
+        scenes: &[("album", scene), ("compare", compare_scene)],
         ..AppSpec::new("Dubplate", (1280., 820.), State::boot, ui::view)
     };
     let app = App::new(spec)
@@ -244,6 +267,12 @@ fn app() -> App<State> {
             State::choose,
         ))
         .menu_item(menu("Open Demo Album", "demo", "mod+shift+d", State::demo))
+        .menu_item(menu(
+            "Export Spectrogram…",
+            "export-plot",
+            "mod+shift+e",
+            State::export_plot,
+        ))
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_close_request(|s, _| {
             s.persist();
@@ -288,5 +317,23 @@ fn scene(s: &mut State) {
     while s.inspect.busy() {
         s.inspect.poll(&s.prefs);
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn compare_scene(s: &mut State) {
+    scene(s);
+    s.prefs.theme = prefs::Theme::Light;
+    s.chart_only = true;
+    if let Some(track) = s.library.track().cloned() {
+        s.scope.reference = Some(scope::Reference {
+            track,
+            view: std::mem::take(&mut s.inspect),
+        });
+        s.library.select(1, false, false);
+        s.refresh();
+        while s.inspect.busy() {
+            s.poll_scope();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }

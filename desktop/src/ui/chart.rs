@@ -1,22 +1,74 @@
 use super::*;
-use dubplate_engine::analysis::FFT_SIZES;
+use crate::{State, inspect::Inspect};
+use dubplate_engine::{
+    analysis::{Channel, FFT_SIZES},
+    media::Track,
+};
 
 fn fft_menu(s: &mut State, tx: &mut Tx) {
-    let choices = FFT_SIZES
-        .iter()
-        .map(|n| (n.to_string(), format!("{n} samples")));
-    tx.popup_menu(
-        PopupMenu::picker(choices, &s.prefs.fft.to_string()),
-        "fft",
-        |s: &mut State, id, _| {
-            if let Some(n) = id.and_then(|v| v.parse().ok()) {
-                s.prefs.fft = n;
-                s.analyze();
-            }
-        },
-    );
+    let mut m = PopupMenu::new();
+    for &n in FFT_SIZES {
+        m = m.item(PopupItem::new(n.to_string(), format!("FFT  {n}")).checked(s.prefs.fft == n));
+    }
+    m = m.separator();
+    for ch in [
+        Channel::Max,
+        Channel::Left,
+        Channel::Right,
+        Channel::Mid,
+        Channel::Side,
+    ] {
+        let name = if ch == Channel::Max {
+            "All channels · maximum"
+        } else {
+            ch.name()
+        };
+        m = m.item(PopupItem::new(ch.name(), name).checked(s.prefs.channel == ch));
+    }
+    tx.popup_menu(m, "fft", |s: &mut State, pick, _| {
+        let Some(id) = pick else { return };
+        if let Ok(n) = id.parse() {
+            s.prefs.fft = n;
+        } else {
+            s.prefs.channel = match id {
+                "Left" => Channel::Left,
+                "Right" => Channel::Right,
+                "Side" => Channel::Side,
+                "Mid" => Channel::Mid,
+                _ => Channel::Max,
+            };
+        }
+        s.analyze();
+    });
 }
-
+fn scale_menu(s: &mut State, tx: &mut Tx) {
+    let a = s.prefs.scale;
+    let mut m = PopupMenu::new()
+        .item(PopupItem::new("log", "Logarithmic frequency").checked(a.logarithmic))
+        .separator();
+    for n in [0, 24000, 20000, 16000, 8000, 4000, 1000] {
+        let name = if n == 0 {
+            "Full frequency range".into()
+        } else {
+            format!("Up to {} kHz", n / 1000)
+        };
+        m = m.item(PopupItem::new(n.to_string(), name).checked(a.ceiling == n));
+    }
+    m = m.separator();
+    for n in [-60, -80, -96, -108, -120, -144] {
+        m = m.item(PopupItem::new(n.to_string(), format!("{n} to 0 dBFS")).checked(n == a.floor));
+    }
+    tx.popup_menu(m, "scale", |s: &mut State, id, _| {
+        let a = &mut s.prefs.scale;
+        match id {
+            Some("log") => a.logarithmic = !a.logarithmic,
+            Some(i) if i.starts_with('-') => a.floor = i.parse().unwrap_or(-108),
+            Some(i) => a.ceiling = i.parse().unwrap_or_default(),
+            None => return,
+        }
+        s.align();
+    })
+}
 fn metric(title: &str, v: String, p: Palette) -> El {
     col()
         .grow(1.)
@@ -25,97 +77,125 @@ fn metric(title: &str, v: String, p: Palette) -> El {
         .child(label(v, 13., 620., p.ink))
 }
 
-pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
-    let mut surface = col()
-        .key("spectrum")
+fn panel(
+    s: &State,
+    t: &Track,
+    inspect: &Inspect,
+    reference: bool,
+    width: f32,
+    compact: bool,
+) -> El {
+    let key = if reference { "graph-a" } else { "graph" };
+    let name = if reference {
+        format!("A    {}", t.title())
+    } else if s.scope.reference.is_some() {
+        format!("B    {}", t.title())
+    } else {
+        "Spectrogram".into()
+    };
+    let mut panel = col()
+        .key(format!("panel-{key}"))
         .w_full()
         .h(0.)
         .min_h(0.)
         .grow(1.)
-        .padding(17.)
-        .gap(11.);
-    let Some(t) = s.library.track() else {
-        return surface.center().child(label(
-            "Select an audio file to inspect",
-            14.,
-            500.,
-            p.muted,
-        ));
-    };
-    let title = col()
-        .w(0.)
-        .grow(1.)
-        .min_w(0.)
-        .gap(4.)
-        .child(label(t.title(), 19., 650., p.ink).w_full())
-        .child(label(t.format(), 12., 480., p.muted).w_full());
-    surface = surface.child(
-        row()
-            .w_full()
-            .gap(6.)
-            .items_center()
-            .child(title)
-            .child(button("fft", &format!("FFT  {}  ▾", s.prefs.fft), p).on_press(fft_menu)),
-    );
-    if let Some(msg) = &s.inspect.error {
-        return surface
-            .child(text(msg.clone()).w_full().wrap().color(p.muted))
-            .child(button("retry", "Retry", p).on_press(State::analyze));
+        .radius(10.)
+        .padding(if compact { 9. } else { 13. })
+        .gap(if compact { 5. } else { 7. })
+        .fill(c(0x191922));
+    let lighter = c(0xc9cad3);
+    if let Some(msg) = &inspect.error {
+        return panel
+            .center()
+            .child(label(msg, 12., 500., lighter).w_full())
+            .child(button("retry", "Retry", Palette::new(true)).on_press(State::analyze));
     }
-    let Some(plot) = s.inspect.plot.as_ref() else {
-        return surface.child(
-            el().w_full()
-                .grow(1.)
-                .center()
-                .radius(9.)
-                .fill(c(0x191922))
-                .child(label("Reading audio…", 13., 480., c(0xc9cad3))),
-        );
+    let Some(plot) = inspect.plot.as_ref() else {
+        return panel.center().child(label(
+            format!("{name}    /    Reading audio…"),
+            13.,
+            480.,
+            lighter,
+        ));
     };
     let spectrum = &plot.spectrum;
     let axis = plot.axis;
     let mut yaxis = col().h_full().w(38.);
     let mut ticks = row().w_full().pl(46.);
-    for i in 0..=6 {
+    let count = if compact { 2 } else { 6 };
+    for i in 0..=count {
         if i > 0 {
             yaxis = yaxis.child(spacer());
-            ticks = ticks.child(spacer());
         }
-        let hz = axis.freq(1. - i as f64 / 6.);
-        let name = if hz < 1000. {
+        let hz = axis.freq(1. - i as f64 / count as f64);
+        let y = if hz < 1000. {
             format!("{hz:.0}")
         } else {
             format!("{}k", (hz / 100.).round() / 10.)
         };
-        yaxis = yaxis.child(label(name, 10.5, 500., c(0xc3c3cf)));
-        ticks = ticks.child(label(
-            library::time(spectrum.request.start + axis.length * i as f64 / 6.),
-            10.5,
-            500.,
-            c(0xc3c3cf),
-        ));
+        yaxis = yaxis.child(label(y, 10.5, 500., lighter));
     }
-    let graph = el()
-        .key("graph")
+    let count = if width < 580. { 4 } else { 6 };
+    for i in 0..=count {
+        if i > 0 {
+            ticks = ticks.child(spacer());
+        }
+        let at = spectrum.request.start + axis.length * i as f64 / count as f64;
+        let x = if axis.length < 15. {
+            format!("{at:.2}s")
+        } else {
+            library::time(at)
+        };
+        ticks = ticks.child(label(x, 10.5, 500., lighter));
+    }
+    let mut graph = el()
+        .key(key)
+        .label("Spectrogram. Drag horizontally to zoom. Double click to reset.")
         .w(0.)
         .grow(1.)
         .min_w(0.)
         .h_full()
         .pixels(&plot.image)
         .cursor(Cursor::Crosshair)
-        .on_pointer_move_local(|s: &mut State, e, _| s.inspect.hover = Some((e.x / e.w, e.y / e.h)))
+        .on_pointer_move_local(|s: &mut State, e, tx| {
+            s.scope.pointer = Some(((e.x / e.w).clamp(0., 1.), (e.y / e.h).clamp(0., 1.)));
+            tx.instant();
+        })
         .on_hover_change(|s: &mut State, on, _| {
             if !on {
-                s.inspect.hover = None
+                s.scope.pointer = None
             }
-        });
-    let readout = if let Some((x, y)) = s.inspect.hover {
+        })
+        .on_drag(State::chart_drag);
+    let graph_width = (width - if compact { 98. } else { 106. }).max(1.);
+    if let Some((x, w)) = s.scope.drag {
+        graph = graph.child(
+            el().absolute(x * graph_width, 0.)
+                .w(w * graph_width)
+                .h_full()
+                .fill(Color::WHITE.alpha(0.18))
+                .border(1., Color::WHITE.alpha(0.62)),
+        );
+    }
+    let readout = if let Some((x, y)) = s.scope.pointer {
         let at = spectrum.request.start + axis.length * x as f64;
         let hz = axis.freq(1. - y as f64);
         let db = spectrum
             .level(at, hz)
-            .map(|d| format!("{d:.1} dBFS"))
+            .map(|d| {
+                if d <= -150. {
+                    "≤ −150 dBFS".into()
+                } else {
+                    format!("{d:.1} dBFS")
+                }
+            })
             .unwrap_or_else(|| "Unmeasured".into());
+        graph = graph.child(
+            el().absolute(x * graph_width, 0.)
+                .w(1.)
+                .h_full()
+                .fill(Color::WHITE.alpha(0.62)),
+        );
         format!("{at:.2} s    ·    {hz:.0} Hz    ·    {db}")
     } else if !spectrum.complete {
         format!(
@@ -125,24 +205,29 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
     } else if spectrum.short {
         "Duration mismatch".into()
     } else {
-        format!("Hann    /    {} to 0 dBFS", axis.scale.floor)
+        format!(
+            "{}   /   {}   /   {} to 0 dBFS",
+            spectrum.request.channel.name(),
+            if axis.scale.logarithmic {
+                "Log Hz"
+            } else {
+                "Linear Hz"
+            },
+            axis.scale.floor
+        )
     };
-    let panel = col()
-        .w_full()
-        .h(0.)
-        .min_h(0.)
-        .grow(1.)
-        .radius(10.)
-        .padding(14.)
-        .gap(8.)
-        .fill(c(0x191922))
+    panel = panel
         .child(
             row()
                 .w_full()
                 .items_center()
-                .child(label("Spectrogram", 12., 560., c(0xffffff)))
-                .child(spacer())
-                .child(label(readout, 11., 480., c(0xcccdd5))),
+                .child(
+                    label(name, 12., 560., Color::WHITE)
+                        .w(0.)
+                        .min_w(0.)
+                        .grow(1.),
+                )
+                .child(label(readout, 11., 480., lighter)),
         )
         .child(
             row()
@@ -153,16 +238,110 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
                 .gap(8.)
                 .child(yaxis)
                 .child(graph),
-        )
-        .child(ticks);
-    surface = surface
-        .child(panel)
-        .child(el().w_full().h(36.).pixels(&plot.wave));
-    let db = |v: Option<f64>, unit: &str| {
-        v.map(|d| format!("{d:.1} {unit}"))
-            .unwrap_or_else(|| "—".into())
+        );
+    if !compact || !reference {
+        panel = panel.child(ticks);
+    }
+    panel
+}
+pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
+    let compact = height < 390.;
+    let mut surface = col()
+        .key("spectrum")
+        .w_full()
+        .h(0.)
+        .min_h(0.)
+        .grow(1.)
+        .px(16.)
+        .py(if compact { 9. } else { 15. })
+        .gap(if compact { 7. } else { 10. });
+    let Some(t) = s.library.track() else {
+        let msg = s
+            .library
+            .current()
+            .and_then(|r| r.error.clone())
+            .unwrap_or_else(|| "Select an audio file to inspect".into());
+        return surface
+            .center()
+            .child(text(msg).w_full().wrap().color(p.muted));
     };
+    let linked = s.scope.reference.is_some();
+    let mut title = row().key("graph-tools").w_full().items_center().gap(4.);
+    if width > 590. || s.scope.range.is_none() {
+        title = title.child(
+            col()
+                .w(0.)
+                .min_w(0.)
+                .grow(1.)
+                .gap(3.)
+                .child(
+                    label(t.title(), if compact { 16. } else { 18. }, 650., p.ink)
+                        .w_full()
+                        .help(t.title()),
+                )
+                .child(label(t.format(), 11.5, 480., p.muted).w_full()),
+        );
+    }
+    if s.scope.range.is_some() {
+        title = title
+            .child(symbol("pan-left", "Earlier  ←", &LEFT, p).on_press(|s: &mut State| s.pan(-1.)))
+            .child(
+                button("reset", "Fit", p)
+                    .help("Fit full track · ⌘0")
+                    .on_press(State::reset_scope),
+            )
+            .child(symbol("pan-right", "Later  →", &RIGHT, p).on_press(|s: &mut State| s.pan(1.)));
+    } else if width > 640. {
+        title = title.child(
+            symbol("zoom-in", "Zoom in · ⌘+  or drag over the plot", &ZOOM, p)
+                .on_press(|s: &mut State| s.zoom(0.5)),
+        );
+    }
+    title = title
+        .child(
+            button("compare", if linked { "Exit A/B" } else { "A/B" }, p)
+                .help("Pin a reference and compare tracks · ⌘B")
+                .on_press(State::compare),
+        )
+        .child(
+            button("fft", &format!("FFT {}  ▾", s.prefs.fft), p)
+                .help("FFT size and channel")
+                .on_press(fft_menu),
+        )
+        .child(
+            button("scale", "Scale  ▾", p)
+                .help("Frequency scale and dynamic range")
+                .on_press(scale_menu),
+        )
+        .child(symbol("png", "Export spectrogram · ⇧⌘E", &EXPORT, p).on_press(State::export_plot));
+    surface = surface.child(title);
+    let small = linked && height < 615. || height < 315.;
+    if let Some(r) = &s.scope.reference {
+        surface = surface.child(panel(s, &r.track, &r.view, true, width, small));
+    }
+    surface = surface.child(panel(s, t, &s.inspect, false, width, small));
+    let Some(plot) = &s.inspect.plot else {
+        return surface;
+    };
+    let spectrum = &plot.spectrum;
+    if !linked && !compact {
+        surface = surface.child(el().key("waveform").w_full().h(34.).pixels(&plot.wave));
+    }
+    let db = |v: Option<f64>, unit: &str| {
+        v.map(|d| {
+            if d.is_finite() {
+                format!("{d:.1} {unit}")
+            } else {
+                format!("−∞ {unit}")
+            }
+        })
+        .unwrap_or_else(|| "—".into())
+    };
+    if compact && linked {
+        return surface;
+    }
     let mut metrics = row()
+        .key("meters")
         .w_full()
         .items_center()
         .child(metric(
@@ -170,11 +349,29 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
             db(Some(spectrum.peak_db() as f64), "dBFS"),
             p,
         ))
-        .child(metric("Full scale", spectrum.hits.to_string(), p))
-        .child(metric("Loudness", db(spectrum.lufs, "LUFS"), p))
-        .child(metric("True peak", db(spectrum.true_peak_db, "dBTP"), p));
-    if width > 570. {
-        metrics = metrics.child(metric("Above 16 kHz", db(spectrum.high_db, "dB"), p));
+        .child(
+            metric("Full scale", spectrum.hits.to_string(), p)
+                .help("Samples reaching 16-bit full scale across all channels"),
+        );
+    if s.scope.range.is_none() {
+        metrics = metrics
+            .child(metric("Loudness", db(spectrum.lufs, "LUFS"), p))
+            .child(metric("True peak", db(spectrum.true_peak_db, "dBTP"), p));
+        if width > 710. {
+            metrics = metrics.child(metric("Range", db(spectrum.lra, "LU"), p));
+        }
+    }
+    if width > 830. || s.scope.range.is_some() {
+        metrics = metrics.child(
+            metric("Quiet", format!("{:.2} s", spectrum.silence), p)
+                .help("Time with all samples below −90 dBFS"),
+        );
+    }
+    if width > 560. || s.scope.range.is_some() {
+        metrics = metrics.child(
+            metric("Above 16 kHz", db(spectrum.high_db, "dB"), p)
+                .help("Energy relative to the selected channel’s full spectrum"),
+        );
     }
     surface.child(metrics)
 }

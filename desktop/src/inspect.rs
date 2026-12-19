@@ -28,6 +28,16 @@ pub struct Plot {
     pub axis: Axis,
 }
 impl Plot {
+    pub fn align(&mut self, axis: Axis) {
+        if self.axis != axis {
+            self.image = Pixels::from_rgba(
+                COLUMNS as u32,
+                ROWS as u32,
+                raster::render(&self.spectrum, axis),
+            );
+            self.axis = axis;
+        }
+    }
     fn new(s: Arc<Spectrum>, settings: &Settings, other: Option<&Spectrum>) -> Self {
         let axis = Axis::from_spectra(settings.scale, &s, other);
         Self {
@@ -53,27 +63,45 @@ pub struct Inspect {
     pub path: Option<PathBuf>,
     pub cover: Option<Cover>,
     pub plot: Option<Plot>,
+    overview: Option<Plot>,
     pub error: Option<String>,
     task: Option<Job<Update>>,
-    pub hover: Option<(f32, f32)>,
 }
 impl Inspect {
     pub fn busy(&self) -> bool {
         self.task.is_some()
     }
     pub fn start(&mut self, t: &Track, request: Request, wake: &Waker) {
-        let artwork = self.path.as_ref() != Some(&t.path);
+        let new_track = self.path.as_ref() != Some(&t.path);
+        let artwork = new_track || self.cover.is_none();
+        if new_track {
+            self.overview = None;
+        } else if let Some(p) = self.plot.take()
+            && p.spectrum.complete
+            && p.spectrum.request.length.is_none()
+        {
+            self.overview = Some(p);
+        }
         if artwork {
             self.cover = None
         }
         self.plot = None;
-        self.hover = None;
+
         self.error = None;
         self.path = Some(t.path.clone());
         let track = t.clone();
         let mut request = request;
         if t.channels == 1 && request.channel != Channel::Left {
             request.channel = Channel::Max;
+        }
+        if self
+            .overview
+            .as_ref()
+            .is_some_and(|p| p.spectrum.request == request)
+        {
+            self.task = None;
+            self.plot = self.overview.take();
+            return;
         }
         self.task = Some(Job::launch(crate::jobs::Lane::Inspect, wake, move |out| {
             if artwork

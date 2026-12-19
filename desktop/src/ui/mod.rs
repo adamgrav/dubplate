@@ -668,12 +668,14 @@ fn status(s: &State, p: Palette) -> El {
     if l.failed > 0 {
         bar = bar.child(label(format!("{} skipped", l.failed), 11.5, 600., p.accent));
     }
-    let busy = l.scan.is_some() || s.inspect.busy();
+    let busy = l.scan.is_some() || s.inspect.busy() || s.scope.busy();
     let message = if s.drag_over {
         "Drop to open".into()
     } else if l.scan.is_some() {
         format!("Reading tags   {}/{}", l.loaded, l.rows.len())
-    } else if s.inspect.busy() {
+    } else if s.scope.export.is_some() {
+        "Writing PNG…".into()
+    } else if s.inspect.busy() || s.scope.busy() {
         "Analyzing…".into()
     } else if !s.status.is_empty() {
         s.status.clone()
@@ -740,7 +742,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     }
     if !s.table_only {
-        center = center.child(chart::view(s, p, width));
+        center = center.child(chart::view(
+            s,
+            p,
+            width,
+            h - 93.
+                - if s.chart_only {
+                    0.
+                } else {
+                    s.prefs.list_height.clamp(102., (h - 420.).max(102.)) + 6.
+                },
+        ));
     }
     body = body.child(center);
     if right > 0. {

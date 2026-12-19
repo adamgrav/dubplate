@@ -83,3 +83,57 @@ fn virtual_table_reaches_last_row() {
     assert_eq!(rt.state.library.active, Some(9999));
     assert!(rt.find("track-9999").is_some());
 }
+
+#[test]
+fn compare_zoom_axis_and_export() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("compare");
+    loaded(&mut rt);
+    let p = rt.state.scope.reference.as_ref().unwrap();
+    assert!(p.track.path.ends_with("01.flac"));
+    assert!(rt.state.library.track().unwrap().path.ends_with("02.flac"));
+    assert_eq!(
+        p.view.plot.as_ref().unwrap().axis,
+        rt.state.inspect.plot.as_ref().unwrap().axis
+    );
+    let [x, y, w, h] = rt.presented("graph").unwrap().0;
+    assert!(h > 60., "graph height {h}");
+    let y = y + h / 2.;
+    rt.pointer_move(x + w * 0.25, y);
+    rt.frame(DT);
+    assert!(rt.state.scope.pointer.is_some());
+    rt.pointer_down(x + w * 0.25, y);
+    rt.pointer_move(x + w * 0.5, y);
+    rt.pointer_up(x + w * 0.5, y);
+    wait(&mut rt, |s| !s.inspect.busy() && !s.scope.busy());
+    let (a, t) = rt.state.scope.range.unwrap();
+    assert!(a > 9. && a < 10. && (t - a).abs() < 0.1);
+    rt.click("pan-right");
+    rt.frame(DT);
+    assert!(rt.state.scope.range.unwrap().0 > a);
+    rt.click("reset");
+    rt.frame(DT);
+    assert!(rt.state.scope.range.is_none());
+    rt.click("scale");
+    rt.frame(DT);
+    rt.resolve_popup(Some("log")).unwrap();
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .inspect
+            .plot
+            .as_ref()
+            .unwrap()
+            .axis
+            .scale
+            .logarithmic
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("chart.png");
+    rt.click("png");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    wait(&mut rt, |s| !s.scope.busy());
+    assert!(path.exists(), "{}", rt.state.status);
+}
