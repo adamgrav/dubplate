@@ -108,7 +108,14 @@ fn panel(
         return panel
             .center()
             .child(label(msg, 12., 500., lighter).w_full())
-            .child(button("retry", "Retry", Palette::new(true)).on_press(State::analyze));
+            .child(
+                button(
+                    if reference { "retry-a" } else { "retry" },
+                    "Retry",
+                    Palette::new(true),
+                )
+                .on_press(State::analyze),
+            );
     }
     let Some(plot) = inspect.plot.as_ref() else {
         return panel.center().child(label(
@@ -121,32 +128,49 @@ fn panel(
     let spectrum = &plot.spectrum;
     let axis = plot.axis;
     let mut yaxis = col().h_full().w(38.);
-    let mut ticks = row().w_full().pl(46.);
+    let mut ticks = el().w(0.).grow(1.).h(13.);
     let count = if compact { 2 } else { 6 };
     for i in 0..=count {
-        if i > 0 {
-            yaxis = yaxis.child(spacer());
-        }
         let hz = axis.freq(1. - i as f64 / count as f64);
         let y = if hz < 1000. {
             format!("{hz:.0}")
         } else {
             format!("{}k", (hz / 100.).round() / 10.)
         };
-        yaxis = yaxis.child(label(y, 10.5, 500., lighter));
+        yaxis = yaxis.child(
+            label(y, 10.5, 500., lighter)
+                .absolute_frac(0., i as f32 / count as f32)
+                .mt(-6.5),
+        );
     }
-    let count = if width < 580. { 4 } else { 6 };
+    let count = if width < 630. && spectrum.request.start >= 1000. {
+        3
+    } else if width < 580. {
+        4
+    } else {
+        6
+    };
     for i in 0..=count {
-        if i > 0 {
-            ticks = ticks.child(spacer());
-        }
         let at = spectrum.request.start + axis.length * i as f64 / count as f64;
         let x = if axis.length < 15. {
             format!("{at:.2}s")
         } else {
             library::time(at)
         };
-        ticks = ticks.child(label(x, 10.5, 500., lighter));
+        let tick = label(x, 10.5, 500., lighter).key(format!("{key}-tick-{i}"));
+        ticks = ticks.child(if i == 0 {
+            tick.absolute(0., 0.)
+        } else if i == count {
+            tick.pin(None, Some(0.), Some(0.), None)
+        } else {
+            row()
+                .absolute_frac(i as f32 / count as f32, 0.)
+                .w(80.)
+                .ml(-40.)
+                .h(13.)
+                .center()
+                .child(tick)
+        });
     }
     let mut graph = el()
         .key(key)
@@ -167,11 +191,10 @@ fn panel(
             }
         })
         .on_drag(State::chart_drag);
-    let graph_width = (width - if compact { 98. } else { 106. }).max(1.);
     let at = (s.transport.position - spectrum.request.start) / axis.length;
     if s.transport.position > 0. && (0.0..1.0).contains(&at) {
         graph = graph.child(
-            el().absolute(at as f32 * graph_width, 0.)
+            el().absolute_frac(at as f32, 0.)
                 .w(1.5)
                 .h_full()
                 .fill(c(0xffbb60)),
@@ -179,9 +202,7 @@ fn panel(
     }
     if let Some((x, w)) = s.scope.drag {
         graph = graph.child(
-            el().absolute(x * graph_width, 0.)
-                .w(w * graph_width)
-                .h_full()
+            el().pin_frac(Some(x), Some(0.), Some(1. - x - w), Some(0.))
                 .fill(Color::WHITE.alpha(0.18))
                 .border(1., Color::WHITE.alpha(0.62)),
         );
@@ -200,10 +221,18 @@ fn panel(
             })
             .unwrap_or_else(|| "Unmeasured".into());
         graph = graph.child(
-            el().absolute(x * graph_width, 0.)
+            el().key(format!("{key}-time"))
+                .absolute_frac(x, 0.)
                 .w(1.)
                 .h_full()
                 .fill(Color::WHITE.alpha(0.62)),
+        );
+        graph = graph.child(
+            el().key(format!("{key}-frequency"))
+                .absolute_frac(0., y)
+                .h(1.)
+                .w_full()
+                .fill(Color::WHITE.alpha(0.54)),
         );
         format!("{at:.2} s    ·    {hz:.0} Hz    ·    {db}")
     } else if !spectrum.complete {
@@ -215,16 +244,40 @@ fn panel(
         "Duration mismatch".into()
     } else {
         format!(
-            "{}   /   {}   /   {} to 0 dBFS",
+            "{}   /   {}",
             spectrum.request.channel.name(),
             if axis.scale.logarithmic {
                 "Log Hz"
             } else {
                 "Linear Hz"
-            },
-            axis.scale.floor
+            }
         )
     };
+    let mut legend = row()
+        .gap(6.)
+        .items_center()
+        .child(label(readout, 11., 480., lighter));
+    if s.scope.pointer.is_none() || width >= 660. {
+        let stops = std::array::from_fn::<_, 10, _>(|i| {
+            let at = i as f32 / 9.;
+            let [r, g, b, _] = dubplate_engine::raster::ramp(at);
+            (at, c(u32::from_be_bytes([0, r, g, b])))
+        });
+        legend = legend
+            .child(label(
+                format!("    {}", axis.scale.floor),
+                11.,
+                500.,
+                lighter,
+            ))
+            .child(
+                el().key(format!("{key}-legend"))
+                    .size(if width < 580. { 40. } else { 72. }, 7.)
+                    .radius(2.)
+                    .linear_gradient(std::f32::consts::FRAC_PI_2, stops),
+            )
+            .child(label("0 dBFS", 11., 500., lighter));
+    }
     panel = panel
         .child(
             row()
@@ -236,7 +289,8 @@ fn panel(
                         .min_w(0.)
                         .grow(1.),
                 )
-                .child(label(readout, 11., 480., lighter)),
+                .mb(3.)
+                .child(legend),
         )
         .child(
             row()
@@ -249,7 +303,7 @@ fn panel(
                 .child(graph),
         );
     if !compact || !reference {
-        panel = panel.child(ticks);
+        panel = panel.child(row().h(13.).w_full().pl(46.).child(ticks));
     }
     panel
 }

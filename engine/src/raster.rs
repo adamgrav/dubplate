@@ -50,6 +50,12 @@ impl Axis {
 }
 
 pub(crate) fn colour(v: u8, floor: i16) -> [u8; 4] {
+    let low = floor.clamp(-144, -18) as f32;
+    ramp((v as f32 * 0.625 - 150. - low) / -low)
+}
+
+/// Shared amplitude ramp. Zero is the chosen noise floor, one is 0 dBFS.
+pub fn ramp(fraction: f32) -> [u8; 4] {
     const STOPS: [[u8; 3]; 10] = [
         [8, 11, 27],
         [24, 24, 66],
@@ -62,8 +68,7 @@ pub(crate) fn colour(v: u8, floor: i16) -> [u8; 4] {
         [255, 239, 160],
         [255, 253, 232],
     ];
-    let low = floor.clamp(-144, -18) as f32;
-    let x = ((v as f32 * 0.625 - 150. - low) / -low).clamp(0., 1.) * 9.;
+    let x = fraction.clamp(0., 1.) * 9.;
     let i = (x as usize).min(8);
     let mut out = [255; 4];
     for (j, p) in out[..3].iter_mut().enumerate() {
@@ -141,4 +146,17 @@ pub fn waveform(s: &Spectrum) -> Vec<u8> {
         }
     }
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legend_matches_decibel_mapping() {
+        for floor in [-60, -80, -96, -108, -120, -144] {
+            assert_eq!(colour(0, floor), ramp(0.));
+            assert_eq!(colour(240, floor), ramp(1.));
+            assert_eq!(colour(192, floor), ramp(1. - 30. / -floor as f32));
+        }
+    }
 }

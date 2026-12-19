@@ -110,8 +110,7 @@ impl Canvas {
         );
         self.text(&title, 42., y + 922., 24., 1350.);
         for dx in 0..300u32 {
-            let value = (240. * dx as f32 / 299.) as u8;
-            let col = raster::colour(value, -144);
+            let col = raster::ramp(dx as f32 / 299.);
             for j in 0..14 {
                 self.image.put_pixel(1422 + dx, top + 909 + j, Rgba(col))
             }

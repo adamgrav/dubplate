@@ -103,6 +103,21 @@ fn compare_zoom_axis_and_export() {
     rt.pointer_move(x + w * 0.25, y);
     rt.frame(DT);
     assert!(rt.state.scope.pointer.is_some());
+    for graph in ["graph", "graph-a"] {
+        let [gx, gy, gw, gh] = rt.presented(graph).unwrap().0;
+        // The split layout shares a single time axis beneath B.
+        if graph == "graph" {
+            let [mid, _, tw, _] = rt.presented(&format!("{graph}-tick-3")).unwrap().0;
+            assert!(
+                tw > 12. && (mid + tw / 2. - gx - gw / 2.).abs() <= 1.,
+                "time label width {tw} at {mid}"
+            );
+        }
+        let [tick, _, _, _] = rt.presented(&format!("{graph}-time")).unwrap().0;
+        let [_, freq, _, _] = rt.presented(&format!("{graph}-frequency")).unwrap().0;
+        assert!((tick - gx - gw * 0.25).abs() <= 1.);
+        assert!((freq - gy - gh * 0.5).abs() <= 1.);
+    }
     rt.pointer_down(x + w * 0.25, y);
     rt.pointer_move(x + w * 0.5, y);
     rt.pointer_up(x + w * 0.5, y);
