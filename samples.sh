@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p target samples
 work=$(mktemp -d target/album.XXXXXX)
+trap 'rm -rf -- "$work"' EXIT
 rustc -O fixtures/synth.rs -o "$work/synth"
 rustc -O fixtures/cover.rs -o "$work/cover"
 "$work/cover" | ffmpeg -v error -nostdin -f rawvideo -pix_fmt rgb24 -s 640x640 -i - \

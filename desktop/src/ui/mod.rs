@@ -317,19 +317,6 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
                 "{} × {} · {} embedded",
                 cover.width, cover.height, cover.count
             ));
-        if lib.demo
-            && s.inspect
-                .cover
-                .as_ref()
-                .is_some_and(|c| std::ptr::eq(c, cover))
-        {
-            art = art.child(
-                col()
-                    .absolute(11., 14.)
-                    .child(label("TIDAL", size * 0.115, 800., c(0x152f34)))
-                    .child(label("STUDIES", size * 0.115, 800., c(0x152f34))),
-            );
-        }
     } else {
         art = art.center().child(icon(&DISC, 50.).color(p.muted));
     }
@@ -349,6 +336,7 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
         .gap(8.)
         .child(
             art.key("sidebar-cover")
+                .label("Edit album artwork")
                 .cursor(Cursor::Pointer)
                 .help("Edit artwork")
                 .on_press(|s: &mut State| {

@@ -5,7 +5,7 @@ fixtures:
     bash samples.sh
 
 ensure-fixtures:
-    @if [ ! -s samples/05.flac ] || [ ! -s samples/01.flac ] || [ ! -s samples/02.flac ] || [ fixtures/cover.rs -nt samples/05.flac ] || [ fixtures/synth.rs -nt samples/05.flac ] || [ samples.sh -nt samples/05.flac ]; then bash samples.sh; fi
+    @if [ ! -s samples/cover.jpg ] || [ ! -s samples/03.m4a ] || [ ! -s samples/04.mp3 ] || [ ! -s samples/05.flac ] || [ ! -s samples/01.flac ] || [ ! -s samples/02.flac ] || [ fixtures/cover.rs -nt samples/05.flac ] || [ fixtures/synth.rs -nt samples/05.flac ] || [ samples.sh -nt samples/05.flac ]; then bash samples.sh; fi
 
 run: ensure-fixtures
     cargo run --locked -p dubplate-desktop
@@ -21,6 +21,7 @@ lint:
     rustfmt --edition 2024 --check fixtures/*.rs
     nixfmt --check flake.nix media-tools.nix
     bash -n scripts/release.sh
+    bash -n samples.sh
     node --check scripts/bundle.cjs
     /usr/bin/plutil -lint scripts/Info.plist
     cargo clippy --locked --workspace --all-targets -- -D warnings
