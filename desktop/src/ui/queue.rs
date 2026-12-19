@@ -351,6 +351,23 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 .scroll(ScrollSpec::default())
                 .child(list),
         );
+    } else if let Some(reason) = &q.error {
+        surface = surface.child(
+            col().w_full().grow(1.).center().child(
+                col()
+                    .key("queue-problem")
+                    .w(560.)
+                    .gap(10.)
+                    .child(label("Check conversion settings", 16., 600., p.ink))
+                    .child(
+                        text(reason.clone())
+                            .w_full()
+                            .wrap()
+                            .color(p.muted)
+                            .font(TextStyle::new(14., 450.)),
+                    ),
+            ),
+        );
     } else {
         surface = surface.child(col().w_full().grow(1.).center().child(label(
             if q.busy() {
@@ -385,7 +402,11 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     } else {
         inactive("start-queue", "Convert", p)
     };
-    let msg = q.error.clone().unwrap_or_else(|| q.summary());
+    let msg = if q.tasks().is_empty() && q.error.is_some() {
+        "No files queued".to_owned()
+    } else {
+        q.error.clone().unwrap_or_else(|| q.summary())
+    };
     surface.child(line(p)).child(
         row()
             .w_full()

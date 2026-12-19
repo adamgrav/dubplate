@@ -19,6 +19,7 @@ const fixtures = {
     drafts: ["draft-scroll", "open-draft-0", "discard-draft-0"],
     retry: ["draft-warning", "draft-stay", "draft-retry", "draft-abandon"],
     convert: ["format", "quality", "pattern", "job-0", "destination"],
+    collision: ["queue-problem", "pattern", "format", "destination"],
     history: ["history", "back"],
     help: ["help-scroll", "guide"],
     empty: ["window", "open"],

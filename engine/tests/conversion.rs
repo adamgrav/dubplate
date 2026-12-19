@@ -70,6 +70,34 @@ fn all_presets() -> Result<()> {
             assert_eq!(art::embedded(&path)?.len(), 1, "{format:?}");
         }
         assert!(convert::convert(&plan, &plan.tasks[0], &cancel, |_| {}).is_err());
+        // Feed each result through the same input path a later session uses.
+        // This exercises PCM and raw AAC inputs as well as tagged sources.
+        let mut next = Settings::default();
+        if format == Format::Opus {
+            next.switch(Format::Flac);
+        }
+        next.template = format!("reopened/{format:?}/{{filename}}");
+        let source = Item {
+            track: out,
+            patch: Patch::default(),
+        };
+        let converted = Plan::build(vec![source.clone()], root, next, &cancel)?;
+        let second = convert::convert(&converted, &converted.tasks[0], &cancel, |_| {})
+            .with_context(|| format!("using {format:?} as input"))?;
+        let inspected = media::read(&second, &cancel)?;
+        assert_eq!(
+            inspected.codec,
+            if format == Format::Opus {
+                "FLAC"
+            } else {
+                "Opus"
+            }
+        );
+        if format.tags() {
+            assert_eq!(inspected.tags["ARTIST"], ["Artist", "Other"]);
+            assert_eq!(art::embedded(&second)?.len(), 1);
+        }
+        source.track.stamp.check(&path)?;
         item.track.stamp.check(&item.track.path)?;
     }
     assert!(errors.is_empty(), "{errors:#?}");
@@ -145,6 +173,63 @@ fn preview_and_transfer_agree_on_fractional_tempo_and_unpaired_totals() -> Resul
         assert_eq!(out.get("BPM"), if keep_tempo { "129.75" } else { "" });
         assert_eq!(out.get("TRACKTOTAL"), if keep_total { "12" } else { "" });
         assert!(out.get("TRACKNUMBER").is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_catches_bitrate_limits_before_the_encoder_clamps_or_rejects_them() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let cancel = Cancel::default();
+    let source = item(root)?;
+    for (format, rate, bad, good) in [
+        (Format::Opus, 48000, 320, 256),
+        (Format::Aac, 44100, 320, 256),
+        (Format::Adts, 32000, 256, 192),
+        (Format::Mp3, 22050, 192, 128),
+        (Format::Mp3, 11025, 128, 2),
+    ] {
+        let path = root.join(format!("mono-{rate}.wav"));
+        let mut cmd = tools::command("ffmpeg");
+        tools::input(&mut cmd, &source.track.path)?;
+        cmd.args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            &rate.to_string(),
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&path);
+        tools::output(&mut cmd, &cancel, 1024)?;
+        let mono = Item {
+            track: media::read(&path, &cancel)?,
+            patch: Patch::default(),
+        };
+        let mut s = Settings::default();
+        s.switch(format);
+        s.quality = bad;
+        let both = vec![source.clone(), mono.clone()];
+        let err = convert::preview(both.clone(), &s, &cancel).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("mono-") && message.contains("kbps"),
+            "{message}"
+        );
+        assert!(Plan::build(both, root, s.clone(), &cancel).is_err());
+        s.quality = good;
+        let plan = Plan::build(vec![mono], root, s, &cancel)?;
+        let output = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+        let p = media::probe(&output, &cancel)?;
+        assert_eq!(p.audio().channels, 1);
+        assert_eq!(p.rate(), rate);
+        if format == Format::Mp3 && good >= 128 {
+            assert_eq!(p.audio().bit_rate.as_deref(), Some("128000"));
+        }
     }
     Ok(())
 }

@@ -237,6 +237,34 @@ impl Settings {
             t.channels <= 2 || self.format.lossless(),
             "Choose a lossless preset for multichannel audio"
         );
+        // These are limits of the encoders used by our presets. libmp3lame
+        // and native AAC can silently cap a request that exceeds the limit.
+        let kbps = u32::from(self.quality);
+        match self.format {
+            Format::Opus if t.channels == 1 => {
+                ensure!(kbps <= 256, "Mono Opus supports up to 256 kbps")
+            }
+            Format::Mp3 if self.quality > 9 => {
+                let max = match rate {
+                    ..=12000 => 64,
+                    12001..=24000 => 160,
+                    _ => 320,
+                };
+                ensure!(
+                    kbps <= max,
+                    "MP3 at {rate} Hz supports up to {max} kbps. Choose VBR or a higher sample rate."
+                );
+            }
+            Format::Aac | Format::Adts => {
+                // At most 6144 bits per channel per 1024-sample AAC frame.
+                let max = 6 * rate * u32::from(t.channels) / 1000;
+                ensure!(
+                    kbps <= max,
+                    "AAC at {rate} Hz supports up to {max} kbps for this track. Choose a lower bitrate or a higher sample rate."
+                );
+            }
+            _ => {}
+        }
         let bits = if self.format.lossless() {
             match self.quality {
                 0 if (1..=16).contains(&t.bits) => 16,
@@ -334,7 +362,13 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
     for item in items {
         cancel.check()?;
         let t = item.patch.preview(&item.track);
-        let (rate, bits) = settings.resolved(&t)?;
+        let (rate, bits) = settings.resolved(&t).with_context(|| {
+            t.path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })?;
         let target = pattern.render(&t, settings.format.extension())?;
         ensure!(
             names.insert(edit::collision_key(&target)),
@@ -654,6 +688,19 @@ fn verify(temp: &Path, task: &Task, settings: &Settings, cancel: &Cancel) -> Res
         probe.rate() == task.rate && probe.audio().channels == t.channels,
         "Channel count or sample rate changed"
     );
+    if settings.format == Format::Mp3 && settings.quality > 9 {
+        let expected = u32::from(settings.quality) * 1000;
+        ensure!(
+            probe
+                .audio()
+                .bit_rate
+                .as_deref()
+                .and_then(|v| v.parse::<u32>().ok())
+                == Some(expected),
+            "Encoded MP3 did not match the requested {} kbps",
+            settings.quality
+        );
+    }
     if task.bits > 0 {
         ensure!(
             probe.depth() == task.bits,

@@ -15,6 +15,7 @@ pub const ALL: &[Scene] = &[
     ("drafts", drafts),
     ("retry", retry),
     ("convert", convert),
+    ("collision", collision),
     ("history", history),
     ("help", help),
     ("empty", empty),
@@ -161,6 +162,23 @@ fn convert(s: &mut State) {
         !s.queue.busy()
     });
     assert_eq!(s.queue.tasks().len(), 5);
+}
+
+fn collision(s: &mut State) {
+    convert(s);
+    s.queue.pattern = TextEdit::new("{album}");
+    let mut tx = rune::Tx::default();
+    wait(|| {
+        s.poll_queue(&mut tx);
+        !s.queue.busy()
+    });
+    assert!(
+        s.queue
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Duplicate"))
+    );
+    assert!(s.queue.tasks().is_empty());
 }
 
 fn history(s: &mut State) {

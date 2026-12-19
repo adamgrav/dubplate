@@ -1354,3 +1354,38 @@ fn leaving_an_inline_edit_restores_the_inspector_and_another_keyboard_edit() {
     }
     assert!(rt.state.layout == Layout::Spectrum);
 }
+
+#[test]
+fn preview_explains_mono_limits_and_rechecks_when_quality_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mono.wav");
+    std::fs::write(&source, silent_wav()).unwrap();
+    let mut rt = app().headless_runtime((970., 660.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![source.clone()], Some((400., 280.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.scan.is_none()
+    });
+    rt.click("convert-button");
+    wait(&mut rt, |s| !s.queue.busy());
+    rt.click("quality");
+    rt.frame(DT);
+    rt.resolve_popup(Some("320")).unwrap();
+    wait(&mut rt, |s| !s.queue.busy() && s.queue.error.is_some());
+    let msg = rt.state.queue.error.as_ref().unwrap();
+    assert!(
+        msg.contains("256 kbps") && msg.contains("mono.wav"),
+        "{msg}"
+    );
+    assert!(rt.find("queue-problem").is_some());
+    assert!(rt.state.queue.tasks().is_empty());
+    rt.click("quality");
+    rt.frame(DT);
+    rt.resolve_popup(Some("256")).unwrap();
+    wait(&mut rt, |s| !s.queue.busy() && !s.queue.tasks().is_empty());
+    assert!(rt.find("queue-problem").is_none());
+    assert!(rt.state.queue.error.is_none());
+    assert_eq!(rt.state.queue.tasks()[0].target.to_str(), Some("mono.opus"));
+    assert_eq!(std::fs::read(source).unwrap(), silent_wav());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
