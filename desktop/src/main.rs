@@ -250,6 +250,7 @@ impl State {
             Key::Command('o') => self.choose(tx),
             Key::Command('r') => self.reload(tx),
             Key::Command('f') => tx.focus("search", true),
+            Key::Command('c') => self.copy_table(tx),
             Key::Command('a') => {
                 self.library.select_all();
                 self.refresh();

@@ -896,3 +896,55 @@ fn guide_preserves_the_working_album() {
     assert_eq!(rt.state.ops.page, operations::Page::Library);
     assert_eq!(rt.state.library.active, Some(2));
 }
+
+#[test]
+fn copy_and_context_menu_use_edited_rows_and_preserve_selection() {
+    let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods::SHIFT,
+    });
+    rt.frame(DT);
+    rt.paste("8\tThe sea; part one\tNorth Pier; West\n9\tReturn\tHarbor");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.rows[0].shown().unwrap().tags["TITLE"],
+        ["The sea; part one"]
+    );
+    rt.key(KeyEvent::from(Key::Command('c')));
+    rt.frame(DT);
+    let copied = rt.take_copy_request().unwrap();
+    assert_eq!(
+        copied.content().text(),
+        "8\tThe sea; part one\tNorth Pier; West\n9\tReturn\tHarbor\n"
+    );
+    let press = |rt: &mut Runtime<State>, n| {
+        let [x, y, w, h] = rt.presented(&format!("cell-{n}-TITLE")).unwrap().0;
+        rt.secondary_down(x + w / 2., y + h / 2.);
+        rt.secondary_up(x + w / 2., y + h / 2.);
+        rt.frame(DT);
+    };
+    press(&mut rt, 0);
+    rt.resolve_popup(Some("copy")).unwrap();
+    rt.frame(DT);
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        copied.content().text()
+    );
+    assert_eq!(rt.state.library.chosen(), [0, 1]);
+    press(&mut rt, 2);
+    rt.resolve_popup(Some("batch")).unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.library.chosen(), [2]);
+    assert!(rt.state.batch.active);
+    rt.state.set_field("TITLE", vec!["-".into()]);
+    rt.key(KeyEvent::from(Key::Command('c')));
+    rt.frame(DT);
+    assert!(rt.take_copy_request().is_none());
+    assert!(
+        rt.state.status.contains("Cannot copy TITLE"),
+        "{}",
+        rt.state.status
+    );
+}

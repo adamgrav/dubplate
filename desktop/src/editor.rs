@@ -267,22 +267,7 @@ impl State {
         let f = &mut e.fields[index];
         f.last = f.text.text.clone();
         let key = &f.key;
-        let values = if matches!(
-            key.as_str(),
-            "ARTIST"
-                | "ALBUMARTIST"
-                | "COMPOSER"
-                | "GENRE"
-                | "PERFORMER"
-                | "ARTISTS"
-                | "ALBUMARTISTS"
-        ) {
-            edit::split(&f.last)
-        } else if f.last.is_empty() {
-            vec![]
-        } else {
-            vec![f.last.clone()]
-        };
+        let values = edit::field_values(key, &f.last);
         let tracks = e
             .bound
             .iter()
@@ -363,13 +348,54 @@ impl State {
             tx.blur();
         }
     }
-    pub fn paste_table(&mut self, tsv: &str) {
-        let keys = self
-            .prefs
+    fn tag_columns(&self) -> Vec<String> {
+        self.prefs
             .columns
             .iter()
             .filter_map(|k| k.tag().map(str::to_string))
-            .collect::<Vec<_>>();
+            .collect()
+    }
+    fn table_text(&self, ids: &[usize]) -> Result<String> {
+        let keys = self.tag_columns();
+        ensure!(
+            !keys.is_empty(),
+            "Show at least one editable column to copy"
+        );
+        ensure!(!ids.is_empty(), "Select tracks to copy");
+        let mut tsv = String::new();
+        for &id in ids {
+            let item = self.library.rows[id]
+                .shown()
+                .context("Wait for the selected tracks to load")?;
+            for (n, key) in keys.iter().enumerate() {
+                if n != 0 {
+                    tsv.push('\t');
+                }
+                tsv.push_str(&edit::table_cell(&item.tags, key)?);
+            }
+            tsv.push('\n');
+        }
+        Ok(tsv)
+    }
+    pub fn copy_table(&mut self, tx: &mut Tx) {
+        self.poll_edits();
+        let ids = self.library.chosen();
+        match self.table_text(&ids) {
+            Ok(tsv) => {
+                let count = ids.len();
+                tx.copy_then(tsv, move |s: &mut State, result, _| {
+                    s.status = match result {
+                        Ok(_) => format!("Copied editable columns from {count} tracks"),
+                        Err(_) => "Could not write to the clipboard".into(),
+                    }
+                });
+            }
+            Err(e) => self.status = e.to_string(),
+        }
+        tx.instant();
+    }
+    pub fn paste_table(&mut self, tsv: &str) {
+        let keys = self.tag_columns();
         let count = tsv.lines().next().unwrap_or("").split('\t').count();
         let ids = self.library.chosen();
         let result =

@@ -87,7 +87,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 ("Edit a specific cell", "Double-click"),
                 ("Continue in the next row", "Return"),
                 ("Number, rename or transform a selection", "⌘J"),
-                ("Paste rows into visible tag columns", "⌘V"),
+                ("Copy or paste visible tag columns", "⌘C  /  ⌘V"),
                 ("Undo or redo a draft change", "⌘Z  /  ⇧⌘Z"),
             ],
             p,

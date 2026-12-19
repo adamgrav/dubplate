@@ -484,6 +484,60 @@ fn column_menu(s: &mut State, tx: &mut Tx) {
         }
     })
 }
+fn track_menu(s: &mut State, i: usize, point: rune::PointerPress, tx: &mut Tx) {
+    s.poll_edits();
+    if !s.library.selected.contains(&i) {
+        s.library.select(i, false, false);
+        s.editor.inline = None;
+        s.refresh();
+    }
+    tx.blur();
+    let path = s.library.rows[i].path.clone();
+    let ready = s.library.rows[i].track.is_some();
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("reveal", "Show in Finder"))
+        .item(PopupItem::new("path", "Copy Path"))
+        .separator()
+        .item(PopupItem::new("copy", "Copy Tag Columns").enabled(ready))
+        .item(PopupItem::new("batch", "Batch Edit…").enabled(ready))
+        .item(PopupItem::new("review", "Review Changes…").enabled(ready))
+        .separator()
+        .item(
+            PopupItem::new(
+                "compare",
+                if s.scope.reference.is_some() {
+                    "End Comparison"
+                } else {
+                    "Compare Tracks"
+                },
+            )
+            .enabled(ready),
+        )
+        .item(PopupItem::new("convert", "Convert Audio…").enabled(ready));
+    tx.popup_menu(menu, point, move |s: &mut State, pick, tx| {
+        if !s.library.rows.get(i).is_some_and(|r| r.path == path)
+            || s.ops.page != crate::operations::Page::Library
+        {
+            return;
+        }
+        match pick {
+            Some("reveal") => {
+                if let Err(e) = tx.reveal_path(&path) {
+                    s.status = e.to_string();
+                }
+            }
+            Some("path") => tx.copy(path.to_string_lossy()),
+            Some("copy") => s.copy_table(tx),
+            Some("batch") if !s.batch.active => s.batch_open(tx),
+            Some("review") => s.show_review(tx),
+            Some("convert") => s.show_queue(tx),
+            Some("compare") => s.compare(tx),
+            _ => {}
+        }
+    });
+    tx.instant();
+}
+
 fn table(s: &State, p: Palette, width: f32) -> El {
     let l = &s.library;
     let columns = &s.prefs.columns;
@@ -585,6 +639,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     .hover(if selected { bg } else { p.hover })
                     .help(item.path.display().to_string())
                     .a11y_selected(selected)
+                    .on_secondary_press(move |s: &mut State, point, tx| track_menu(s, i, point, tx))
                     .label(item.shown().map_or_else(
                         || item.name(),
                         |track| {

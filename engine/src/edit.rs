@@ -352,7 +352,11 @@ pub fn table(data: &str, keys: &[String], count: usize) -> Result<Vec<Tags>> {
                 continue;
             }
             let key = k.to_ascii_uppercase();
-            let values = if v == "-" { vec![] } else { split(v) };
+            let values = if v == "-" {
+                vec![]
+            } else {
+                field_values(&key, v)
+            };
             validate(&key, &values)?;
             ensure!(tags.insert(key, values).is_none(), "Duplicate column {k}");
         }
@@ -360,6 +364,33 @@ pub fn table(data: &str, keys: &[String], count: usize) -> Result<Vec<Tags>> {
     }
     Ok(result)
 }
+/// Keep punctuation in prose. The table and inspector must interpret the
+/// same text identically when a column is pasted back from the clipboard.
+pub fn field_values(key: &str, text: &str) -> Vec<String> {
+    match key {
+        "ARTIST" | "ALBUMARTIST" | "COMPOSER" | "GENRE" | "PERFORMER" | "ARTISTS"
+        | "ALBUMARTISTS" => split(text),
+        _ if text.is_empty() => Vec::new(),
+        _ => vec![text.into()],
+    }
+}
+
+/// Plain TSV has no quoting convention here. Refuse ambiguous cells instead
+/// of turning data into an extra row, an erase command or a spreadsheet formula.
+pub fn table_cell(tags: &Tags, key: &str) -> Result<String> {
+    let Some(values) = tags.get(key) else {
+        return Ok(String::new());
+    };
+    let cell = values.join("; ");
+    ensure!(
+        !cell.contains(['\n', '\r', '\t'])
+            && !cell.trim_start().starts_with(['=', '+', '-', '@', '"'])
+            && field_values(key, &cell) == *values,
+        "Cannot copy {key} as plain tabular text. Copy it from the inspector instead."
+    );
+    Ok(cell)
+}
+
 /// The editor uses a semicolon followed by a space between repeated entries.
 pub fn split(text: &str) -> Vec<String> {
     if text.is_empty() {
