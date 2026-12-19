@@ -1,0 +1,15 @@
+[package]
+name = "dubplate-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+dubplate-engine = { path = "../engine" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "7485ddec9e7be042b1c861dc37ec118d48ab1741", default-features = false, features = [
+  "accessibility", "embedded-fonts", "metal-backend", "native-file-dialog",
+  "partial-damage", "retained-paint", "text-edit"
+] }
+
+[features]
+snapshots = ["rune/tooling", "rune/png"]

@@ -1,0 +1,6 @@
+/target/
+/.direnv/
+/samples/
+/icons/App.iconset/
+*.log
+.DS_Store
