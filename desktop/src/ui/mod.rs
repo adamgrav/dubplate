@@ -761,6 +761,14 @@ fn info(s: &State, p: Palette) -> El {
         }
         body = body.child(line(p).mt(3.)).child(head("Metadata", p));
         body = body.child(label(track.tag_types.join(" · "), 12., 480., p.muted).w_full());
+        if let Some(reason) = &track.read_only_reason {
+            body = body.child(
+                text(format!("Read-only · {reason}"))
+                    .color(p.muted)
+                    .w_full()
+                    .wrap(),
+            );
+        }
         for (key, values) in &track.tags {
             let value = values.join("  ·  ");
             body = body.child(

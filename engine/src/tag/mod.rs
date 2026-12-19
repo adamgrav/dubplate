@@ -67,13 +67,14 @@ pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
 }
 
 pub fn supported(track: &Track) -> bool {
-    matches!(
-        (media::demuxer(&track.path), track.codec.as_str()),
-        (Some("flac"), "FLAC")
-            | (Some("ogg"), "Vorbis" | "Opus")
-            | (Some("mp3"), "MP3")
-            | (Some("mov"), "AAC" | "ALAC")
-    )
+    track.read_only_reason.is_none()
+        && matches!(
+            (media::demuxer(&track.path), track.codec.as_str()),
+            (Some("flac"), "FLAC")
+                | (Some("ogg"), "Vorbis" | "Opus")
+                | (Some("mp3"), "MP3")
+                | (Some("mov"), "AAC" | "ALAC")
+        )
 }
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
@@ -88,6 +89,9 @@ pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     }
     if changes.fields.is_empty() && changes.art.is_empty() {
         return Ok(());
+    }
+    if let Some(reason) = &track.read_only_reason {
+        bail!("Metadata is read-only. {reason}");
     }
     ensure!(
         supported(track),
@@ -186,7 +190,21 @@ pub(crate) fn prepare_into(
     }
     tmp.as_file_mut().flush()?;
     tmp.as_file().sync_all()?;
-    verify(track, changes, tmp.path(), cancel)?;
+    if changes.fields.is_empty() && changes.art.is_empty() {
+        // Renames and plain copies can also include read-only formats. Compare
+        // every byte, including container headers and non-audio streams.
+        let digest = |path: &Path| -> Result<_> {
+            let mut h = blake3::Hasher::new();
+            copy(File::open(path)?, &mut h, cancel)?;
+            Ok(h.finalize())
+        };
+        ensure!(
+            digest(&track.path)? == digest(tmp.path())?,
+            "Copy does not match the source"
+        );
+    } else {
+        verify(track, changes, tmp.path(), cancel)?;
+    }
     track.stamp.check(&track.path)?;
     Ok(())
 }

@@ -121,6 +121,8 @@ pub struct Track {
     pub stamp: Stamp,
     pub codec: String,
     pub tag_types: Vec<String>,
+    /// A fallback parser can expose useful information without owning the source format.
+    pub read_only_reason: Option<String>,
     pub tags: Tags,
     pub channels: u16,
     pub rate: u32,
@@ -250,6 +252,94 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
     cancel.check()?;
     ensure!(demuxer(path).is_some(), "Unsupported file extension");
     let stamp = Stamp::read(path)?;
+    let track = match read_tags(path, stamp, cancel) {
+        Ok(track) => track,
+        Err(e) => {
+            cancel.check()?;
+            read_probe(path, stamp, cancel, &e)
+                .with_context(|| format!("Cannot read metadata ({e}) or probe audio"))?
+        }
+    };
+    ensure!(
+        track.duration.is_finite() && track.duration > 0.,
+        "Cannot determine track duration"
+    );
+    stamp.check(path)?;
+    Ok(track)
+}
+
+fn read_probe(path: &Path, stamp: Stamp, cancel: &Cancel, reason: &anyhow::Error) -> Result<Track> {
+    let detail = probe(path, cancel)?;
+    let mut tags = Tags::new();
+    for (name, v) in detail.format.tags.iter().chain(detail.audio().tags.iter()) {
+        let key = name.to_ascii_uppercase();
+        let k = match key.as_str() {
+            "ALBUM_ARTIST" => "ALBUMARTIST",
+            "TRACK" | "DISC" => {
+                let (number, total) = if key == "TRACK" {
+                    ("TRACKNUMBER", "TRACKTOTAL")
+                } else {
+                    ("DISCNUMBER", "DISCTOTAL")
+                };
+                let (n, sum) = v
+                    .split_once('/')
+                    .map_or((v.as_str(), None), |(n, t)| (n, Some(t)));
+                tags.insert(number.into(), vec![n.into()]);
+                if let Some(t) = sum {
+                    tags.insert(total.into(), vec![t.into()]);
+                }
+                continue;
+            }
+            "LANGUAGE" | "HANDLER_NAME" | "VENDOR_ID" | "COMPATIBLE_BRANDS" | "MAJOR_BRAND"
+            | "MINOR_VERSION" => continue,
+            other => other,
+        };
+        tags.insert(k.to_owned(), vec![v.clone()]);
+    }
+    let mut track = Track {
+        path: path.into(),
+        stamp,
+        codec: String::new(),
+        tags,
+        read_only_reason: Some(format!("Audio probe only. {reason}")),
+        tag_types: vec!["FFprobe".into()],
+        rate: 0,
+        channels: 0,
+        duration: 0.,
+        kbps: 0,
+        bits: 0,
+    };
+    update_from_probe(&mut track, &detail);
+    Ok(track)
+}
+
+fn update_from_probe(track: &mut Track, detail: &ProbeInfo) {
+    track.codec = match detail.audio().codec_name.as_str() {
+        "vorbis" => "Vorbis".into(),
+        "opus" => "Opus".into(),
+        "wavpack" => "WavPack".into(),
+        s if s.starts_with("pcm_") => match demuxer(&track.path) {
+            Some("wav") => "WAV".into(),
+            Some("aiff") => "AIFF".into(),
+            _ => s.to_ascii_uppercase(),
+        },
+        codec => codec.to_ascii_uppercase(),
+    };
+    track.rate = detail.rate();
+    track.duration = detail.seconds();
+    track.bits = detail.depth();
+    track.channels = detail.audio().channels;
+    track.kbps = detail
+        .audio()
+        .bit_rate
+        .as_ref()
+        .or(detail.format.bit_rate.as_ref())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or_default()
+        / 1000;
+}
+
+fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel) -> Result<Track> {
     let options = ParseOptions::new().read_cover_art(false);
     let probe_file = Probe::open(path)?.options(options).guess_file_type()?;
     // Keep folder scans in process. Converting to TaggedFile erases the
@@ -280,26 +370,38 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
             }
         }
     }
-    if matches!(
-        file.file_type(),
-        FileType::Flac | FileType::Opus | FileType::Vorbis
-    ) && let Ok(raw) = crate::tag::native_fields(path)
-    {
-        tags = raw;
-    }
-    if file.file_type() == FileType::Mpeg
-        && let Ok(version) = crate::tag::id3_fields(path, &mut tags)
-    {
-        for ty in &mut types {
-            if ty == "Id3v2" {
-                *ty = format!("ID3v2.{version}");
+    let mut read_only_reason = None;
+    match file.file_type() {
+        FileType::Flac | FileType::Opus | FileType::Vorbis => match crate::tag::native_fields(path)
+        {
+            Ok(raw) => tags = raw,
+            Err(e) => read_only_reason = Some(e.to_string()),
+        },
+        FileType::Mpeg if file.primary_tag().is_some() => {
+            match crate::tag::id3_fields(path, &mut tags) {
+                Ok(version) => {
+                    for ty in &mut types {
+                        if ty == "Id3v2" {
+                            *ty = format!("ID3v2.{version}");
+                        }
+                    }
+                }
+                Err(e) => read_only_reason = Some(e.to_string()),
             }
         }
-    }
-    if file.file_type() == FileType::Mp4 {
-        let _ = crate::tag::mp4_fields(path, &mut tags);
+        FileType::Mpeg if !types.is_empty() => {
+            read_only_reason =
+                Some("An older or secondary tag would be hidden by a new ID3v2 tag.".into())
+        }
+        FileType::Mp4 => {
+            if let Err(e) = crate::tag::mp4_fields(path, &mut tags) {
+                read_only_reason = Some(e.to_string());
+            }
+        }
+        _ => {}
     }
     let mut track = Track {
+        read_only_reason,
         path: path.into(),
         stamp,
         codec: mp4_codec
@@ -324,30 +426,12 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
         || track.rate == 0
         || track.channels == 0
     {
-        let detail = probe(path, cancel)?;
-        track.codec = detail.audio().codec_name.to_ascii_uppercase();
-        track.rate = detail.rate();
-        track.duration = detail.seconds();
-        track.bits = detail.depth();
-        track.channels = detail.audio().channels;
-        track.kbps = detail
-            .audio()
-            .bit_rate
-            .as_ref()
-            .or(detail.format.bit_rate.as_ref())
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0)
-            / 1000;
+        update_from_probe(&mut track, &probe(path, cancel)?);
     }
     ensure!(
         (1000..=768000).contains(&track.rate) && (1..=64).contains(&track.channels),
         "Invalid audio properties"
     );
-    ensure!(
-        track.duration.is_finite() && track.duration > 0.,
-        "Cannot determine track duration"
-    );
-    stamp.check(path)?;
     Ok(track)
 }
 
@@ -370,6 +454,27 @@ mod tests {
             let other = probe(&path, &cancel).unwrap();
             assert!((other.seconds() - t.duration).abs() < 0.2);
         }
+    }
+    #[test]
+    fn ffprobe_recovery_is_always_read_only() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
+        let reason = anyhow::anyhow!("Synthetic parser error");
+        let t = read_probe(
+            &path,
+            Stamp::read(&path).unwrap(),
+            &Cancel::default(),
+            &reason,
+        )
+        .unwrap();
+        assert_eq!(t.codec, "FLAC");
+        assert_eq!(t.get("ARTIST"), "North Pier");
+        assert_eq!(t.get("TRACKNUMBER"), "01");
+        assert!(!crate::tag::supported(&t));
+        assert!(
+            t.read_only_reason
+                .unwrap()
+                .contains("Synthetic parser error")
+        );
     }
     #[test]
     fn ignore_links_dotfiles_and_duplicates() {

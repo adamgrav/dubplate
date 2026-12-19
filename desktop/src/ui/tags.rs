@@ -144,6 +144,32 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         });
     }
     body = body.child(actions);
+    if let Some(t) = s
+        .library
+        .selected
+        .iter()
+        .filter_map(|&i| s.library.rows[i].track.as_ref())
+        .find(|t| !dubplate_engine::tag::supported(t))
+    {
+        let message = if count == 1 {
+            "Tag edits are available for conversion only."
+        } else {
+            "Some tracks only support tag edits during conversion."
+        };
+        body = body.child(
+            text(message)
+                .key("tag-capability")
+                .color(p.muted)
+                .font(TextStyle::new(12., 500.))
+                .w_full()
+                .wrap()
+                .help(
+                    t.read_only_reason
+                        .clone()
+                        .unwrap_or_else(|| format!("{} metadata is read-only", t.codec)),
+                ),
+        );
+    }
     if raw {
         body = body
             .child(

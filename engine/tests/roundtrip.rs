@@ -310,3 +310,33 @@ fn album_preflight_renders_header_for_every_format_before_writing() -> Result<()
     assert_eq!(std::fs::read_dir(out.path())?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn legacy_tag_does_not_get_shadowed_by_a_new_id3_block() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = encode(
+        dir.path(),
+        "mp3",
+        "libmp3lame",
+        &["-id3v2_version", "3", "-write_id3v1", "1"],
+    )?;
+    let bytes = std::fs::read(&path)?;
+    assert_eq!(&bytes[bytes.len() - 128..bytes.len() - 125], b"TAG");
+    let offset = 10
+        + bytes[6..10]
+            .iter()
+            .fold(0usize, |x, b| x * 128 + *b as usize);
+    std::fs::write(&path, &bytes[offset..])?;
+    let cancel = Cancel::default();
+    let t = media::read(&path, &cancel)?;
+    assert!(!tag::supported(&t));
+    let mut patch = Patch {
+        name: Some("Renamed.mp3".into()),
+        ..Default::default()
+    };
+    let copy = tag::prepare(&t, &patch, dir.path(), &cancel)?;
+    assert_eq!(&std::fs::read(copy.path())?[..], &bytes[offset..]);
+    patch.put(&t.tags, "TITLE", vec!["Replacement".into()])?;
+    assert!(tag::prepare(&t, &patch, dir.path(), &cancel).is_err());
+    Ok(())
+}
