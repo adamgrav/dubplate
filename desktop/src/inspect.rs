@@ -55,7 +55,7 @@ impl Cover {
 
 // One overview and the current plot stay resident. These are additional
 // recently visited zoom ranges, per visible track, keyed by the exact request.
-const DETAIL_BUDGET: usize = 24 * 1024 * 1024;
+pub(crate) const DETAIL_BUDGET: usize = 24 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Inspect {
@@ -86,6 +86,9 @@ impl Inspect {
     pub fn busy(&self) -> bool {
         self.task.is_some() || self.rendering.is_some()
     }
+    pub(crate) fn detail_bytes(&self) -> usize {
+        self.detail.iter().map(Plot::bytes).sum()
+    }
     fn remember(&mut self, plot: Plot) {
         if !plot.spectrum.complete {
             return;
@@ -94,7 +97,7 @@ impl Inspect {
             self.overview = Some(plot);
         } else {
             self.detail.push_front(plot);
-            while self.detail.iter().map(Plot::bytes).sum::<usize>() > DETAIL_BUDGET {
+            while self.detail_bytes() > DETAIL_BUDGET {
                 self.detail.pop_back();
             }
         }

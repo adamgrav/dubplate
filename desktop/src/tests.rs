@@ -595,11 +595,25 @@ fn measure_library() {
     }
 }
 
+fn rss_kib() -> usize {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", &std::process::id().to_string(), "-o", "rss="])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
 #[test]
 #[ignore = "opt-in release measurement with repeated selection and cancellation"]
 fn measure_selections() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     loaded(&mut rt);
+    let mut rss = vec![rss_kib()];
     let mut selections = Vec::new();
     let mut cancels = Vec::new();
     for i in 1..=100 {
@@ -610,6 +624,7 @@ fn measure_selections() {
         selections.push(start.elapsed().as_secs_f64() * 1000.);
         if i % 10 == 0 {
             loaded(&mut rt);
+            rss.push(rss_kib());
         } else {
             let start = Instant::now();
             rt.key(KeyEvent::from(Key::Escape));
@@ -623,6 +638,45 @@ fn measure_selections() {
     println!(
         "100 selections · p95 {:.2} ms · 90 cancellations · feedback p95 {:.2} ms max {:.2} ms",
         selections[95], cancels[85], cancels[89]
+    );
+    println!("RSS (KiB) at start and every ten selections · {rss:?}");
+
+    rt.click("compare");
+    let ready = |s: &State| !s.inspect.busy() && !s.scope.busy();
+    wait(&mut rt, ready);
+    let mut zoom_rss = vec![rss_kib()];
+    let mut max_cache = 0;
+    for i in 0..48 {
+        let start = f64::from(i) * 0.65;
+        rt.state.focus_range(start, 3.);
+        wait(&mut rt, ready);
+        for view in [
+            &rt.state.inspect,
+            &rt.state.scope.reference.as_ref().unwrap().view,
+        ] {
+            let plot = view.plot.as_ref().unwrap();
+            assert!(plot.spectrum.complete);
+            assert_eq!(plot.spectrum.request.start, start);
+            assert_eq!(plot.spectrum.request.length, Some(3.));
+            assert!(view.detail_bytes() <= inspect::DETAIL_BUDGET);
+            max_cache = max_cache.max(view.detail_bytes());
+        }
+        if i % 6 == 5 {
+            zoom_rss.push(rss_kib());
+        }
+    }
+    assert!(max_cache > 0);
+    rt.state.reset_scope();
+    assert!(ready(&rt.state), "both overviews must be retained");
+    rt.click("compare");
+    rt.click("track-3");
+    loaded(&mut rt);
+    assert_eq!(rt.state.inspect.detail_bytes(), 0);
+    assert!(rt.state.scope.reference.is_none());
+    println!(
+        "48 A/B zooms · RSS (KiB) every six ranges {zoom_rss:?} · max detail cache per pane {} KiB · new track RSS {} KiB",
+        max_cache / 1024,
+        rss_kib()
     );
 }
 
