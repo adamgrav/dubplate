@@ -481,7 +481,7 @@ fn scene(s: &mut State) {
     }
     s.refresh();
     while s.inspect.busy() {
-        s.inspect.poll(&s.prefs);
+        s.poll_scope();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -497,7 +497,7 @@ fn compare_scene(s: &mut State) {
         });
         s.library.select(1, false, false);
         s.refresh();
-        while s.inspect.busy() {
+        while s.inspect.busy() || s.scope.busy() {
             s.poll_scope();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

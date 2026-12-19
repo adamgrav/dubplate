@@ -118,7 +118,7 @@ fn compare_zoom_axis_and_export() {
     rt.click("scale");
     rt.frame(DT);
     rt.resolve_popup(Some("log")).unwrap();
-    rt.frame(DT);
+    wait(&mut rt, |s| !s.inspect.busy() && !s.scope.busy());
     assert!(
         rt.state
             .inspect
@@ -724,4 +724,43 @@ fn folder_export_does_not_silently_save_a_partial_scan() {
     assert!(rt.state.items(Group::Folder).is_err());
     rt.state.library.failed = 0;
     assert_eq!(rt.state.items(Group::Folder).unwrap().len(), 5);
+}
+
+#[test]
+fn returning_to_a_recent_zoom_reuses_its_spectrum_and_pixels() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.focus_range(2., 3.);
+    wait(&mut rt, |s| !s.inspect.busy());
+    let original = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
+    rt.state.focus_range(6., 3.);
+    wait(&mut rt, |s| !s.inspect.busy());
+    rt.state.focus_range(2., 3.);
+    assert!(!rt.state.inspect.busy());
+    assert!(std::sync::Arc::ptr_eq(
+        &original,
+        &rt.state.inspect.plot.as_ref().unwrap().spectrum
+    ));
+    rt.state.prefs.scale.floor = -144;
+    rt.state.align();
+    rt.state.prefs.scale.floor = -60;
+    rt.state.align();
+    wait(&mut rt, |s| !s.inspect.busy());
+    assert_eq!(
+        rt.state.inspect.plot.as_ref().unwrap().axis.scale.floor,
+        -60
+    );
+    rt.state.reset_scope();
+    wait(&mut rt, |s| !s.inspect.busy());
+    assert!(
+        rt.state
+            .inspect
+            .plot
+            .as_ref()
+            .unwrap()
+            .spectrum
+            .request
+            .length
+            .is_none()
+    );
 }

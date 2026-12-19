@@ -42,7 +42,15 @@ impl<T> Output<T> {
 
 impl<T: Send + 'static> Job<T> {
     pub fn launch(lane: Lane, wake: &Waker, run: impl FnOnce(Output<T>) + Send + 'static) -> Self {
-        let (tx, rx) = mpsc::sync_channel(8);
+        Self::bounded(lane, wake, 8, run)
+    }
+    pub fn bounded(
+        lane: Lane,
+        wake: &Waker,
+        capacity: usize,
+        run: impl FnOnce(Output<T>) + Send + 'static,
+    ) -> Self {
+        let (tx, rx) = mpsc::sync_channel(capacity);
         let cancel = Cancel::default();
         let out = Output {
             tx,
@@ -119,6 +127,7 @@ impl Pool {
 #[derive(Clone, Copy)]
 pub enum Lane {
     Inspect,
+    Raster,
     Scan,
     Output,
     Storage,
@@ -130,6 +139,7 @@ pub enum Lane {
 impl Lane {
     fn workers(self) -> &'static Pool {
         use std::sync::{Arc, OnceLock};
+        static RASTER: OnceLock<Arc<Pool>> = OnceLock::new();
         static INTERACTIVE: OnceLock<Arc<Pool>> = OnceLock::new();
         static PLAYBACK: OnceLock<Arc<Pool>> = OnceLock::new();
         static CONVERSION: OnceLock<Arc<Pool>> = OnceLock::new();
@@ -139,6 +149,7 @@ impl Lane {
         static OUTPUT: OnceLock<Arc<Pool>> = OnceLock::new();
         static SCAN: OnceLock<Arc<Pool>> = OnceLock::new();
         match self {
+            Self::Raster => RASTER.get_or_init(|| Pool::new(1)),
             Self::Inspect => INTERACTIVE.get_or_init(|| Pool::new(2)),
             Self::Playback => PLAYBACK.get_or_init(|| Pool::new(1)),
             Self::Conversion => CONVERSION.get_or_init(|| Pool::new(1)),

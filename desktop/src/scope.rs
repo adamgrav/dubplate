@@ -109,10 +109,10 @@ impl State {
             .scope
             .reference
             .as_ref()
-            .and_then(|r| r.view.plot.as_ref());
-        let b = self.inspect.plot.as_ref();
+            .and_then(|r| r.view.spectrum());
+        let b = self.inspect.spectrum();
         let Some(first) = b.or(a) else { return };
-        let mut axis = Axis::from_spectra(scale, &first.spectrum, a.map(|p| &*p.spectrum));
+        let mut axis = Axis::from_spectra(scale, first, a);
         // Fix axes before either decoder finishes, even for an unmeasured reference.
         if let Some(r) = &self.scope.reference
             && let Some(t) = self.library.track()
@@ -123,19 +123,15 @@ impl State {
                 axis.max_hz = axis.max_hz.min(scale.ceiling as f64);
             }
         }
-        if let Some(p) = &mut self.inspect.plot {
-            p.align(axis);
-        }
-        if let Some(r) = &mut self.scope.reference
-            && let Some(p) = &mut r.view.plot
-        {
-            p.align(axis);
+        self.inspect.align(axis, &self.wake);
+        if let Some(r) = &mut self.scope.reference {
+            r.view.align(axis, &self.wake);
         }
     }
     pub fn poll_scope(&mut self) -> bool {
-        let mut changed = self.inspect.poll(&self.prefs);
+        let mut changed = self.inspect.poll();
         if let Some(r) = &mut self.scope.reference {
-            changed |= r.view.poll(&self.prefs);
+            changed |= r.view.poll();
         }
         if changed {
             self.align();
@@ -208,6 +204,8 @@ impl State {
         };
         let mut add = |track: &Track, inspect: &Inspect| {
             if let Some(p) = &inspect.plot
+                && !inspect.busy()
+                && inspect.error.is_none()
                 && p.spectrum.complete
             {
                 panels.push(Panel {
