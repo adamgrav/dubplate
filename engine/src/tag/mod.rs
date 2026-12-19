@@ -79,6 +79,10 @@ pub fn supported(track: &Track) -> bool {
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
         edit::validate(k, v)?;
+        ensure!(
+            track.codec != "FLAC" || !k.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK"),
+            "The FLAC channel mask controls speaker assignments and cannot be edited as text."
+        );
     }
     if let Some(name) = &changes.name {
         edit::check_relative(name)?;
@@ -223,6 +227,7 @@ fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()
         probe.audio().codec_name == check.audio().codec_name
             && probe.rate() == check.rate()
             && probe.audio().channels == check.audio().channels
+            && probe.audio().channel_layout == check.audio().channel_layout
             && probe.depth() == check.depth(),
         "Audio format changed"
     );

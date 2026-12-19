@@ -5,6 +5,7 @@ use dubplate_engine::{
     edit::Patch,
     media,
     save::Item,
+    tag,
     tools::{self, Cancel},
 };
 use std::path::Path;
@@ -230,6 +231,110 @@ fn preview_catches_bitrate_limits_before_the_encoder_clamps_or_rejects_them() ->
         if format == Format::Mp3 && good >= 128 {
             assert_eq!(p.audio().bit_rate.as_deref(), Some("128000"));
         }
+    }
+    Ok(())
+}
+
+// WAVE_FORMAT_EXTENSIBLE with a distinct sample sequence for each speaker.
+// The same six streams can represent either side or rear surrounds.
+fn surround(path: &Path, mask: u32) -> Result<()> {
+    let frames = 6000u32;
+    let bytes = frames * 12;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((60 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(40u32.to_le_bytes());
+    wav.extend([0xfe, 0xff, 6, 0]);
+    wav.extend(48000u32.to_le_bytes());
+    wav.extend((48000u32 * 12).to_le_bytes());
+    wav.extend([12, 0, 16, 0, 22, 0, 16, 0]);
+    wav.extend(mask.to_le_bytes());
+    wav.extend([
+        1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+    ]);
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    for i in 0..frames {
+        for channel in 1..=6 {
+            wav.extend(((i * channel % 8192) as i16 - 4096).to_le_bytes());
+        }
+    }
+    std::fs::write(path, wav)?;
+    Ok(())
+}
+
+#[test]
+fn surround_conversion_distinguishes_side_and_rear_channels() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let cancel = Cancel::default();
+    for (name, mask, incompatible, compatible) in [
+        ("5.1", 0x3f, Format::Aiff, Format::Alac),
+        ("5.1(side)", 0x60f, Format::Alac, Format::Aiff),
+    ] {
+        let path = root.join(format!("Surround {name}.wav"));
+        surround(&path, mask)?;
+        let item = Item {
+            track: media::read(&path, &cancel)?,
+            patch: Patch::default(),
+        };
+        assert_eq!(item.track.channels, 6);
+        let mut settings = Settings::default();
+        settings.switch(incompatible);
+        settings.template = "copies/{filename}".into();
+        let err = convert::preview(vec![item.clone()], &settings, &cancel)
+            .expect_err("preview must catch a speaker layout change");
+        assert!(format!("{err:#}").contains(name));
+        for format in [compatible, Format::Wav, Format::Flac] {
+            settings.switch(format);
+            let plan = Plan::build(vec![item.clone()], root, settings.clone(), &cancel)?;
+            let out = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+            let mut probe = tools::command("ffprobe");
+            tools::input(&mut probe, &out)?;
+            probe.args([
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=channel_layout",
+                "-of",
+                "csv=p=0",
+            ]);
+            let output = tools::output(&mut probe, &cancel, 128)?;
+            assert_eq!(std::str::from_utf8(&output)?.trim(), name);
+            if format == Format::Flac {
+                let t = media::read(&out, &cancel)?;
+                let mut patch = Patch::default();
+                patch.put(&t.tags, "TITLE", vec!["Surround".into()])?;
+                let tagged = tag::prepare(&t, &patch, root, &cancel)?;
+                assert_eq!(
+                    media::probe(tagged.path(), &cancel)?
+                        .audio()
+                        .channel_layout
+                        .as_deref(),
+                    Some(name)
+                );
+                // Some speaker assignments are encoded as a Vorbis comment.
+                // Treat it as stream information even if it is visible as text.
+                patch
+                    .fields
+                    .insert("WAVEFORMATEXTENSIBLE_CHANNEL_MASK".into(), vec![]);
+                assert!(tag::validate(&t, &patch).is_err());
+            }
+        }
+
+        // Exercise the final guard independently of the preview. A changed
+        // layout must never be published, even when resampling skips the
+        // byte-for-byte PCM comparison.
+        settings.switch(Format::Wav);
+        settings.template = "changed/{filename}".into();
+        settings.rate = 44100;
+        let mut plan = Plan::build(vec![item], root, settings, &cancel)?;
+        let other = if name == "5.1" { "5.1(side)" } else { "5.1" };
+        plan.tasks[0].item.track.channel_layout = Some(other.to_owned());
+        let err = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {}).unwrap_err();
+        assert!(format!("{err:#}").contains("Speaker layout changed"));
+        assert!(!plan.tasks[0].target.exists());
     }
     Ok(())
 }

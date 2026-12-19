@@ -233,10 +233,33 @@ impl Settings {
                 _ => t.rate,
             }
         };
-        ensure!(
-            t.channels <= 2 || self.format.lossless(),
-            "Choose a lossless preset for multichannel audio"
-        );
+        if t.channels > 2 {
+            ensure!(
+                self.format.lossless(),
+                "Choose a lossless preset for multichannel audio"
+            );
+            let layout = t.channel_layout.as_deref().context(
+                "Unknown speaker layout. Use Export copies to keep the original streams.",
+            )?;
+            // These encoders can substitute a different layout even when the
+            // channel count and the interleaved samples stay the same.
+            let supported = match self.format {
+                Format::Alac => matches!(
+                    layout,
+                    "3.0" | "4.0" | "5.0" | "5.1" | "6.1(back)" | "7.1(wide)"
+                ),
+                Format::Aiff => {
+                    !matches!(layout, "quad" | "5.0" | "5.1" | "7.1" | "7.1(wide-side)")
+                }
+                Format::Flac => t.channels <= 8,
+                _ => true,
+            };
+            ensure!(
+                supported,
+                "{} cannot preserve the {layout} speaker layout. Choose WAV or export a copy.",
+                self.format.label()
+            );
+        }
         // These are limits of the encoders used by our presets. libmp3lame
         // and native AAC can silently cap a request that exceeds the limit.
         let kbps = u32::from(self.quality);
@@ -688,6 +711,17 @@ fn verify(temp: &Path, task: &Task, settings: &Settings, cancel: &Cancel) -> Res
         probe.rate() == task.rate && probe.audio().channels == t.channels,
         "Channel count or sample rate changed"
     );
+    if t.channels > 2 {
+        let expected = t
+            .channel_layout
+            .as_deref()
+            .context("Unknown source speaker layout")?;
+        let actual = probe.audio().channel_layout.as_deref().unwrap_or("unknown");
+        ensure!(
+            actual == expected,
+            "Speaker layout changed from {expected} to {actual}"
+        );
+    }
     if settings.format == Format::Mp3 && settings.quality > 9 {
         let expected = u32::from(settings.quality) * 1000;
         ensure!(

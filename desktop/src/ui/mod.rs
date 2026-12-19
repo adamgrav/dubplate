@@ -820,7 +820,10 @@ fn info(s: &State, p: Palette) -> El {
                 match track.channels {
                     1 => "Mono".into(),
                     2 => "Stereo".into(),
-                    n => n.to_string(),
+                    n => track
+                        .channel_layout
+                        .as_ref()
+                        .map_or_else(|| n.to_string(), |layout| format!("{n} · {layout}")),
                 },
             ),
             (
@@ -841,7 +844,7 @@ fn info(s: &State, p: Palette) -> El {
                     .items_center()
                     .child(label(k, 12., 450., p.muted))
                     .child(spacer())
-                    .child(label(v, 12., 550., p.ink)),
+                    .child(label(&v, 12., 550., p.ink).min_w(0.).help(v)),
             );
         }
         body = body.child(line(p).mt(3.)).child(head("Metadata", p));

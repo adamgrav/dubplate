@@ -125,6 +125,7 @@ pub struct Track {
     pub read_only_reason: Option<String>,
     pub tags: Tags,
     pub channels: u16,
+    pub channel_layout: Option<String>,
     pub rate: u32,
     pub bits: u16,
     pub duration: f64,
@@ -149,6 +150,11 @@ impl Track {
         let mut s = format!("{} · {} kHz", self.codec, self.rate as f64 / 1000.);
         if self.bits > 0 {
             s.push_str(&format!(" · {} bit", self.bits))
+        }
+        if self.channels > 2
+            && let Some(layout) = &self.channel_layout
+        {
+            s.push_str(&format!(" · {layout}"));
         }
         s
     }
@@ -189,6 +195,7 @@ pub struct StreamInfo {
     pub sample_rate: String,
     #[serde(default)]
     pub channels: u16,
+    pub channel_layout: Option<String>,
     #[serde(default)]
     pub bits_per_raw_sample: Option<String>,
     #[serde(default)]
@@ -238,7 +245,7 @@ pub fn probe(path: &Path, cancel: &Cancel) -> Result<ProbeInfo> {
     let mut cmd = tools::command("ffprobe");
     tools::input(&mut cmd, path)?;
     cmd.args(["-select_streams","a","-show_entries",
-        "stream=codec_name,sample_rate,channels,bits_per_raw_sample,bits_per_sample,duration,bit_rate:format=duration,bit_rate:format_tags:stream_tags",
+        "stream=codec_name,sample_rate,channels,channel_layout,bits_per_raw_sample,bits_per_sample,duration,bit_rate:format=duration,bit_rate:format_tags:stream_tags",
         "-of","json"]);
     let info: ProbeInfo =
         serde_json::from_slice(&tools::output(&mut cmd, cancel, 4 * 1024 * 1024)?)?;
@@ -262,7 +269,7 @@ fn adts_timeline(track: &mut Track, cancel: &Cancel) -> Result<()> {
         "-select_streams",
         "a:0",
         "-show_entries",
-        "packet=duration:stream=time_base,sample_rate,channels",
+        "packet=duration:stream=time_base,sample_rate,channels,channel_layout",
         "-of",
         "default=noprint_wrappers=1",
     ]);
@@ -288,6 +295,7 @@ fn adts_timeline(track: &mut Track, cancel: &Cancel) -> Result<()> {
                 }
                 Some(("sample_rate", v)) => track.rate = v.parse()?,
                 Some(("channels", v)) => track.channels = v.parse()?,
+                Some(("channel_layout", v)) => track.channel_layout = Some(v.into()),
                 _ => {}
             }
         }
@@ -361,6 +369,7 @@ fn read_probe(path: &Path, stamp: Stamp, cancel: &Cancel, reason: &anyhow::Error
         tag_types: vec!["FFprobe".into()],
         rate: 0,
         channels: 0,
+        channel_layout: None,
         duration: 0.,
         kbps: 0,
         bits: 0,
@@ -385,6 +394,7 @@ fn update_from_probe(track: &mut Track, detail: &ProbeInfo) {
     track.duration = detail.seconds();
     track.bits = detail.depth();
     track.channels = detail.audio().channels;
+    track.channel_layout = detail.audio().channel_layout.clone();
     track.kbps = detail
         .audio()
         .bit_rate
@@ -468,6 +478,7 @@ fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel, adts: bool) -> Result<T
         tag_types: types,
         tags,
         channels: props.channels().unwrap_or(0) as u16,
+        channel_layout: None,
         bits: props.bit_depth().unwrap_or(0) as u16,
         rate: props.sample_rate().unwrap_or(0),
         kbps: props
@@ -488,6 +499,13 @@ fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel, adts: bool) -> Result<T
         || !(1..=64).contains(&track.channels)
     {
         update_from_probe(&mut track, &probe(path, cancel)?);
+    } else if track.channels > 2 {
+        // The channel count alone cannot distinguish side and rear speakers.
+        // Leave the layout unknown if only the tag reader accepts the file.
+        if let Ok(details) = probe(path, cancel) {
+            track.channel_layout = details.audio().channel_layout.clone();
+        }
+        cancel.check()?;
     }
     Ok(track)
 }

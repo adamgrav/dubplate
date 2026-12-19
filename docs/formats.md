@@ -36,10 +36,14 @@ Extract any pictures you want to keep first. M4A only accepts a front-cover edit
 | WAV and AIFF | `.wav`, `.aiff` | Integer PCM, 16, 24 or 32 bit | Audio only |
 | AAC in ADTS | `.aac` | 96–320 kbps | Audio only |
 
-Settings are discrete presets. Lossy output accepts mono or stereo. Available
-rates depend on the encoder. Mono Opus accepts up to 256 kbps. When MP3 or AAC
-cannot carry the requested bitrate at the source rate, the preview identifies
-the file. Select a lower bitrate or choose a supported rate in the queue.
+Settings are discrete presets. Lossy output accepts mono or stereo. For surround
+recordings, the inspector shows the speaker layout when known. A surround
+conversion requires a known layout and must preserve speaker assignments. If a preset
+cannot represent the layout, try WAV or export a copy.
+
+Available rates depend on the encoder. Mono Opus accepts up to 256 kbps. When
+MP3 or AAC cannot carry the requested bitrate at the source rate, the preview
+identifies the file. Select a lower bitrate or choose a supported rate in the queue.
 Converting a lossy source to a lossless format cannot recover discarded information.
 
 Conversion starts from the edited view of each track. **Tags + artwork** carries
