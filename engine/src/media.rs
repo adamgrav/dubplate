@@ -250,10 +250,18 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
     cancel.check()?;
     ensure!(demuxer(path).is_some(), "Unsupported file extension");
     let stamp = Stamp::read(path)?;
-    let file = Probe::open(path)?
-        .options(ParseOptions::new().read_cover_art(false))
-        .guess_file_type()?
-        .read()?;
+    let options = ParseOptions::new().read_cover_art(false);
+    let probe_file = Probe::open(path)?.options(options).guess_file_type()?;
+    // Keep folder scans in process. Converting to TaggedFile erases the
+    // distinction between AAC and ALAC, so retain it before conversion.
+    let (file, mp4_codec) = if probe_file.file_type() == Some(FileType::Mp4) {
+        let mp4 = lofty::mp4::Mp4File::read_from(&mut probe_file.into_inner(), options)?;
+        let codec = mp4.properties().codec();
+        (mp4.into(), codec)
+    } else {
+        (probe_file.read()?, None)
+    };
+    cancel.check()?;
     let props = file.properties();
     let mut tags = Tags::new();
     let mut types = vec![];
@@ -294,7 +302,9 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
     let mut track = Track {
         path: path.into(),
         stamp,
-        codec: display_file_type(file.file_type()).into(),
+        codec: mp4_codec
+            .map(|v| format!("{v:?}"))
+            .unwrap_or_else(|| display_file_type(file.file_type()).into()),
         tag_types: types,
         tags,
         channels: props.channels().unwrap_or(0) as u16,
@@ -306,7 +316,10 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
             .unwrap_or(0),
         duration: props.duration().as_secs_f64(),
     };
-    if file.file_type() == FileType::Mp4
+    if matches!(track.codec.as_str(), "AAC" | "MP3" | "Vorbis" | "Opus") {
+        track.bits = 0;
+    }
+    if file.file_type() == FileType::Mp4 && mp4_codec.is_none()
         || track.duration <= 0.
         || track.rate == 0
         || track.channels == 0

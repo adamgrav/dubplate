@@ -148,6 +148,7 @@ impl State {
         self.align();
     }
     fn refresh(&mut self) {
+        self.library.prioritize(&self.wake);
         self.editor.bind(&self.library, false);
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
             self.transport = Default::default();
@@ -185,6 +186,7 @@ impl State {
         }
     }
     fn cancel(&mut self) {
+        self.library.priority = None;
         if self.library.scan.take().is_some() {
             self.status = "Scan cancelled. Reopen to finish reading tags.".into();
         }
@@ -266,7 +268,8 @@ impl State {
     fn poll(&mut self, _now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         let scanning = self.library.scan.is_some();
-        let updates = Job::drain(&mut self.library.scan, 32);
+        let mut updates = Job::drain(&mut self.library.priority, 2);
+        updates.extend(Job::drain(&mut self.library.scan, 32));
         if !updates.is_empty() || scanning && self.library.scan.is_none() {
             for update in updates {
                 match update {

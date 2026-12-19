@@ -194,6 +194,11 @@ pub enum Found {
     Tracks(Vec<(usize, Result<Track, String>)>),
     Error(String),
 }
+fn read_one(path: &Path, cancel: &dubplate_engine::tools::Cancel) -> Result<Track, String> {
+    std::panic::catch_unwind(|| media::read(path, cancel))
+        .map_err(|_| "Parser failed".into())
+        .and_then(|r| r.map_err(|e| format!("{e:#}")))
+}
 fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
     let mut batch = vec![];
     let mut files = vec![];
@@ -219,9 +224,7 @@ fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
         if out.cancel.cancelled() {
             return;
         }
-        let result = std::panic::catch_unwind(|| media::read(&path, &out.cancel))
-            .map_err(|_| "Parser failed".into())
-            .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        let result = read_one(&path, &out.cancel);
         tracks.push((i, result));
         if i == 0 || tracks.len() == 64 || last.elapsed().as_millis() > 60 {
             if !out.send(Found::Tracks(std::mem::take(&mut tracks))) {
@@ -246,6 +249,8 @@ pub struct Library {
     pub roots: Vec<PathBuf>,
     pub demo: bool,
     pub scan: Option<Job<Found>>,
+    pub priority: Option<Job<Found>>,
+    requested: Option<usize>,
     pub sort: Option<(Column, bool)>,
     pub failed: usize,
     pub loaded: usize,
@@ -288,8 +293,28 @@ impl Library {
             self.select(i, false, false);
         }
     }
+    pub fn prioritize(&mut self, wake: &Waker) {
+        let pending = self.active.filter(|&i| {
+            self.scan.is_some() && self.rows[i].track.is_none() && self.rows[i].error.is_none()
+        });
+        if self.requested == pending {
+            return;
+        }
+        self.requested = pending;
+        self.priority = pending.map(|i| {
+            let path = self.rows[i].path.clone();
+            Job::launch(crate::jobs::Lane::Inspect, wake, move |out| {
+                let result = read_one(&path, &out.cancel);
+                out.send(Found::Tracks(vec![(i, result)]));
+            })
+        });
+    }
     pub fn loaded(&mut self, index: usize, result: Result<Track, String>) {
         let row = &mut self.rows[index];
+        // Scan and focused reads can race. Count and bind a row only once.
+        if row.track.is_some() || row.error.is_some() {
+            return;
+        }
         self.loaded += 1;
         match result {
             Ok(track) => {
@@ -321,6 +346,8 @@ impl Library {
             let b = self.order.iter().position(|v| *v == i);
             if let (Some(a), Some(b)) = (a, b) {
                 self.selected.extend(&self.order[a.min(b)..=a.max(b)]);
+            } else {
+                self.anchor = Some(i);
             }
         } else {
             self.anchor = Some(i);

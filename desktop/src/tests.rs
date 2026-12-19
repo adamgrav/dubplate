@@ -561,3 +561,37 @@ fn measure_selections() {
         selections[95], cancels[85], cancels[89]
     );
 }
+
+#[test]
+fn active_row_reads_ahead_of_a_busy_folder_scan() {
+    let mut rt = app().headless_runtime((1280., 820.), Env::new(false, 1.));
+    for n in 0..250 {
+        rt.state.library.push(format!("track {n}.m4a").into());
+    }
+    rt.state.library.push(library::samples().join("03.m4a"));
+    rt.state.library.scan = Some(Job::launch(
+        jobs::Lane::Scan,
+        &rt.state.wake,
+        |out: jobs::Output<Found>| {
+            for _ in 0..1000 {
+                if out.cancel.cancelled() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        },
+    ));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::End));
+    wait(&mut rt, |s| s.library.track().is_some());
+    let t = rt.state.library.track().unwrap().clone();
+    assert_eq!(t.codec, "AAC");
+    assert_eq!(t.title(), "Low Water");
+    assert!(rt.state.library.scan.is_some());
+    rt.state.library.loaded(250, Ok(t.clone()));
+    assert_eq!(rt.state.library.loaded, 1);
+    assert_eq!(rt.state.library.bytes, t.stamp.size);
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert!(rt.state.library.scan.is_none());
+}
