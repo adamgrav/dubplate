@@ -28,6 +28,6 @@ jobs:
           nix develop -c just simulate-regressions
           nix develop -c just simulate
       - name: Verify the relocated app with its own media tools
-        run: nix develop -c just bundle
+        run: nix develop -c just check-bundle
       - name: Check generated files
         run: git diff --exit-code

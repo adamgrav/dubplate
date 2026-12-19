@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"$'\x1f'"--remap-path-prefix=$PWD=dubplate"
-cargo build --locked --release -p dubplate-desktop "$@"
+cargo build --locked --profile packaged --target-dir target -p dubplate-desktop

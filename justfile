@@ -38,8 +38,12 @@ snapshot: ensure-fixtures
 release: ensure-fixtures
     bash scripts/release.sh
 
-bundle: release
+bundle:
+    bash scripts/release.sh
     node scripts/bundle.cjs "$(nix build --no-link --print-out-paths .#media-tools)" "$(nix build --no-link --print-out-paths .#media-notices)"
+
+check-bundle: bundle ensure-fixtures
+    DUBPLATE_FFMPEG="$PWD/target/Dubplate.app/Contents/Helpers" cargo test --locked --workspace
 
 self-check: ensure-fixtures
     cargo run --locked -p dubplate-desktop -- --self-check

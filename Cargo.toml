@@ -18,5 +18,9 @@ opt-level = 3
 [profile.release]
 strip = "symbols"
 
+# Keep the signed app's input separate from release tests and profiling builds.
+[profile.packaged]
+inherits = "release"
+
 [profile.dev.package.ebur128]
 opt-level = 3

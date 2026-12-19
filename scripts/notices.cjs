@@ -5,7 +5,8 @@ const path = require("node:path");
 const { execFileSync: exec } = require("node:child_process");
 const target = "aarch64-apple-darwin";
 const read = file => fs.readFileSync(file, "utf8");
-const cargo = (...args) => exec("cargo", [...args, "--locked", "--offline"],
+// A first build may still need manifests for development dependencies.
+const cargo = (...args) => exec("cargo", [...args, "--locked"],
   { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 
 // These published crates omit upstream notices. Map their .cargo_vcs_info
