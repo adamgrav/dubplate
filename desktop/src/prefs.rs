@@ -26,6 +26,7 @@ pub struct Settings {
     pub show_inspector: bool,
     pub recursive: bool,
     pub columns: Vec<Column>,
+    pub widths: std::collections::BTreeMap<Column, f32>,
     pub recent: Vec<PathBuf>,
     pub scale: Scale,
     pub fft: usize,
@@ -43,6 +44,7 @@ impl Default for Settings {
             show_side: true,
             show_inspector: true,
             recursive: false,
+            widths: Default::default(),
             columns: vec![
                 Column::Number,
                 Column::Title,

@@ -595,3 +595,30 @@ fn active_row_reads_ahead_of_a_busy_folder_scan() {
     rt.frame(DT);
     assert!(rt.state.library.scan.is_none());
 }
+
+#[test]
+fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    let at = rt.presented("columns").unwrap().0;
+    rt.click("columns");
+    rt.resolve_popup(Some("Composer")).unwrap();
+    rt.frame(DT);
+    rt.frame(DT);
+    let header = rt.presented("sort-Composer").unwrap().0;
+    let field = rt.presented("cell-0-COMPOSER").unwrap().0;
+    assert!((header[0] - field[0]).abs() < 1., "{header:?} {field:?}");
+    assert!(header[0] + header[2] <= at[0] + 3., "{header:?} {at:?}");
+    assert_eq!(at, rt.presented("columns").unwrap().0);
+    let [x, y, w, h] = rt.presented("resize-Time").unwrap().0;
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_move(x + w / 2. + 18., y + h / 2.);
+    rt.pointer_up(x + w / 2. + 18., y + h / 2.);
+    rt.frame(DT);
+    assert!(rt.state.prefs.widths[&library::Column::Duration] > 77.);
+    rt.click("columns");
+    rt.resolve_popup(Some("reset-columns")).unwrap();
+    rt.frame(DT);
+    assert!(rt.state.prefs.widths.is_empty());
+    assert_eq!(rt.state.prefs.columns, Settings::default().columns);
+}

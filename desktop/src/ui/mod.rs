@@ -252,6 +252,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
                 s.prefs.show_side = true;
                 s.prefs.show_inspector = true;
                 s.prefs.columns = d.columns;
+                s.prefs.widths.clear();
                 s.table_only = false;
                 s.chart_only = false;
             }
@@ -418,7 +419,16 @@ fn column_menu(s: &mut State, tx: &mut Tx) {
             .checked(s.prefs.columns.contains(&col)),
         );
     }
-    tx.popup_menu(menu, "columns", |s: &mut State, choice, _| {
+    menu = menu
+        .separator()
+        .item(PopupItem::new("reset-columns", "Reset columns"));
+    tx.popup_menu(menu, "columns", |s: &mut State, choice, tx| {
+        if choice == Some("reset-columns") {
+            s.prefs.columns = crate::Settings::default().columns;
+            s.prefs.widths.clear();
+            tx.scroll_to_instant("column-scroll", 0., 0.);
+            return;
+        }
         let Some(&col) = COLUMNS.iter().find(|c| Some(c.label()) == choice) else {
             return;
         };
@@ -428,28 +438,38 @@ fn column_menu(s: &mut State, tx: &mut Tx) {
             }
         } else {
             s.prefs.columns.push(col);
+            tx.scroll_to_instant("column-scroll", 20_000., 0.);
         }
     })
 }
-fn cell(el: El, col: Column, elastic: bool) -> El {
-    if elastic {
-        el.w(0.).min_w(0.).grow(1.)
-    } else {
-        el.w(col.width())
-    }
-}
 fn table(s: &State, p: Palette, width: f32) -> El {
     let l = &s.library;
-    let mut columns = s.prefs.columns.clone();
+    let columns = &s.prefs.columns;
     let elastic = columns
         .iter()
         .copied()
         .find(|c| matches!(c, Column::Title | Column::File))
         .unwrap_or(columns[0]);
-    while columns.len() > 1 && columns.iter().map(|c| c.width()).sum::<f32>() > width - 67. {
-        if let Some(i) = columns.iter().rposition(|c| *c != elastic) {
-            columns.remove(i);
-        }
+    let mut columns: Vec<_> = columns
+        .iter()
+        .map(|&c| {
+            (
+                c,
+                s.prefs
+                    .widths
+                    .get(&c)
+                    .copied()
+                    .unwrap_or_else(|| c.width())
+                    .clamp(34., 600.),
+            )
+        })
+        .collect();
+    let natural = columns.iter().map(|(_, w)| w).sum::<f32>() + 55.;
+    let surface_width = natural.max(width);
+    if !s.prefs.widths.contains_key(&elastic)
+        && let Some((_, w)) = columns.iter_mut().find(|(c, _)| *c == elastic)
+    {
+        *w += surface_width - natural;
     }
     let mut header = row()
         .w_full()
@@ -458,7 +478,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
         .pl(16.)
         .pr(9.)
         .fill(p.sub);
-    for &col in &columns {
+    for &(col, col_width) in &columns {
         let text = match l.sort {
             Some((v, d)) if v == col => format!("{} {}", col.label(), if d { "↓" } else { "↑" }),
             _ => col.label().to_string(),
@@ -475,10 +495,10 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                 tx.scroll_to_instant("viewport", 0., 0.);
             })
             .child(label(text, 11.5, 600., p.muted).w_full());
-        header = header.child(cell(b, col, col == elastic));
+        header = header
+            .child(b.w(col_width - 10.))
+            .child(col_resize(p, col, col_width).mr(4.));
     }
-    header =
-        header.child(symbol("columns", "Choose columns", &COLUMNS_ICON, p).on_press(column_menu));
     let list = col()
         .key("track-rows")
         .w_full()
@@ -530,7 +550,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                             .fill(p.accent),
                     );
                 }
-                for &col in &columns {
+                for &(col, col_width) in &columns {
                     let ink = if selected {
                         p.inverse
                     } else if item.error.is_some() {
@@ -568,7 +588,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     } else {
                         text
                     };
-                    r = r.child(cell(node, col, col == elastic));
+                    r = r.child(node.w(col_width));
                 }
                 r
             },
@@ -596,13 +616,60 @@ fn table(s: &State, p: Palette, width: f32) -> El {
             .scroll(ScrollSpec::default())
             .child(list)
     };
+    let surface = col()
+        .key("table-surface")
+        .h_full()
+        .w(surface_width)
+        .min_h(0.)
+        .child(header)
+        .child(line(p))
+        .child(content);
     col()
         .key("table")
         .w_full()
         .min_h(0.)
-        .child(header)
-        .child(line(p))
-        .child(content)
+        .child(
+            row()
+                .key("column-scroll")
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .scroll_x()
+                .child(surface),
+        )
+        .child(
+            row()
+                .key("column-button")
+                .absolute(width - 39., 0.)
+                .h(32.)
+                .w(39.)
+                .items_center()
+                .fill(p.sub)
+                .child(symbol("columns", "Choose columns", &COLUMNS_ICON, p).on_press(column_menu)),
+        )
+}
+
+fn col_resize(p: Palette, col: Column, width: f32) -> El {
+    row()
+        .key(format!("resize-{}", col.label()))
+        .w(6.)
+        .h_full()
+        .center()
+        .cursor(Cursor::ResizeEw)
+        .help(format!("Resize {}", col.label()))
+        .hover(p.accent.alpha(0.35))
+        .child(el().w(1.).h(12.).fill(p.line))
+        .on_drag(move |s: &mut State, d: &mut Drag, _| {
+            if d.phase == Phase::Down {
+                d.data = width;
+            }
+            let target = if d.escaped || d.cancelled {
+                d.data
+            } else {
+                d.data + d.dx
+            };
+            s.prefs.widths.insert(col, target.clamp(34., 600.));
+        })
 }
 fn info(s: &State, p: Palette) -> El {
     let mut body = col().w_full().padding(16.).gap(12.).child(
@@ -794,7 +861,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         0.
     };
-    let width = w - right - left - 10.;
+    let width =
+        w - right - left - if left > 0. { 5. } else { 0. } - if right > 0. { 5. } else { 0. };
     let mut body = row().w_full().grow(1.).min_h(0.);
     if left > 0. {
         body = body.child(sidebar(s, p, left)).child(splitter(p, true));

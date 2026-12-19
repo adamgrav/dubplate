@@ -230,7 +230,23 @@ impl State {
             Key::Command('z') => self.history(ev.mods.shift, tx),
             Key::Enter | Key::Function(2) if self.editor.inline.is_none() => {
                 if let Some(i) = self.library.active {
-                    self.inline(i, "TITLE", tx);
+                    if self.chart_only {
+                        self.chart_only = false;
+                    }
+                    let first = self.prefs.columns.iter().find_map(|c| c.tag());
+                    let key = if self.prefs.columns.contains(&library::Column::Title) {
+                        Some("TITLE")
+                    } else {
+                        first
+                    };
+                    if let Some(key) = key {
+                        self.inline(i, key, tx);
+                        tx.scroll_into_view("inline");
+                    } else {
+                        self.prefs.show_inspector = true;
+                        self.editor.tab = editor::Tab::Tags;
+                        tx.focus_when_shown("tag-TITLE", true);
+                    }
                 }
             }
             Key::Command('1') => {
