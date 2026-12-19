@@ -225,7 +225,13 @@ impl Accumulator {
         let x = self.column(center);
         let rows = n / 2;
         // Stretch the frame over one hop for recordings shorter than the display.
-        let end = (self.column(center + n / 2).max(x + 1)).min(COLUMNS);
+        // column() returns an addressable index. The exclusive boundary of
+        // the last hop must be one past the image to include its final pixel.
+        let end = if center + n / 2 >= self.expected {
+            COLUMNS
+        } else {
+            self.column(center + n / 2).max(x + 1)
+        };
         let channels = if self.request.channel == Channel::Max {
             self.channels
         } else {
