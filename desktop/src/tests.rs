@@ -251,3 +251,42 @@ fn artwork_add_export_resize_and_undo() {
     wait(&mut rt, |s| !s.artwork.busy());
     assert_eq!(rt.state.pictures().len(), 2);
 }
+
+#[test]
+fn batch_number_and_rename() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    rt.click("batch");
+    wait(&mut rt, |s| s.batch.changes.len() == 5);
+    assert!(rt.state.batch.changes[2].after.contains("TRACKTOTAL"));
+    rt.click("stage-batch");
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().get("TRACKTOTAL"), "5");
+    rt.click("batch");
+    rt.frame(DT);
+    rt.click("rename");
+    wait(&mut rt, |s| s.batch.changes.len() == 5);
+    assert_eq!(rt.state.batch.changes[0].after, "01 - Breakwater.flac");
+    rt.click("stage-batch");
+    rt.frame(DT);
+    let path = rt.state.library.rows[2].path.clone();
+    assert!(
+        rt.state.editor.history.pending()[&path]
+            .patch
+            .name
+            .is_some()
+    );
+    rt.click("undo");
+    rt.frame(DT);
+    assert!(
+        rt.state.editor.history.pending()[&path]
+            .patch
+            .name
+            .is_none()
+    );
+    rt.click("undo");
+    rt.frame(DT);
+    assert!(rt.state.editor.history.pending().is_empty());
+}

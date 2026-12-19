@@ -64,6 +64,7 @@ pub struct Field {
 #[derive(Default)]
 pub struct Editor {
     pub history: History,
+    pub revision: u64,
     pub fields: Vec<Field>,
     pub tab: Tab,
     pub inline: Option<String>,
@@ -195,6 +196,7 @@ impl State {
         if paths.is_empty() {
             return;
         }
+        self.editor.revision += 1;
         for path in paths {
             if let Some(&i) = self.library.index.get(&path) {
                 self.library.rows[i].sync(&self.editor.history);

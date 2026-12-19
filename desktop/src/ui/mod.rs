@@ -9,6 +9,7 @@ use rune::{
 };
 use std::borrow::Cow;
 pub const ROW_HEIGHT: f32 = 32.;
+mod batch;
 mod chart;
 mod icons;
 mod tags;
@@ -134,6 +135,7 @@ fn toolbar(s: &State, p: Palette) -> El {
             pill("split", "Split", !s.chart_only && !s.table_only, p)
                 .help("Table and spectrum · ⌘1")
                 .on_press(|s: &mut State| {
+                    s.batch.active = false;
                     s.chart_only = false;
                     s.table_only = false;
                 }),
@@ -142,6 +144,7 @@ fn toolbar(s: &State, p: Palette) -> El {
             pill("chart-mode", "Spectrum", s.chart_only, p)
                 .help("Spectrum only · ⌘2")
                 .on_press(|s: &mut State| {
+                    s.batch.active = false;
                     s.chart_only = true;
                     s.table_only = false;
                 }),
@@ -150,6 +153,7 @@ fn toolbar(s: &State, p: Palette) -> El {
             pill("list-mode", "Table", s.table_only, p)
                 .help("Table only · ⌘3")
                 .on_press(|s: &mut State| {
+                    s.batch.active = false;
                     s.table_only = true;
                     s.chart_only = false;
                 }),
@@ -175,6 +179,11 @@ fn toolbar(s: &State, p: Palette) -> El {
                 .on_press(State::choose)
                 .child(icon(&FOLDER, 16.).color(p.ink))
                 .child(label("Open…", 12.5, 550., p.ink)),
+        )
+        .child(
+            button("batch", "Batch…", p)
+                .help("Batch edit and rename · ⌘J")
+                .on_press(State::batch_open),
         )
         .child(spacer())
         .child(group)
@@ -783,7 +792,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 );
         }
     }
-    if !s.table_only {
+    if s.batch.active {
+        center = center.child(batch::view(s, p));
+    } else if !s.table_only {
         center = center.child(chart::view(
             s,
             p,

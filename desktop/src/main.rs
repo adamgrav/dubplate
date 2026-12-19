@@ -1,6 +1,7 @@
 //! Dubplate native desktop.
 #![forbid(unsafe_code)]
 mod artwork;
+mod batch;
 mod editor;
 mod inspect;
 mod jobs;
@@ -22,6 +23,7 @@ use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
+    pub batch: batch::Batch,
     pub artwork: artwork::Artwork,
     pub editor: editor::Editor,
     pub prefs: Settings,
@@ -41,6 +43,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            batch: batch::Batch::default(),
             artwork: artwork::Artwork::default(),
             editor: editor::Editor::default(),
             prefs: Settings::default(),
@@ -80,6 +83,8 @@ impl State {
         self.scope.range = None;
         self.scope.reference = None;
         self.search = TextEdit::new("");
+        self.batch.active = false;
+        self.batch.invalidate();
         self.status.clear();
         if !demo && let Some(p) = paths.first() {
             let folder = if p.is_dir() {
@@ -176,6 +181,8 @@ impl State {
             Key::Command('b') => self.compare(tx),
             Key::Left if self.scope.range.is_some() => self.pan(-1.),
             Key::Right if self.scope.range.is_some() => self.pan(1.),
+            Key::Command('j') => self.batch_open(tx),
+            Key::Escape if self.batch.active => self.batch_open(tx),
             Key::Command('o') => self.choose(tx),
             Key::Command('f') => tx.focus("search", true),
             Key::Command('a') => {
@@ -189,14 +196,17 @@ impl State {
                 }
             }
             Key::Command('1') => {
+                self.batch.active = false;
                 self.chart_only = false;
                 self.table_only = false;
             }
             Key::Command('2') => {
+                self.batch.active = false;
                 self.chart_only = true;
                 self.table_only = false;
             }
             Key::Command('3') => {
+                self.batch.active = false;
                 self.chart_only = false;
                 self.table_only = true;
             }
@@ -260,6 +270,7 @@ impl State {
         changed |= self.poll_edits();
         changed |= self.poll_scope();
         changed |= self.poll_art();
+        changed |= self.poll_batch();
         if changed {
             tx.instant();
         }
