@@ -79,3 +79,5 @@ pub mod media;
 pub mod tools;
 
 pub mod art;
+
+pub mod analysis;

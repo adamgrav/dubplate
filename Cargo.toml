@@ -13,3 +13,6 @@ opt-level = 3
 
 [profile.release]
 strip = "symbols"
+
+[profile.dev.package.ebur128]
+opt-level = 3
