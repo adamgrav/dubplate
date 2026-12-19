@@ -12,6 +12,7 @@ mod prefs;
 mod queue;
 mod scope;
 mod self_check;
+mod session;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -194,6 +195,10 @@ impl State {
         self.inspect.cancel();
     }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.ops.page == operations::Page::Drafts && ev.key == Key::Command('z') {
+            self.draft_history(ev.mods.shift, tx);
+            return true;
+        }
         if self.ops.page != operations::Page::Library {
             if ev.key == Key::Escape {
                 if self.ops.writing {
@@ -211,6 +216,7 @@ impl State {
             Key::Left if ev.mods.shift => self.seek(self.transport.position - 5.),
             Key::Right if ev.mods.shift => self.seek(self.transport.position + 5.),
             Key::Command('e') if !ev.mods.shift => self.show_queue(tx),
+            Key::Command('s') if ev.mods.shift => self.drafts_page(tx),
             Key::Command('s') => self.show_review(tx),
             Key::Command('h') if ev.mods.shift => self.history_page(tx),
             Key::Command('=') | Key::Command('+') => self.zoom(0.5),
@@ -221,6 +227,7 @@ impl State {
             Key::Right if self.scope.range.is_some() => self.pan(1.),
             Key::Command('j') => self.batch_open(tx),
             Key::Escape if self.batch.active => self.batch_open(tx),
+            Key::Command('o') if ev.mods.shift => self.reopen(tx),
             Key::Command('o') => self.choose(tx),
             Key::Command('f') => tx.focus("search", true),
             Key::Command('a') => {
@@ -322,6 +329,7 @@ impl State {
         if changed {
             self.refresh();
         }
+        changed |= self.poll_notice();
         changed |= self.poll_transport();
         changed |= self.poll_edits();
         changed |= self.poll_scope();
@@ -358,6 +366,18 @@ fn app() -> App<State> {
             "open",
             "mod+o",
             State::choose,
+        ))
+        .menu_item(menu(
+            "Reopen Last Folder",
+            "reopen",
+            "mod+shift+o",
+            State::reopen,
+        ))
+        .menu_item(menu(
+            "Unsaved Drafts…",
+            "all-drafts",
+            "mod+shift+s",
+            State::drafts_page,
         ))
         .menu_item(menu("Open Demo Album", "demo", "mod+shift+d", State::demo))
         .menu_item(menu(
@@ -414,13 +434,7 @@ fn app() -> App<State> {
             s.editor.save_on_close();
         });
     let handle = app.handle();
-    app.on_ready(move |_| {
-        handle.update(|s, tx| {
-            if !s.started {
-                s.demo(tx);
-            }
-        })
-    })
+    app.on_ready(move |_| handle.update(State::startup))
 }
 
 fn main() {

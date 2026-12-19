@@ -11,6 +11,7 @@ use std::borrow::Cow;
 pub const ROW_HEIGHT: f32 = 32.;
 mod batch;
 mod chart;
+mod drafts;
 mod icons;
 mod operations;
 mod player;
@@ -235,6 +236,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
     menu = menu
         .separator()
         .item(PopupItem::new("recursive", "Include subfolders on open").checked(s.prefs.recursive))
+        .item(PopupItem::new("resume", "Reopen last folder at launch").checked(s.prefs.resume))
         .item(PopupItem::new("clear", "Clear recent folders"))
         .item(PopupItem::new("layout", "Reset layout"));
     tx.popup_menu(menu, "settings", |s: &mut State, pick, _| {
@@ -243,6 +245,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
             Some("light") => s.prefs.theme = Theme::Light,
             Some("dark") => s.prefs.theme = Theme::Dark,
             Some("recursive") => s.prefs.recursive = !s.prefs.recursive,
+            Some("resume") => s.prefs.resume = !s.prefs.resume,
             Some("clear") => s.prefs.recent.clear(),
             Some("layout") => {
                 let d = crate::Settings::default();
@@ -374,6 +377,24 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
                 .child(label("Open folder…", 12.5, 500., p.ink))
                 .child(spacer()),
         );
+    let pending = s.editor.history.pending().len();
+    if pending > 0 {
+        content = content.child(
+            button("drafts-page", &format!("Unsaved drafts  ·  {pending}"), p)
+                .w_full()
+                .on_press(State::drafts_page),
+        );
+    }
+    content = content.child(
+        click("history", "History and recovery", p)
+            .w_full()
+            .border(0., p.line)
+            .fill(Color::TRANSPARENT)
+            .on_press(State::history_page)
+            .child(icon(&HISTORY, 15.).color(p.muted))
+            .child(label("History", 12.5, 500., p.ink))
+            .child(spacer()),
+    );
     if !s.prefs.recent.is_empty() {
         content = content.child(head("Recent folders", p).mt(11.));
     }
@@ -805,7 +826,20 @@ fn status(s: &State, p: Palette) -> El {
     }
     let pending = s.editor.history.pending().len();
     if pending > 0 {
-        bar = bar.child(label(format!("{pending} drafts"), 11.5, 650., p.accent));
+        bar = bar.child(
+            button("status-drafts", &format!("{pending} drafts"), p)
+                .h(24.)
+                .help("Unsaved drafts · ⇧⌘S")
+                .on_press(State::drafts_page),
+        );
+    }
+    if s.ops.interrupted.is_some() {
+        bar = bar.child(
+            button("interrupted", "Review interrupted save", p)
+                .h(24.)
+                .border(1., p.accent)
+                .on_press(State::history_page),
+        );
     }
     if l.failed > 0 {
         bar = bar.child(label(format!("{} skipped", l.failed), 11.5, 600., p.accent));
@@ -846,6 +880,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::operations::Page::Review => return operations::review(s, p),
         crate::operations::Page::History => return operations::activity(s, p),
         crate::operations::Page::Convert => return queue::view(s, p),
+        crate::operations::Page::Drafts => return drafts::view(s, p),
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();

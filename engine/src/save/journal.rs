@@ -315,3 +315,41 @@ pub fn journals(base: &Path) -> Result<Vec<PathBuf>> {
     list.reverse();
     Ok(list)
 }
+
+/// Detect an interrupted save without following any paths from the journal.
+/// Opening the full History view performs the potentially slow volume checks.
+pub fn latest_interruption(base: &Path) -> Result<Option<String>> {
+    let Some(path) = journals(base)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let file = File::open(&path)?;
+    let mut phases = Vec::new();
+    let mut partial = false;
+    for line in BufReader::new(&file).split(b'\n') {
+        let bytes = line?;
+        let Ok(record) = serde_json::from_slice::<Record>(&bytes) else {
+            partial = true;
+            break;
+        };
+        ensure!(record.index <= phases.len(), "Invalid journal sequence");
+        if record.index == phases.len() {
+            phases.push(record.phase);
+        } else {
+            phases[record.index] = record.phase;
+        }
+    }
+    let interrupted = partial
+        || phases.iter().any(|p| {
+            matches!(
+                p,
+                Phase::Staging | Phase::Prepared | Phase::Swapped | Phase::Restoring
+            )
+        })
+        || (phases.contains(&Phase::Pending) && !phases.contains(&Phase::Failed));
+    Ok(interrupted.then(|| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }))
+}

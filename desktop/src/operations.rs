@@ -21,6 +21,7 @@ pub enum Page {
     Review,
     History,
     Convert,
+    Drafts,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Group {
@@ -112,6 +113,9 @@ pub struct Operations {
     pub writing: bool,
     pub quit: bool,
     pub revision: u64,
+    pub draft_paths: Vec<PathBuf>,
+    pub notice_job: Option<Job<Result<Option<String>, String>>>,
+    pub interrupted: Option<String>,
     task: Option<Job<Result<Event>>>,
     pub base: Option<PathBuf>,
 }
@@ -237,6 +241,7 @@ impl State {
             return;
         }
         self.ops.page = Page::Library;
+        self.ops.draft_paths.clear();
         self.ops.reset();
         self.ops.lines.clear();
         self.ops.archive = None;
@@ -559,6 +564,14 @@ impl State {
                 }
                 Ok(Event::Progress(msg)) => self.ops.message = msg,
                 Ok(Event::Archive(archive)) => {
+                    if let Some(name) = &self.ops.interrupted
+                        && archive
+                            .files
+                            .get(archive.which)
+                            .is_some_and(|p| p.file_name().is_some_and(|n| n == name.as_str()))
+                    {
+                        self.prefs.reviewed = self.ops.interrupted.take();
+                    }
                     self.ops.archive = Some(archive);
                     self.ops.message.clear();
                 }

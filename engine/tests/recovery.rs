@@ -118,9 +118,14 @@ fn crashed_move_recovers_from_last_complete_record() -> Result<()> {
     let mut bytes = fs::read(&path)?;
     bytes.truncate(bytes.len() - 80);
     fs::write(&path, bytes)?;
+    assert_eq!(
+        save::latest_interruption(&s.journal)?.as_deref(),
+        path.file_name().unwrap().to_str()
+    );
     let mut j = Journal::open(&path)?;
     assert_eq!(j.records[0].phase, Phase::Swapped);
     j.restore(0)?;
+    assert_eq!(save::latest_interruption(&s.journal)?, None);
     assert!(save::storage::matches(&item.track.path, item.track.stamp));
     assert_eq!(
         media::read(&item.track.path, &s.cancel)?.get("ALBUMARTIST"),

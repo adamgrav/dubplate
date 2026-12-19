@@ -4,7 +4,7 @@
 mod journal;
 mod plan;
 pub mod storage;
-pub use journal::{Journal, Phase, Record, journals};
+pub use journal::{Journal, Phase, Record, journals, latest_interruption};
 pub use plan::{Item, Mode, Plan, Step};
 
 use crate::{

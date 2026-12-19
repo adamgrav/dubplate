@@ -622,3 +622,40 @@ fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
     assert!(rt.state.prefs.widths.is_empty());
     assert_eq!(rt.state.prefs.columns, Settings::default().columns);
 }
+
+#[test]
+fn drafts_follow_files_and_can_be_reopened_or_discarded() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.set_field("ALBUMARTIST", vec!["Ensemble".into()]);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    rt.click("drafts-page");
+    rt.frame(DT);
+    assert_eq!(rt.state.ops.page, operations::Page::Drafts);
+    assert_eq!(rt.state.ops.draft_paths.len(), 1);
+    rt.click("discard-draft-0");
+    rt.frame(DT);
+    assert!(rt.state.editor.history.pending().is_empty());
+    rt.key(KeyEvent::from(Key::Command('z')));
+    rt.frame(DT);
+    assert_eq!(rt.state.ops.draft_paths.len(), 1);
+    rt.click("open-draft-0");
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.scan.is_none()
+    });
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUMARTIST"),
+        "Ensemble"
+    );
+    assert!(!rt.state.can_update());
+    rt.key(KeyEvent {
+        key: Key::Command('o'),
+        mods: rune::Mods::SHIFT,
+    });
+    loaded(&mut rt);
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUMARTIST"),
+        "Ensemble"
+    );
+}
