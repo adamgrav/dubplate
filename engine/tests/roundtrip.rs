@@ -340,3 +340,108 @@ fn legacy_tag_does_not_get_shadowed_by_a_new_id3_block() -> Result<()> {
     assert!(tag::prepare(&t, &patch, dir.path(), &cancel).is_err());
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn album_swap_preserves_pcm_timing_and_restores_every_writable_format() -> Result<()> {
+    use anyhow::ensure;
+    use dubplate_engine::save::{self, Item, Journal, Mode, Plan};
+    use std::fs;
+    fn decoded(path: &Path) -> Result<Vec<u8>> {
+        let mut cmd = tools::command("ffmpeg");
+        tools::input(&mut cmd, path)?;
+        cmd.args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ]);
+        tools::output(&mut cmd, &Cancel::default(), 4 * 1024 * 1024)
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let cancel = Cancel::default();
+    let mut items = vec![];
+    let mut originals = vec![];
+    let cover = Picture::from_file(&samples().join("cover.jpg"), 3)?;
+    for (i, (ext, codec, args)) in [
+        ("flac", "flac", &[][..]),
+        ("mp3", "libmp3lame", &["-id3v2_version", "3"]),
+        ("mp3", "libmp3lame", &["-id3v2_version", "4"]),
+        ("ogg", "libvorbis", &[]),
+        ("opus", "libopus", &[]),
+        ("m4a", "aac", &[]),
+        ("m4a", "alac", &["-movflags", "+faststart"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = root.join(format!("Étude {i}.{ext}"));
+        fs::rename(encode(&root, ext, codec, args)?, &path)?;
+        xattr::set(&path, "org.dubplate.test", b"retained")?;
+        let track = media::read(&path, &cancel)?;
+        let mut patch = Patch::default();
+        for (k, v) in [
+            ("TITLE", "Lumière · 潮"),
+            ("ALBUMARTIST", "North Pier Collective"),
+            ("ARTISTSORT", "Pier, North"),
+            ("ALBUMSORT", "Studies, Tidal"),
+            ("COMPOSER", "Duo ∆"),
+            ("COMPILATION", "1"),
+            ("TRACKNUMBER", "3"),
+            ("TRACKTOTAL", "12"),
+            ("DISCNUMBER", "2"),
+            ("DISCTOTAL", "3"),
+            ("BPM", "122"),
+            ("COMMENT", "North; south"),
+            ("ISRC", "ZZAAA2600001"),
+            ("CATALOGNUMBER", "DP-001"),
+            ("GENRE", "Electronic"),
+            ("DATE", "2026"),
+        ] {
+            patch.put(&track.tags, k, vec![v.to_owned()])?;
+        }
+        patch.art.insert(3, Some(cover.clone()));
+        patch.rename(&path, format!("Final/{i:02} · Lumière.{ext}").into())?;
+        originals.push((fs::read(&path)?, decoded(&path)?));
+        items.push(Item { track, patch });
+    }
+    let plan = Plan::build(items, Mode::Update, &cancel)?;
+    let result = save::run(plan, &root.join("journal"), &cancel, |_| {})?;
+    ensure!(
+        result.error.is_none(),
+        "Direct save failed: {:?}",
+        result.error
+    );
+    assert_eq!(result.completed.len(), originals.len());
+    for (i, (source, dest)) in result.completed.iter().enumerate() {
+        assert!(!source.exists());
+        let t = media::read(dest, &cancel)?;
+        assert_eq!(t.title(), "Lumière · 潮");
+        assert_eq!(t.get("ARTISTSORT"), "Pier, North");
+        assert_eq!(t.get("TRACKTOTAL"), "12");
+        assert_eq!(t.get("COMMENT"), "North; south");
+        assert_eq!(art::embedded(dest)?[0].data, cover.data);
+        assert_eq!(
+            xattr::get(dest, "org.dubplate.test")?,
+            Some(b"retained".to_vec())
+        );
+        let pcm = decoded(dest)?;
+        ensure!(
+            !pcm.is_empty() && pcm == originals[i].1,
+            "Decoded bytes or timing changed on {}",
+            dest.display()
+        );
+    }
+    for (i, (source, dest)) in result.completed.iter().enumerate().rev() {
+        Journal::open(&result.journal)?.restore(i)?;
+        assert!(!dest.exists());
+        ensure!(fs::read(source)? == originals[i].0, "Restored bytes differ");
+        Journal::open(&result.journal)?.cleanup(i)?;
+    }
+    Ok(())
+}

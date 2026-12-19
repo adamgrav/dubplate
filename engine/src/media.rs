@@ -155,8 +155,10 @@ impl Track {
 }
 
 fn key(k: ItemKey) -> String {
-    if k == ItemKey::Year {
-        return "DATE".into();
+    match k {
+        ItemKey::Year => return "DATE".into(),
+        ItemKey::IntegerBpm => return "BPM".into(),
+        _ => {}
     }
     k.map_key(TagType::VorbisComments)
         .map(str::to_owned)

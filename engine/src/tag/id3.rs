@@ -268,6 +268,12 @@ fn text_frame(out: &mut Vec<u8>, version: u8, key: &str, v: &[String]) -> Result
         version == 4 || v.len() == 1,
         "Repeated {key} values require ID3v2.4"
     );
+    if key == "BPM" {
+        ensure!(
+            v[0].parse::<u16>().is_ok(),
+            "ID3 tempo needs a whole number"
+        );
+    }
     let id = match key {
         "TRACKNUMBER" => "TRCK",
         "DISCNUMBER" => "TPOS",
