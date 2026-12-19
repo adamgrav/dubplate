@@ -82,14 +82,17 @@ impl Spectrum {
     pub fn max_freq(&self) -> f64 {
         self.rate as f64 / 2.
     }
+    pub fn rows(&self) -> usize {
+        self.request.fft / 2
+    }
     pub fn level(&self, time: f64, hz: f64) -> Option<f32> {
         let dx = time - self.request.start;
         if !(0.0..self.measured).contains(&dx) || !(0.0..self.max_freq()).contains(&hz) {
             return None;
         }
         let x = (dx / self.length * COLUMNS as f64) as usize;
-        let y = (hz / self.max_freq() * ROWS as f64) as usize;
-        self.bins.get(x * ROWS + y).map(|&v| level(v))
+        let y = (hz / self.max_freq() * self.rows() as f64) as usize;
+        self.bins.get(x * self.rows() + y).map(|&v| level(v))
     }
 }
 fn level(v: u8) -> f32 {
@@ -163,7 +166,7 @@ impl Accumulator {
             data: vec![Complex32::default(); n],
             buffer: vec![0.; n * channels],
             filled: n / 2,
-            bins: vec![0.; COLUMNS * ROWS],
+            bins: vec![0.; COLUMNS * (n / 2)],
             wave: vec![0.; COLUMNS],
             peak: 0.,
             hits: 0,
@@ -220,6 +223,7 @@ impl Accumulator {
     fn transform(&mut self, center: usize) {
         let n = self.request.fft;
         let x = self.column(center);
+        let rows = n / 2;
         // Stretch the frame over one hop for recordings shorter than the display.
         let end = (self.column(center + n / 2).max(x + 1)).min(COLUMNS);
         let channels = if self.request.channel == Channel::Max {
@@ -241,22 +245,18 @@ impl Accumulator {
             }
             self.fft
                 .process_with_scratch(&mut self.data, &mut self.scratch);
-            let col = &mut self.bins[x * ROWS..(x + 1) * ROWS];
+            let col = &mut self.bins[x * rows..(x + 1) * rows];
             for (i, v) in self.data[..n / 2].iter().enumerate() {
                 let power = v.norm_sqr();
                 self.total += power as f64;
                 if i * self.rate as usize >= 16000 * n {
                     self.high += power as f64
                 }
-                let row = i * ROWS / (n / 2);
-                let top = ((i + 1) * ROWS / (n / 2)).max(row + 1);
-                for cell in &mut col[row..top] {
-                    *cell = cell.max(power);
-                }
+                col[i] = col[i].max(if i == 0 { power * 0.25 } else { power });
             }
         }
         for j in x + 1..end {
-            self.bins.copy_within(x * ROWS..(x + 1) * ROWS, j * ROWS);
+            self.bins.copy_within(x * rows..(x + 1) * rows, j * rows);
         }
     }
     fn snapshot(&self, complete: bool) -> Spectrum {
@@ -305,7 +305,9 @@ impl Accumulator {
             complete,
             bins: bins.into(),
             wave: self.wave.clone().into(),
-            short: complete && (measured - length).abs() > 0.15_f64.max(length * 0.002),
+            short: complete
+                && self.request.length.is_none()
+                && (measured - length).abs() > 0.15_f64.max(length * 0.002),
         }
     }
     fn finish(mut self) -> Result<Spectrum> {
@@ -329,6 +331,10 @@ pub fn analyze(
     track.stamp.check(&track.path)?;
     let seconds = request.length.unwrap_or(track.duration - request.start);
     let mut acc = Accumulator::new(track.rate, track.channels as usize, seconds, request)?;
+    if request.start >= track.duration && request.length.is_some() {
+        // Linked zoom entirely beyond the shorter track.
+        return Ok(acc.snapshot(true));
+    }
     let mut cmd = tools::command("ffmpeg");
     if request.start > 0. {
         cmd.args(["-ss", &format!("{:.8}", request.start)]);

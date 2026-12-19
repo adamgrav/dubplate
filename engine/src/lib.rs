@@ -5,3 +5,5 @@ pub mod art;
 pub mod media;
 pub mod raster;
 pub mod tools;
+
+pub mod png;

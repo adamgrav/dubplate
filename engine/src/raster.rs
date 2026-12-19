@@ -19,7 +19,7 @@ impl Default for Scale {
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Axis {
     pub scale: Scale,
     pub max_hz: f64,
@@ -49,7 +49,7 @@ impl Axis {
     }
 }
 
-fn colour(v: u8, floor: i16) -> [u8; 4] {
+pub(crate) fn colour(v: u8, floor: i16) -> [u8; 4] {
     const STOPS: [[u8; 3]; 10] = [
         [8, 11, 27],
         [24, 24, 66],
@@ -78,12 +78,13 @@ pub fn render(s: &Spectrum, axis: Axis) -> Vec<u8> {
     let mut rgba = vec![0; COLUMNS * ROWS * 4];
     // Integrate all source bins covered by a pixel to retain narrow spectral lines.
     let mut bounds = [None; ROWS];
+    let rows = s.rows();
     for (y, range) in bounds.iter_mut().enumerate() {
         let hz = axis.freq(y as f64 / ROWS as f64);
-        let lo = (hz / s.max_freq() * ROWS as f64) as usize;
-        let hi = (axis.freq((y + 1) as f64 / ROWS as f64) / s.max_freq() * ROWS as f64) as usize;
-        if lo < ROWS {
-            *range = Some((lo, hi.clamp(lo + 1, ROWS)));
+        let lo = (hz / s.max_freq() * rows as f64) as usize;
+        let hi = (axis.freq((y + 1) as f64 / ROWS as f64) / s.max_freq() * rows as f64) as usize;
+        if lo < rows {
+            *range = Some((lo, hi.clamp(lo + 1, rows)));
         }
     }
     for x in 0..COLUMNS {
@@ -97,7 +98,7 @@ pub fn render(s: &Spectrum, axis: Axis) -> Vec<u8> {
             let mut px = if !missing && let Some((lo, hi)) = *bound {
                 let mut max = 0;
                 for col in start..end {
-                    for v in &s.bins[col * ROWS + lo..col * ROWS + hi] {
+                    for v in &s.bins[col * rows + lo..col * rows + hi] {
                         max = max.max(*v);
                     }
                 }
