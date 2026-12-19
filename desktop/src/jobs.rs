@@ -1,5 +1,8 @@
 //! A bounded result pipe per job. Dropping a job closes the receiver and
 //! cancels the worker, so stale results cannot reach a new selection.
+#[cfg(test)]
+pub mod controlled;
+
 use dubplate_engine::tools::Cancel;
 use rune::Waker;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -57,11 +60,16 @@ impl<T: Send + 'static> Job<T> {
             cancel: cancel.clone(),
             wake: wake.clone(),
         };
-        lane.workers().enqueue(Task {
+        let task = Task {
             cancel: cancel.clone(),
             work: Box::new(move || run(out)),
             wake: wake.clone(),
-        });
+        };
+        #[cfg(test)]
+        let Some(task) = controlled::enqueue(lane, task) else {
+            return Self { rx, cancel };
+        };
+        lane.workers().enqueue(task);
         Self { rx, cancel }
     }
     pub fn drain(slot: &mut Option<Self>, limit: usize) -> Vec<T> {

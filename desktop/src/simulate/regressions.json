@@ -1,0 +1,35 @@
+[
+  {
+    "model": "selection",
+    "token": "tpbt1_VFBCVAEB3H2bnE_x_HwCAAgLAAAAAAAFCwAAAABvIuq0",
+    "steps": [
+      "FilterBlue",
+      "ShiftDown"
+    ]
+  },
+  {
+    "model": "edits",
+    "token": "tpbt1_VFBCVAEBajZm0dp5dkkCAAMFAAAAAAAABgAAAACAbVMc",
+    "steps": [
+      "ClearAll",
+      "One"
+    ]
+  },
+  {
+    "model": "timeline",
+    "token": "tpbt1_VFBCVAEB4klrBkDOqQYCAAoQAAAAAAAJEAAAAABRACJN",
+    "steps": [
+      "Stop",
+      "PlayPause"
+    ]
+  },
+  {
+    "model": "timeline",
+    "token": "tpbt1_VFBCVAEBzwHe8g3lK2cDAAAQAAAAAAAFEAAAAAAAABAAAAAA4f3I4g",
+    "steps": [
+      "Compare",
+      "Zoom",
+      "Compare"
+    ]
+  }
+]

@@ -77,14 +77,7 @@ impl State {
     pub fn compare(&mut self, tx: &mut Tx) {
         self.transport = Default::default();
         if self.scope.reference.take().is_some() {
-            if self
-                .scope
-                .range
-                .is_some_and(|(start, _)| start >= self.duration())
-            {
-                self.scope.range = None;
-                self.analyze();
-            }
+            self.fit_selection();
             self.align();
             return;
         }
@@ -160,9 +153,20 @@ impl State {
         }
         changed || busy && self.scope.export.is_none()
     }
+    // The longest visible track can change while comparing or unpinning.
+    // Keep the zoom level when it fits, then move the left edge if needed.
+    pub fn fit_selection(&mut self) -> bool {
+        let before = self.scope.range;
+        if let Some((start, len)) = before {
+            self.focus_range(start, len);
+        }
+        self.scope.range != before
+    }
+
     pub fn focus_range(&mut self, start: f64, seconds: f64) {
         let max = self.duration();
         if max <= 0. {
+            self.scope.range = None;
             return;
         }
         let length = seconds.clamp(0.1_f64.min(max), max);

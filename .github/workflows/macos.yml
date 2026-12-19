@@ -23,6 +23,10 @@ jobs:
           nix flake check --no-build
       - name: Check formatting, lint, test and build
         run: nix develop -c just check
+      - name: Replay UI regressions and explore new sequences
+        run: |
+          nix develop -c just simulate-regressions
+          nix develop -c just simulate
       - name: Verify the relocated app with its own media tools
         run: nix develop -c just bundle
       - name: Check generated files

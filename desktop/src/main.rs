@@ -14,6 +14,8 @@ mod scope;
 mod self_check;
 mod session;
 #[cfg(test)]
+mod simulate;
+#[cfg(test)]
 mod tests;
 mod transport;
 mod ui;
@@ -172,6 +174,8 @@ impl State {
             self.transport = Default::default();
             if self.scope.reference.is_none() {
                 self.scope.range = None;
+            } else if self.fit_selection() {
+                return; // the new range already restarted both analyses
             }
             self.scope.pointer = None;
             if let Some(t) = self.library.track() {

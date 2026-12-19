@@ -24,6 +24,7 @@ lint:
     bash -n samples.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
+    node --check scripts/simulate.cjs
     node --check scripts/notices.cjs
     /usr/bin/plutil -lint scripts/Info.plist
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -56,3 +57,20 @@ check-kid3: ensure-fixtures
 
 bench-window: ensure-fixtures
     cargo run --release --locked -p dubplate-desktop --features window-bench -- --measure-window
+
+test-ui: ensure-fixtures
+    cargo test --locked -p dubplate-desktop
+
+[positional-arguments]
+simulate *args: ensure-fixtures
+    @node scripts/simulate.cjs "$@"
+
+simulate-deep: ensure-fixtures
+    @node scripts/simulate.cjs --seeds 41..45 --runs 100
+
+[positional-arguments]
+simulate-replay model token: ensure-fixtures
+    @node scripts/simulate.cjs "$1" --replay "$2"
+
+simulate-regressions: ensure-fixtures
+    @node scripts/simulate.cjs --regressions

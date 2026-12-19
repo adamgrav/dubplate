@@ -979,6 +979,9 @@ fn status(s: &State, p: Palette) -> El {
     bar
 }
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // Pointer presses on buttons should leave Space and arrow keys with
+    // the workbench. Tab, text fields and accessibility retain focus.
+    cx.keyboard_focus_only();
     let p = Palette::new(match s.prefs.theme {
         Theme::Light => false,
         Theme::Dark => true,

@@ -393,6 +393,7 @@ impl Library {
             if self.active == Some(i) {
                 self.active = self.selected.first().copied();
             }
+            self.anchor = self.active;
         } else {
             self.active = Some(i);
             self.selected.insert(i);
@@ -497,6 +498,11 @@ impl Library {
             if let Some(i) = self.active {
                 self.selected.insert(i);
             }
+        }
+        // A filter can hide the range anchor even if the active track
+        // survives. Shift-navigation must start from a visible selection.
+        if self.anchor.is_none_or(|i| !self.selected.contains(&i)) {
+            self.anchor = self.active;
         }
     }
     pub fn sort(&mut self, col: Column) {
