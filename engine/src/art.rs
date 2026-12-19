@@ -138,7 +138,11 @@ pub fn embedded(path: &Path) -> Result<Vec<Picture>> {
                 "Embedded artwork exceeds the 64 MiB preview budget"
             );
             Ok(Picture {
-                kind: p.pic_type().as_u8(),
+                kind: if crate::media::demuxer(path) == Some("mov") {
+                    3
+                } else {
+                    p.pic_type().as_u8()
+                },
                 description: p.description().unwrap_or("").into(),
                 mime: p
                     .mime_type()

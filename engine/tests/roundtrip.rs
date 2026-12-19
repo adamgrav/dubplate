@@ -194,3 +194,74 @@ fn unknown_private_frame_and_flagged_header() -> Result<()> {
     assert_eq!(std::fs::read(&path)?, bytes);
     Ok(())
 }
+
+fn check_m4a(codec: &str, fast: bool) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = encode(
+        dir.path(),
+        "m4a",
+        codec,
+        if fast {
+            &["-movflags", "+faststart"]
+        } else {
+            &[]
+        },
+    )?;
+    let cancel = Cancel::default();
+    let t = media::read(&path, &cancel)?;
+    let mut patch = Patch::default();
+    for (k, v) in [
+        ("TITLE", "Voorjaar Δ"),
+        ("ALBUMARTIST", "Uitvoerenden"),
+        ("COMMENT", "Ellipsis…"),
+        ("TRACKNUMBER", "03"),
+        ("TRACKTOTAL", "12"),
+        ("DISCNUMBER", "1"),
+        ("DISCTOTAL", "2"),
+        ("DATE", "1998"),
+        ("X-LOCAL", "Hidden Δ"),
+        ("COMPILATION", "1"),
+        ("BPM", "125"),
+        ("ALBUMARTISTSORT", "A"),
+    ] {
+        patch.put(&t.tags, k, vec![v.to_owned()])?;
+    }
+    patch.put(&t.tags, "GENRE", vec![])?;
+    patch.put(&t.tags, "ARTIST", vec!["One".into(), "Tŵo".into()])?;
+    patch.art.insert(
+        3,
+        Some(Picture::from_file(&samples().join("cover.jpg"), 3)?),
+    );
+    let stage = tag::prepare(&t, &patch, dir.path(), &cancel)?;
+    let updated = media::read(stage.path(), &cancel)?;
+    assert_eq!(updated.tags["ARTIST"], ["One", "Tŵo"]);
+    assert_eq!(updated.get("X-LOCAL"), "Hidden Δ");
+    assert_eq!(updated.get("COMMENT"), "Ellipsis…");
+    let probe = media::probe(stage.path(), &cancel)?;
+    assert_eq!(probe.format.tags["title"], "Voorjaar Δ");
+    assert_eq!(probe.format.tags["track"], "3/12");
+    assert_eq!(probe.format.tags["album_artist"], "Uitvoerenden");
+    assert_eq!(art::embedded(stage.path())?.len(), 1);
+    let mut partial = Patch::default();
+    partial.put(&updated.tags, "TRACKTOTAL", vec!["16".into()])?;
+    let final_copy = tag::prepare(&updated, &partial, dir.path(), &cancel)?;
+    assert_eq!(
+        media::probe(final_copy.path(), &cancel)?.format.tags["track"],
+        "3/16"
+    );
+    assert_eq!(
+        tag::payload(final_copy.path(), &cancel)?,
+        tag::payload(&path, &cancel)?
+    );
+    partial.art.insert(4, None);
+    assert!(tag::prepare(&updated, &partial, dir.path(), &cancel).is_err());
+    Ok(())
+}
+#[test]
+fn m4a_aac() -> Result<()> {
+    check_m4a("aac", false)
+}
+#[test]
+fn m4a_alac_faststart() -> Result<()> {
+    check_m4a("alac", true)
+}

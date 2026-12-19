@@ -3,8 +3,10 @@
 mod comments;
 mod flac;
 mod id3;
+mod mp4;
 mod ogg;
 pub(crate) use id3::fields as id3_fields;
+pub(crate) use mp4::fields as mp4_fields;
 
 use crate::{
     art,
@@ -66,6 +68,8 @@ pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
 
 pub fn supported(track: &Track) -> bool {
     matches!(track.codec.as_str(), "FLAC" | "Vorbis" | "Opus" | "MP3")
+        || (media::demuxer(&track.path) == Some("mov")
+            && matches!(track.codec.as_str(), "AAC" | "ALAC"))
 }
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
@@ -86,6 +90,12 @@ pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
         "{} is inspection-only. Choose conversion for a new file.",
         track.codec
     );
+    if media::demuxer(&track.path) == Some("mov") {
+        ensure!(
+            changes.art.keys().all(|k| *k == 3),
+            "M4A stores untyped covers. Only a front image may be applied."
+        );
+    }
     for (&kind, pic) in &changes.art {
         if let Some(p) = pic {
             ensure!(
@@ -130,6 +140,7 @@ pub fn prepare(
         match media::demuxer(&track.path) {
             Some("flac") => flac::write(&mut input, output, changes, cancel)?,
             Some("mp3") => id3::write(&mut input, output, track, changes, cancel)?,
+            Some("mov") => mp4::write(&mut input, output, track, changes, cancel)?,
             Some("ogg") => ogg::write(&mut input, output, changes, cancel)?,
             _ => bail!("No safe writer for this audio format"),
         }
@@ -159,7 +170,22 @@ fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()
         "Encoded audio payload changed"
     );
     let reread = media::read(path, cancel).context("Cannot reopen the staged copy")?;
-    let expected = changes.tags(&t.tags);
+    let mut expected = changes.tags(&t.tags);
+    if media::demuxer(&t.path) == Some("mov") {
+        for k in [
+            "TRACKNUMBER",
+            "TRACKTOTAL",
+            "DISCNUMBER",
+            "DISCTOTAL",
+            "BPM",
+        ] {
+            if let Some(v) = expected.get_mut(k).and_then(|v| v.first_mut())
+                && let Ok(n) = v.parse::<u16>()
+            {
+                *v = n.to_string();
+            }
+        }
+    }
     if expected != reread.tags {
         for k in expected.keys().chain(reread.tags.keys()) {
             ensure!(

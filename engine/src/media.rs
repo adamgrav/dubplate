@@ -288,6 +288,9 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
             }
         }
     }
+    if file.file_type() == FileType::Mp4 {
+        let _ = crate::tag::mp4_fields(path, &mut tags);
+    }
     let mut track = Track {
         path: path.into(),
         stamp,
