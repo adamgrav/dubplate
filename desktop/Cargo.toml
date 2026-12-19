@@ -10,7 +10,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 dubplate-engine = { path = "../engine" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "0e644dd1010392233fd88222abcb7eefeab5882f", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "66e15b2a99e40be47f749479c06a6459fcdd5bc4", default-features = false, features = [
   "accessibility", "embedded-fonts", "metal-backend", "native-file-dialog",
   "partial-damage", "retained-paint", "text-edit", "icons", "virtual-list", "macos-standard-menus"
 ] }
