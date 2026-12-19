@@ -418,7 +418,15 @@ pub fn number(tracks: &[Track], first: u16, width: usize) -> Result<Vec<Tags>> {
     );
     let mut groups = HashMap::<(&str, &str), (usize, usize)>::new();
     fn group(t: &Track) -> (&str, &str) {
-        (t.get("ALBUM"), t.get("DISCNUMBER"))
+        let disc = t.get("DISCNUMBER");
+        // Compare numeric labels without changing their stored spelling.
+        // Leave missing and nonnumeric labels in their own groups.
+        let key = if disc.parse::<u16>().is_ok_and(|n| n > 0) {
+            disc.trim_start_matches('0')
+        } else {
+            disc
+        };
+        (t.get("ALBUM"), key)
     }
     for t in tracks {
         groups.entry(group(t)).or_default().0 += 1;

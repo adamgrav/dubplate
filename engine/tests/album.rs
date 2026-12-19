@@ -2,7 +2,7 @@
 use anyhow::{Result, ensure};
 use dubplate_engine::{
     art, drafts,
-    edit::{History, Patch},
+    edit::{History, Patch, number},
     media,
     save::{self, Item, Mode, Plan},
     tag,
@@ -22,6 +22,7 @@ fn album(use_kid3: bool) -> Result<()> {
     std::fs::create_dir(&exports)?;
     let cancel = Cancel::default();
     let mut tracks = Vec::new();
+    let discs = ["01", "1", "2", "02"];
     for (i, name) in ["01.flac", "02.flac", "03.m4a", "04.mp3"]
         .iter()
         .enumerate()
@@ -29,23 +30,25 @@ fn album(use_kid3: bool) -> Result<()> {
         let master = media::read(&source.join(name), &cancel)?;
         let mut credits = Patch::default();
         credits.put(&master.tags, "ARTIST", vec![format!("Player {}", i + 1)])?;
+        credits.put(&master.tags, "DISCNUMBER", vec![discs[i].to_owned()])?;
         let path = inputs.join(name);
         tag::prepare(&master, &credits, &inputs, &cancel)?.persist_noclobber(&path)?;
         tracks.push(media::read(&path, &cancel)?);
     }
     let cover = art::embedded(&tracks[0].path)?[0].resized(320)?;
-    let naming = Template::parse("Disc {disc}/{track:02} - {title}")?;
+    let numbers = number(&tracks, 1, 1)?;
+    let naming = Template::parse("Disc {disc:01}/{track:02} - {title}")?;
     let mut edits = History::default();
     edits.edit(&tracks, None, |i, t, patch| {
         for (field, value) in [
             ("ALBUMARTIST", "North Pier Collective".to_string()),
-            ("DISCNUMBER", (i / 2 + 1).to_string()),
-            ("TRACKNUMBER", (i % 2 + 1).to_string()),
-            ("TRACKTOTAL", "2".into()),
             ("DISCTOTAL", "2".into()),
             ("COMPILATION", "1".into()),
         ] {
             patch.put(&t.tags, field, vec![value])?;
+        }
+        for (field, values) in &numbers[i] {
+            patch.put(&t.tags, field, values.clone())?;
         }
         patch.art.insert(3, Some(cover.clone()));
         let target = naming.render(&patch.preview(t), &media::extension(&t.path))?;
@@ -81,7 +84,7 @@ fn album(use_kid3: bool) -> Result<()> {
         assert_eq!(t.get("COMPILATION"), "1");
         assert_eq!(t.get("TRACKTOTAL"), "2");
         assert_eq!(t.get("DISCTOTAL"), "2");
-        assert_eq!(t.get("DISCNUMBER"), (i / 2 + 1).to_string());
+        assert_eq!(t.get("DISCNUMBER"), discs[i]);
         assert_eq!(t.get("TRACKNUMBER"), (i % 2 + 1).to_string());
         assert_eq!(t.get("TITLE"), tracks[i].title());
         assert!(dest.starts_with(exports.canonicalize()?.join(format!("Disc {}", i / 2 + 1))));
@@ -102,6 +105,19 @@ fn album(use_kid3: bool) -> Result<()> {
                 "Kid3 failed: {}",
                 String::from_utf8_lossy(&read.stderr)
             );
+            let field = |key| {
+                report
+                    .lines()
+                    .find_map(|line| line.trim_start().strip_prefix(key).map(str::trim))
+            };
+            for (key, total, expected) in [
+                ("Track Number", "Total Tracks", i % 2 + 1),
+                ("Disc Number", "Total Discs", i / 2 + 1),
+            ] {
+                let mut parts = field(key).unwrap_or_default().split('/');
+                assert_eq!(parts.next().unwrap().parse::<usize>()?, expected);
+                assert_eq!(parts.next().or_else(|| field(total)), Some("2"));
+            }
             for value in [
                 artist.as_str(),
                 "North Pier Collective",

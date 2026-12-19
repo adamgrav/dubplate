@@ -77,8 +77,12 @@ fn numbering_restarts_per_album_and_disc(case: Discs) {
         .map(|(i, group)| {
             let mut t = track(i);
             t.tags.insert("ALBUM".into(), vec![(group / 3).to_string()]);
-            t.tags
-                .insert("DISCNUMBER".into(), vec![(group % 3 + 1).to_string()]);
+            // Different containers on the same disc can preserve different padding.
+            let width = i % 3 + 1;
+            t.tags.insert(
+                "DISCNUMBER".into(),
+                vec![format!("{:0width$}", group % 3 + 1)],
+            );
             t
         })
         .collect();

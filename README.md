@@ -50,7 +50,7 @@ and **⌘R** rereads the files. **⇧⌘O** reopens the most recent folder.
 - Drop one JPEG or PNG to stage a front cover. In **Art**, choose the cover role
   first to replace a back cover or booklet. Review the selection before applying.
 - Use **⌘J** to number each disc in table order, then preview a rename such as
-  `Disc {disc}/{track:02} - {title}`. The extension is automatic. **From name**
+  `Disc {disc:01}/{track:02} - {title}`. The extension is automatic. **From name**
   reads the same pattern from existing paths. Apply stages one undoable change.
 - **⌘Z** and **⇧⌘Z** undo and redo edits. **⇧⌘S** shows drafts across folders.
 

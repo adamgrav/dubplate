@@ -75,8 +75,10 @@ impl Model for Batch {
             .iter_mut()
             .enumerate()
             .map(|(i, t)| {
-                t.tags
-                    .insert("DISCNUMBER".into(), vec![(1 + i % 2).to_string()]);
+                t.tags.insert(
+                    "DISCNUMBER".into(),
+                    vec![format!("{:0width$}", 1 + i % 2, width = 1 + i / 2)],
+                );
                 t.tags
                     .insert("TRACKNUMBER".into(), vec![(11 + i).to_string()]);
                 t.tags.remove("TRACKTOTAL");
