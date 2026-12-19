@@ -1,0 +1,248 @@
+//! Exercise APFS failure windows only on project-generated, disposable copies.
+#![cfg(target_os = "macos")]
+use anyhow::Result;
+use dubplate_engine::{
+    edit::Patch,
+    media,
+    save::{self, Item, Journal, Mode, Phase, Plan},
+    tag,
+    tools::Cancel,
+};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+struct Session {
+    _dir: tempfile::TempDir,
+    folder: PathBuf,
+    journal: PathBuf,
+    output: PathBuf,
+    cancel: Cancel,
+}
+impl Session {
+    fn new() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let folder = root.join("album");
+        let output = root.join("exports");
+        let journal = root.join("journal");
+        fs::create_dir(&folder)?;
+        fs::create_dir(&output)?;
+        Ok(Self {
+            _dir: dir,
+            folder,
+            journal,
+            output,
+            cancel: Cancel::default(),
+        })
+    }
+    fn item(&self, name: &str) -> Result<Item> {
+        let path = self.folder.join(name);
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../samples")
+                .join(name),
+            &path,
+        )?;
+        let track = media::read(&path, &self.cancel)?;
+        let mut patch = Patch::default();
+        patch.put(&track.tags, "ALBUMARTIST", vec!["Anonymous".into()])?;
+        Ok(Item { track, patch })
+    }
+    fn plan(&self, items: &[Item]) -> Result<Plan> {
+        Plan::build(items.to_vec(), Mode::Update, &self.cancel)
+    }
+}
+#[test]
+fn export_then_update_rename_restore_and_cleanup() -> Result<()> {
+    let s = Session::new()?;
+    let mut items = vec![s.item("01.flac")?, s.item("03.m4a")?, s.item("04.mp3")?];
+    items[1].patch.name = Some("Disc 1/03 - Low Water.m4a".into());
+    let export = Plan::build(items.clone(), Mode::Copies(s.output.clone()), &s.cancel)?;
+    let result = save::run(export, &s.journal, &s.cancel, |_| {})?;
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(result.completed.len(), 3);
+    for (n, (src, out)) in result.completed.iter().enumerate() {
+        items[n].track.stamp.check(src)?;
+        assert_eq!(media::read(out, &s.cancel)?.get("ALBUMARTIST"), "Anonymous");
+        assert_eq!(tag::payload(src, &s.cancel)?, tag::payload(out, &s.cancel)?);
+    }
+    assert!(Plan::build(items.clone(), Mode::Copies(s.output.clone()), &s.cancel).is_err());
+    let result = save::run(s.plan(&items)?, &s.journal, &s.cancel, |_| {})?;
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(result.completed.len(), 3);
+    assert!(!items[1].track.path.exists());
+    let mut j = Journal::open(&result.journal)?;
+    assert_eq!(j.records.len(), 3);
+    for (i, item) in items.iter().enumerate() {
+        let r = j.records[i].clone();
+        assert_eq!(r.phase, Phase::Completed);
+        let backup = r.temporary.unwrap();
+        assert!(save::storage::matches(&backup, item.track.stamp));
+        assert_eq!(
+            media::read(&r.destination, &s.cancel)?.get("ALBUMARTIST"),
+            "Anonymous"
+        );
+        j.restore(i)?;
+        assert!(save::storage::matches(&r.source, item.track.stamp));
+        assert!(backup.exists());
+        j.cleanup(i)?;
+        assert!(!backup.exists());
+    }
+    drop(j);
+    assert!(
+        Journal::open(&result.journal)?
+            .records
+            .iter()
+            .all(|r| r.phase == Phase::Cleaned)
+    );
+    Ok(())
+}
+
+#[test]
+fn crashed_move_recovers_from_last_complete_record() -> Result<()> {
+    let s = Session::new()?;
+    let mut item = s.item("01.flac")?;
+    item.patch.name = Some("CD 1/01.flac".into());
+    let plan = s.plan(std::slice::from_ref(&item))?;
+    let interrupted = std::panic::catch_unwind(|| {
+        let _ = save::run(plan, &s.journal, &s.cancel, |r| {
+            if r.phase == Phase::Swapped {
+                panic!("simulated application exit")
+            }
+        });
+    });
+    assert!(interrupted.is_err());
+    let path = save::journals(&s.journal)?.remove(0);
+    // Simulate losing the swapped record and only part of its last line reaching disk.
+    let mut bytes = fs::read(&path)?;
+    bytes.truncate(bytes.len() - 80);
+    fs::write(&path, bytes)?;
+    let mut j = Journal::open(&path)?;
+    assert_eq!(j.records[0].phase, Phase::Swapped);
+    j.restore(0)?;
+    assert!(save::storage::matches(&item.track.path, item.track.stamp));
+    assert_eq!(
+        media::read(&item.track.path, &s.cancel)?.get("ALBUMARTIST"),
+        "North Pier"
+    );
+    drop(j);
+    assert_eq!(Journal::open(&path)?.records[0].phase, Phase::Restored);
+    Ok(())
+}
+#[test]
+fn external_edit_between_stage_and_swap_stops_album() -> Result<()> {
+    let s = Session::new()?;
+    let items = vec![s.item("01.flac")?, s.item("02.flac")?, s.item("03.m4a")?];
+    let report = save::run(s.plan(&items)?, &s.journal, &s.cancel, |r| {
+        if r.index == 1 && r.phase == Phase::Prepared {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&r.source)
+                .unwrap()
+                .write_all(b"external")
+                .unwrap();
+        }
+    })?;
+    assert!(report.error.is_some());
+    let j = Journal::open(&report.journal)?;
+    assert_eq!(
+        j.records.iter().map(|r| r.phase).collect::<Vec<_>>(),
+        [Phase::Completed, Phase::Failed, Phase::Pending]
+    );
+    assert!(fs::read(&items[1].track.path)?.ends_with(b"external"));
+    items[2].track.stamp.check(&items[2].track.path)?;
+    Ok(())
+}
+#[test]
+fn no_space_cancellation_and_changed_backup() -> Result<()> {
+    let s = Session::new()?;
+    let item = s.item("01.flac")?;
+    let mut plan = s.plan(std::slice::from_ref(&item))?;
+    plan.steps[0].required = u64::MAX;
+    let err = save::run(plan, &s.journal, &s.cancel, |_| {})?
+        .error
+        .unwrap();
+    assert!(err.contains("free space"));
+    item.track.stamp.check(&item.track.path)?;
+    let token = Cancel::default();
+    let result = save::run(
+        s.plan(std::slice::from_ref(&item))?,
+        &s.journal,
+        &token,
+        |r| {
+            if r.phase == Phase::Prepared {
+                token.cancel()
+            }
+        },
+    )?;
+    assert!(result.error.is_some());
+    item.track.stamp.check(&item.track.path)?;
+    let ok = save::run(s.plan(&[item])?, &s.journal, &s.cancel, |_| {})?;
+    let mut j = Journal::open(&ok.journal)?;
+    let path = j.records[0].temporary.clone().unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)?
+        .write_all(b"edited")?;
+    assert!(j.restore(0).is_err());
+    assert!(j.cleanup(0).is_err());
+    assert!(fs::read(path)?.ends_with(b"edited"));
+    Ok(())
+}
+#[test]
+fn collisions_and_links_are_blocked() -> Result<()> {
+    let s = Session::new()?;
+    let a = s.item("01.flac")?;
+    let b = s.item("02.flac")?;
+    for (one, two) in [
+        ("02.flac", "01.flac"),
+        ("01.FLAC", "03.flac"),
+        ("café.flac", "CAFE\u{301}.flac"),
+        ("a.flac", "a.flac/other.flac"),
+    ] {
+        let mut x = a.clone();
+        let mut y = b.clone();
+        x.patch.name = Some(one.into());
+        y.patch.name = Some(two.into());
+        assert!(s.plan(&[x, y]).is_err());
+    }
+    let mut x = a.clone();
+    x.patch.name = Some("link/new.flac".into());
+    symlink(&s.output, s.folder.join("link"))?;
+    assert!(s.plan(&[x]).is_err());
+    let mut readonly = b;
+    fs::set_permissions(&readonly.track.path, fs::Permissions::from_mode(0o444))?;
+    readonly.track = media::read(&readonly.track.path, &s.cancel)?;
+    assert!(s.plan(&[readonly]).is_err());
+    fs::hard_link(&a.track.path, s.folder.join("copy.flac"))?;
+    let t = media::read(&a.track.path, &s.cancel)?;
+    assert!(
+        s.plan(&[Item {
+            track: t,
+            patch: a.patch
+        }])
+        .is_err()
+    );
+    Ok(())
+}
+#[test]
+fn output_appearing_late_survives() -> Result<()> {
+    let s = Session::new()?;
+    let item = s.item("01.flac")?;
+    let plan = Plan::build(
+        vec![item.clone()],
+        Mode::Copies(s.output.clone()),
+        &s.cancel,
+    )?;
+    let path = plan.steps[0].destination.clone();
+    let report = save::run(plan, &s.journal, &s.cancel, |r| {
+        if r.phase == Phase::Prepared {
+            fs::write(&path, b"mine").unwrap();
+        }
+    })?;
+    assert!(report.error.is_some());
+    assert_eq!(fs::read(path)?, b"mine");
+    item.track.stamp.check(&item.track.path)?;
+    Ok(())
+}

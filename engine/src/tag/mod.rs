@@ -128,11 +128,20 @@ pub fn prepare(
     directory: &Path,
     cancel: &Cancel,
 ) -> Result<NamedTempFile> {
+    let mut tmp = temporary(directory, &media::extension(&track.path))?;
+    prepare_into(track, changes, &mut tmp, cancel)?;
+    Ok(tmp)
+}
+pub(crate) fn prepare_into(
+    track: &Track,
+    changes: &Patch,
+    tmp: &mut NamedTempFile,
+    cancel: &Cancel,
+) -> Result<()> {
     cancel.check()?;
     track.stamp.check(&track.path)?;
     validate(track, changes)?;
     let mut input = File::open(&track.path)?;
-    let mut tmp = temporary(directory, &media::extension(&track.path))?;
     let output = tmp.as_file_mut();
     if changes.fields.is_empty() && changes.art.is_empty() {
         copy(&mut input, output, cancel)?;
@@ -149,7 +158,7 @@ pub fn prepare(
     tmp.as_file().sync_all()?;
     verify(track, changes, tmp.path(), cancel)?;
     track.stamp.check(&track.path)?;
-    Ok(tmp)
+    Ok(())
 }
 fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()> {
     let probe = media::probe(&t.path, cancel)?;

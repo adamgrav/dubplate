@@ -1,0 +1,317 @@
+//! One append-only local journal per operation. An incomplete final line can
+//! be ignored: the prior durable record contains both file identities.
+use super::{
+    Plan,
+    storage::{self, matches, missing, parent},
+};
+use crate::media::Stamp;
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Pending,
+    Staging,
+    Prepared,
+    Swapped,
+    Completed,
+    Failed,
+    Restoring,
+    Restored,
+    Cleaned,
+    Conflict,
+}
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Pending",
+            Self::Staging => "Interrupted stage",
+            Self::Prepared => "Prepared",
+            Self::Swapped => "Interrupted swap",
+            Self::Completed => "Completed",
+            Self::Failed => "Failed",
+            Self::Restoring => "Interrupted restore",
+            Self::Restored => "Restored",
+            Self::Cleaned => "Cleaned",
+            Self::Conflict => "Changed on disk",
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Record {
+    pub index: usize,
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub update: bool,
+    pub original: Stamp,
+    pub temporary: Option<PathBuf>,
+    pub prepared: Option<Stamp>,
+    pub phase: Phase,
+    pub message: Option<String>,
+    pub installed: Option<Stamp>,
+    pub retained: Option<Stamp>,
+}
+impl Record {
+    pub fn can_restore(&self) -> bool {
+        self.update
+            && matches!(
+                self.phase,
+                Phase::Completed | Phase::Swapped | Phase::Restoring
+            )
+    }
+    pub fn can_clean(&self) -> bool {
+        self.temporary.is_some()
+            && (self.update && matches!(self.phase, Phase::Completed | Phase::Restored)
+                || matches!(self.phase, Phase::Prepared | Phase::Staging))
+    }
+    fn check_paths(&self) -> Result<()> {
+        for p in [&self.source, &self.destination] {
+            ensure!(
+                p.is_absolute() && fs::canonicalize(parent(p)?)? == parent(p)?,
+                "Journal folder moved"
+            );
+        }
+        if let Some(tmp) = &self.temporary {
+            ensure!(
+                parent(tmp)? == parent(&self.destination)?
+                    && tmp
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .starts_with(".dubplate-")
+                    && tmp != &self.source
+                    && tmp != &self.destination,
+                "Unexpected recovery path"
+            );
+        }
+        Ok(())
+    }
+    fn infer(&self) -> Result<Phase> {
+        use Phase::*;
+        let (Some(tmp), Some(new)) = (&self.temporary, self.prepared) else {
+            return Ok(self.phase);
+        };
+        if self.phase == Cleaned {
+            return Ok(Cleaned);
+        }
+        self.check_paths()?;
+        if self.phase == Staging {
+            return if missing(tmp)? {
+                Ok(Failed)
+            } else if Stamp::read(tmp).is_ok_and(|s| s.device == new.device && s.inode == new.inode)
+            {
+                Ok(Staging)
+            } else {
+                Ok(Conflict)
+            };
+        }
+        if self.phase == Failed && missing(tmp)? && !matches(&self.destination, new) {
+            return Ok(Failed);
+        }
+        if !self.update {
+            if matches(&self.destination, new) {
+                return Ok(Completed);
+            }
+            if matches(tmp, new) {
+                return Ok(Prepared);
+            }
+            return Ok(Conflict);
+        }
+        if matches(tmp, self.original) {
+            if self.retained.is_some_and(|s| s.check(tmp).is_err()) {
+                return Ok(Conflict);
+            }
+            if matches(&self.destination, new) {
+                if self.phase == Completed
+                    && self
+                        .installed
+                        .is_some_and(|s| s.check(&self.destination).is_err())
+                {
+                    return Ok(Conflict);
+                }
+                return Ok(Completed);
+            }
+            if matches(&self.source, new) {
+                return Ok(Swapped);
+            }
+        }
+        if matches(tmp, new) {
+            if matches!(self.phase, Restoring | Restored) && matches(&self.source, self.original) {
+                return Ok(Restored);
+            }
+            if matches!(self.phase, Prepared | Failed) {
+                return Ok(Prepared);
+            }
+        }
+        Ok(Conflict)
+    }
+}
+
+pub struct Journal {
+    pub path: PathBuf,
+    pub records: Vec<Record>,
+    file: File,
+}
+impl Journal {
+    pub(super) fn create(base: &Path, plan: &Plan) -> Result<Self> {
+        fs::create_dir_all(base)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+        let tmp = tempfile::Builder::new()
+            .prefix(&format!("save-{now}-"))
+            .suffix(".jsonl")
+            .tempfile_in(base)?;
+        let (file, path) = tmp.keep()?;
+        file.try_lock()?;
+        let mut journal = Self {
+            path,
+            records: vec![],
+            file,
+        };
+        for (index, step) in plan.steps.iter().enumerate() {
+            journal.records.push(Record {
+                index,
+                source: step.source.clone(),
+                destination: step.destination.clone(),
+                update: plan.update,
+                original: step.item.track.stamp,
+                temporary: None,
+                prepared: None,
+                phase: Phase::Pending,
+                message: None,
+                installed: None,
+                retained: None,
+            });
+            journal.append(index)?;
+        }
+        journal.file.sync_all()?;
+        storage::sync_dir(base)?;
+        Ok(journal)
+    }
+    fn append(&mut self, index: usize) -> Result<()> {
+        let mut bytes = serde_json::to_vec(&self.records[index])?;
+        bytes.push(b'\n');
+        self.file.write_all(&bytes)?;
+        Ok(())
+    }
+    pub(super) fn persist(&mut self, index: usize) -> Result<()> {
+        self.append(index)?;
+        self.file.sync_all()?;
+        Ok(())
+    }
+    pub fn open(path: &Path) -> Result<Self> {
+        ensure!(fs::symlink_metadata(path)?.is_file(), "Not a journal file");
+        let file = OpenOptions::new().read(true).append(true).open(path)?;
+        file.try_lock().context("Operation is still active")?;
+        let mut input = BufReader::new(&file);
+        let mut line = Vec::new();
+        let mut records = Vec::new();
+        let mut len = 0u64;
+        loop {
+            line.clear();
+            if input.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if !line.ends_with(b"\n") {
+                file.set_len(len)?;
+                break;
+            }
+            len += line.len() as u64;
+            let record: Record = serde_json::from_slice(&line)?;
+            ensure!(record.index <= records.len(), "Invalid journal sequence");
+            if record.index == records.len() {
+                records.push(record)
+            } else {
+                let index = record.index;
+                records[index] = record;
+            }
+        }
+        for r in &mut records {
+            r.phase = r.infer().unwrap_or(Phase::Conflict);
+        }
+        Ok(Self {
+            path: path.to_path_buf(),
+            records,
+            file,
+        })
+    }
+
+    pub fn restore(&mut self, index: usize) -> Result<()> {
+        let r = self
+            .records
+            .get(index)
+            .context("No such operation")?
+            .clone();
+        ensure!(
+            r.can_restore() && r.infer()? == r.phase,
+            "File or backup changed. Review recovery again."
+        );
+        let backup = r.temporary.context("No retained original")?;
+        let new = r.prepared.context("No installed copy")?;
+        storage::local(parent(&r.source)?, true)?;
+        self.records[index].phase = Phase::Restoring;
+        self.persist(index)?;
+        if r.source != r.destination && r.phase == Phase::Completed {
+            ensure!(missing(&r.source)?, "The old name is occupied");
+            storage::publish(&r.destination, &r.source)?;
+            storage::sync_dir(parent(&r.destination)?)?;
+        }
+        ensure!(
+            matches(&r.source, new) && matches(&backup, r.original),
+            "Interrupted restore. Check both file identities."
+        );
+        storage::exchange(&r.source, &backup)?;
+        storage::sync_dir(parent(&r.source)?)?;
+        storage::sync_dir(parent(&backup)?)?;
+        ensure!(
+            matches(&r.source, r.original) && matches(&backup, new),
+            "Check the restored files"
+        );
+        let done = &mut self.records[index];
+        done.phase = Phase::Restored;
+        done.retained = Some(Stamp::read(&backup)?);
+        done.installed = Some(Stamp::read(&r.source)?);
+        done.message = None;
+        self.persist(index)
+    }
+    /// Called only on an explicit cleanup action, never during startup or save.
+    pub fn cleanup(&mut self, index: usize) -> Result<()> {
+        let r = self.records.get(index).context("No such operation")?;
+        ensure!(
+            r.can_clean() && r.infer()? == r.phase,
+            "Recovery state changed. Reload before cleaning up."
+        );
+        let backup = r.temporary.as_ref().context("No retained file")?;
+        if let Some(retained) = r.retained {
+            retained.check(backup)?;
+        }
+        if r.phase == Phase::Restored && !matches(&r.source, r.original) {
+            bail!("The restored file is no longer available");
+        }
+        fs::remove_file(backup)?;
+        storage::sync_dir(parent(backup)?)?;
+        self.records[index].phase = Phase::Cleaned;
+        self.persist(index)
+    }
+}
+
+pub fn journals(base: &Path) -> Result<Vec<PathBuf>> {
+    if !base.try_exists()? {
+        return Ok(vec![]);
+    }
+    let mut list = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let e = entry?;
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if e.file_type()?.is_file() && name.starts_with("save-") && name.ends_with(".jsonl") {
+            list.push(e.path());
+        }
+    }
+    list.sort();
+    list.reverse();
+    Ok(list)
+}
