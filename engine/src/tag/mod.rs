@@ -67,9 +67,13 @@ pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
 }
 
 pub fn supported(track: &Track) -> bool {
-    matches!(track.codec.as_str(), "FLAC" | "Vorbis" | "Opus" | "MP3")
-        || (media::demuxer(&track.path) == Some("mov")
-            && matches!(track.codec.as_str(), "AAC" | "ALAC"))
+    matches!(
+        (media::demuxer(&track.path), track.codec.as_str()),
+        (Some("flac"), "FLAC")
+            | (Some("ogg"), "Vorbis" | "Opus")
+            | (Some("mp3"), "MP3")
+            | (Some("mov"), "AAC" | "ALAC")
+    )
 }
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
@@ -109,6 +113,32 @@ pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Render the proposed metadata without creating output, so a restriction
+/// on a later track is visible before saving the first one. Payload and
+/// container integrity are checked again on the actual staged copies.
+pub(crate) fn preflight(track: &Track, changes: &Patch, cancel: &Cancel) -> Result<()> {
+    validate(track, changes)?;
+    if changes.fields.is_empty() && changes.art.is_empty() {
+        return Ok(());
+    }
+    let mut sink = std::io::sink();
+    match media::demuxer(&track.path) {
+        Some("flac") => {
+            flac::write_header(&mut File::open(&track.path)?, &mut sink, changes, cancel)
+        }
+        Some("mp3") => id3::write_header(
+            &mut File::open(&track.path)?,
+            &mut sink,
+            track,
+            changes,
+            cancel,
+        ),
+        Some("mov") => mp4::preflight(track, changes),
+        Some("ogg") => ogg::preflight(&track.path, changes),
+        _ => bail!("No safe writer for this audio format"),
+    }
 }
 
 pub fn temporary(directory: &Path, extension: &str) -> Result<NamedTempFile> {

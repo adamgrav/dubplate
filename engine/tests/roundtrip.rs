@@ -265,3 +265,48 @@ fn m4a_aac() -> Result<()> {
 fn m4a_alac_faststart() -> Result<()> {
     check_m4a("alac", true)
 }
+
+#[test]
+fn album_preflight_renders_header_for_every_format_before_writing() -> Result<()> {
+    use dubplate_engine::save::{Item, Mode, Plan};
+    let d = tempfile::tempdir()?;
+    let out = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    let mut album = vec![];
+    for (ext, codec) in [
+        ("flac", "flac"),
+        ("ogg", "libvorbis"),
+        ("opus", "libopus"),
+        ("m4a", "aac"),
+        ("mp3", "libmp3lame"),
+    ] {
+        let version: &[&str] = if ext == "mp3" {
+            &["-id3v2_version", "3"]
+        } else {
+            &[]
+        };
+        let track = media::read(&encode(d.path(), ext, codec, version)?, &cancel)?;
+        let mut patch = Patch::default();
+        patch.put(&track.tags, "DATE", vec!["2023".into()])?;
+        album.push(Item { track, patch });
+    }
+    let mode = Mode::Copies(out.path().to_owned());
+    assert_eq!(
+        Plan::build(album.clone(), mode.clone(), &cancel)?
+            .steps
+            .len(),
+        5
+    );
+    let last = album.last_mut().unwrap();
+    last.patch
+        .put(&last.track.tags, "DATE", vec!["2023-02".into()])?;
+    let err = Plan::build(album.clone(), mode.clone(), &cancel).unwrap_err();
+    assert!(format!("{err:#}").contains("untitled.mp3: Use a four-digit year"));
+    let mp4 = &mut album[3];
+    mp4.patch
+        .put(&mp4.track.tags, "BPM", vec!["130.2".into()])?;
+    let err = Plan::build(album, mode, &cancel).unwrap_err();
+    assert!(format!("{err:#}").contains("untitled.m4a: M4A tempo"));
+    assert_eq!(std::fs::read_dir(out.path())?.count(), 0);
+    Ok(())
+}

@@ -309,13 +309,11 @@ fn replace(parent: &[u8], kind: &Code, updated: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub(super) fn write(
-    input: &mut File,
-    output: &mut File,
-    t: &Track,
-    patch: &Patch,
-    cancel: &Cancel,
-) -> Result<()> {
+pub(super) fn preflight(t: &Track, patch: &Patch) -> Result<()> {
+    render(&mut File::open(&t.path)?, t, patch).map(drop)
+}
+
+fn render(input: &mut File, t: &Track, patch: &Patch) -> Result<(Movie, Vec<u8>)> {
     let moov = movie(input)?;
     let udta = one(&moov.data, b"udta")?.unwrap_or_default();
     let original = one(udta, b"meta")?.unwrap_or(&[0; 4]);
@@ -341,6 +339,16 @@ pub(super) fn write(
     meta.extend(replace(children, b"ilst", &new)?);
     let udta = atom(b"udta", &replace(udta, b"meta", &atom(b"meta", &meta)?)?)?;
     let new_moov = atom(b"moov", &replace(&moov.data, b"udta", &udta)?)?;
+    Ok((moov, new_moov))
+}
+pub(super) fn write(
+    input: &mut File,
+    output: &mut File,
+    t: &Track,
+    patch: &Patch,
+    cancel: &Cancel,
+) -> Result<()> {
+    let (moov, new_moov) = render(input, t, patch)?;
     input.rewind()?;
     super::copy((&mut *input).take(moov.start), &mut *output, cancel)?;
     if moov.end < moov.size {

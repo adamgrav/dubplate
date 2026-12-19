@@ -62,7 +62,14 @@ impl Plan {
             cancel.check()?;
             let track = &item.track;
             track.stamp.check(&track.path)?;
-            tag::validate(track, &item.patch).with_context(|| track.title().to_string())?;
+            tag::preflight(track, &item.patch, cancel).with_context(|| {
+                track
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })?;
             let source = source_path(&track.path)?;
             ensure!(
                 sources.insert(collision_key(&source)),

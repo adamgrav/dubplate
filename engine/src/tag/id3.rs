@@ -306,6 +306,17 @@ pub(super) fn write(
     patch: &Patch,
     cancel: &Cancel,
 ) -> Result<()> {
+    write_header(input, output, t, patch, cancel)?;
+    super::copy(input, output, cancel)
+}
+
+pub(super) fn write_header(
+    input: &mut File,
+    output: &mut impl Write,
+    t: &Track,
+    patch: &Patch,
+    cancel: &Cancel,
+) -> Result<()> {
     let header = Header::read(input)?;
     let version = header.as_ref().map_or(4, |h| h.version);
     let mut new = patch.fields.clone();
@@ -398,6 +409,5 @@ pub(super) fn write(
     output.write_all(&[version, 0, 0])?;
     output.write_all(&encoded(size)?)?;
     output.write_all(&out)?;
-    super::copy(input, output, cancel)?;
     Ok(())
 }

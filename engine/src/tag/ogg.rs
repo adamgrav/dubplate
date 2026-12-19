@@ -103,6 +103,16 @@ pub(super) fn fields(path: &Path) -> Result<Tags> {
     let h = headers(&mut BufReader::new(File::open(path)?))?;
     Ok(Comments::parse(&h.packets[1][h.offset..])?.tags())
 }
+fn patched(input: &mut BufReader<File>, patch: &Patch) -> Result<Headers> {
+    let mut h = headers(input)?;
+    let tags = Comments::parse(&h.packets[1][h.offset..])?.patch(patch, true)?;
+    h.packets[1].truncate(h.offset);
+    h.packets[1].extend(tags);
+    Ok(h)
+}
+pub(super) fn preflight(path: &Path, patch: &Patch) -> Result<()> {
+    patched(&mut BufReader::new(File::open(path)?), patch).map(drop)
+}
 pub(super) fn write(
     input: &mut File,
     output: &mut File,
@@ -110,10 +120,7 @@ pub(super) fn write(
     cancel: &Cancel,
 ) -> Result<()> {
     let mut input = BufReader::new(input.try_clone()?);
-    let mut h = headers(&mut input)?;
-    let tags = Comments::parse(&h.packets[1][h.offset..])?.patch(patch, true)?;
-    h.packets[1].truncate(h.offset);
-    h.packets[1].extend(tags);
+    let h = patched(&mut input, patch)?;
     let mut seq = 0;
     let mut emit = |mut page: Page| -> Result<()> {
         cancel.check()?;

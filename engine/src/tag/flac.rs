@@ -46,6 +46,16 @@ pub(super) fn write(
     patch: &Patch,
     cancel: &Cancel,
 ) -> Result<()> {
+    write_header(input, output, patch, cancel)?;
+    super::copy(input, output, cancel)
+}
+
+pub(super) fn write_header(
+    input: &mut File,
+    output: &mut impl Write,
+    patch: &Patch,
+    cancel: &Cancel,
+) -> Result<()> {
     magic(input)?;
     let mut blocks = Vec::new();
     let mut seen = false;
@@ -101,6 +111,5 @@ pub(super) fn write(
         output.write_all(&bytes)?;
         output.write_all(&data)?;
     }
-    super::copy(input, output, cancel)?;
     Ok(())
 }
