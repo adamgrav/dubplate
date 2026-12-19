@@ -299,8 +299,30 @@ const TRANSFER: &[&str] = &[
     "WORK",
     "REMIXER",
 ];
-fn portable(k: &str, v: &[String]) -> bool {
-    TRANSFER.contains(&k) && edit::validate(k, v).is_ok()
+// Make one decision during review. Transfer uses that exact list so the
+// user can see what the destination container cannot represent.
+fn portable(settings: &Settings, t: &Track, key: &str, values: &[String]) -> bool {
+    if settings.metadata == Metadata::AudioOnly
+        || !TRANSFER.contains(&key)
+        || edit::validate(key, values).is_err()
+        || values.is_empty()
+    {
+        return false;
+    }
+    match (settings.format, key) {
+        (Format::Mp3 | Format::Aac | Format::Alac, "BPM") => values[0].parse::<u16>().is_ok(),
+        (Format::Mp3, "TRACKTOTAL" | "DISCTOTAL") => {
+            let number = if key == "TRACKTOTAL" {
+                "TRACKNUMBER"
+            } else {
+                "DISCNUMBER"
+            };
+            t.tags
+                .get(number)
+                .is_some_and(|v| !v.is_empty() && edit::validate(number, v).is_ok())
+        }
+        _ => true,
+    }
 }
 impl Plan {
     pub fn build(
@@ -339,7 +361,7 @@ impl Plan {
             let skipped = t
                 .tags
                 .iter()
-                .filter(|(k, v)| settings.metadata == Metadata::AudioOnly || !portable(k, v))
+                .filter(|(k, v)| !portable(&settings, &t, k, v))
                 .map(|(k, _)| k.clone())
                 .collect();
             let size = if bits > 0 {
@@ -538,7 +560,7 @@ fn transfer(
     let output = media::read(tmp.path(), cancel)?;
     let mut patch = Patch::default();
     for (k, v) in view.tags {
-        if portable(&k, &v) {
+        if task.skipped.binary_search(&k).is_err() {
             patch.put(&output.tags, &k, v)?;
         }
     }

@@ -112,3 +112,35 @@ fn cancellation_and_resampling() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn preview_and_transfer_agree_on_fractional_tempo_and_unpaired_totals() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let mut item = item(dir.path())?;
+    for (field, values) in [
+        ("BPM", vec!["129.75".to_string()]),
+        ("TRACKNUMBER", vec![]),
+        ("TRACKTOTAL", vec!["12".into()]),
+    ] {
+        item.patch.put(&item.track.tags, field, values)?;
+    }
+    for format in [Format::Opus, Format::Mp3, Format::Aac, Format::Alac] {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.template = format!("{format:?}/{{title}}");
+        let p = Plan::build(vec![item.clone()], dir.path(), settings, &token)?;
+        let task = &p.tasks[0];
+        let keep_tempo = format == Format::Opus;
+        let keep_total = format != Format::Mp3;
+        assert_eq!(task.skipped.contains(&"BPM".to_owned()), !keep_tempo);
+        assert_eq!(task.skipped.contains(&"TRACKTOTAL".to_owned()), !keep_total);
+        let path =
+            convert::convert(&p, task, &token, |_| {}).with_context(|| format!("{format:?}"))?;
+        let out = media::read(&path, &token)?;
+        assert_eq!(out.get("BPM"), if keep_tempo { "129.75" } else { "" });
+        assert_eq!(out.get("TRACKTOTAL"), if keep_total { "12" } else { "" });
+        assert!(out.get("TRACKNUMBER").is_empty());
+    }
+    Ok(())
+}
