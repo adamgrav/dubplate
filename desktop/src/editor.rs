@@ -287,8 +287,12 @@ impl State {
             .bound
             .iter()
             .filter_map(|&i| self.library.rows[i].track.as_ref());
+        // A valid prefix (e.g. 2026-02) must not survive as a draft if
+        // the complete typed value (2026-02-29) is invalid. Preserve the
+        // pre-edit value separately for each track while the error is shown.
+        let invalid = edit::validate(key, &values).err();
         let result = e.history.edit(tracks, Some(key), |n, t, p| {
-            if f.mixed && values.is_empty() {
+            if invalid.is_some() || f.mixed && values.is_empty() {
                 match e.initial[n].as_ref().and_then(|tags| tags.get(key)) {
                     Some(v) => {
                         p.fields.insert(key.clone(), v.clone());
@@ -304,7 +308,7 @@ impl State {
         });
         match result {
             Ok(paths) => {
-                f.error = None;
+                f.error = invalid.map(|e| e.to_string());
                 f.dirty = e.bound.iter().any(|&i| {
                     e.history
                         .pending()

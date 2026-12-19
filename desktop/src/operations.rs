@@ -249,6 +249,10 @@ impl State {
         tx.instant();
     }
     pub fn items(&self, group: Group) -> Result<Vec<Item>> {
+        ensure!(
+            !self.editor.fields.iter().any(|f| f.error.is_some()),
+            "Correct invalid tag values before continuing."
+        );
         let ids = match group {
             Group::Edits => self
                 .library

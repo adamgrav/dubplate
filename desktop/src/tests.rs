@@ -601,6 +601,8 @@ fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
     loaded(&mut rt);
     let at = rt.presented("columns").unwrap().0;
+    let time = rt.presented("sort-Time").unwrap().0;
+    assert!(time[0] + time[2] <= at[0]);
     rt.click("columns");
     rt.resolve_popup(Some("Composer")).unwrap();
     rt.frame(DT);
@@ -615,7 +617,9 @@ fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
     rt.pointer_move(x + w / 2. + 18., y + h / 2.);
     rt.pointer_up(x + w / 2. + 18., y + h / 2.);
     rt.frame(DT);
-    assert!(rt.state.prefs.widths[&library::Column::Duration] > 77.);
+    assert!(
+        (rt.state.prefs.widths[&library::Column::Duration] - (time[2] + 10. + 18.)).abs() < 0.5
+    );
     rt.click("columns");
     rt.resolve_popup(Some("reset-columns")).unwrap();
     rt.frame(DT);
@@ -657,5 +661,33 @@ fn drafts_follow_files_and_can_be_reopened_or_discarded() {
     assert_eq!(
         rt.state.library.track().unwrap().get("ALBUMARTIST"),
         "Ensemble"
+    );
+}
+
+#[test]
+fn invalid_date_does_not_commit_a_valid_prefix_on_navigation() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.set_field("DATE", vec!["2025-01-03".into()]);
+    rt.click("tag-DATE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("2026-02".into())));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().get("DATE"), "2026-02");
+    rt.key(KeyEvent::from(Key::Text("-29".into())));
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .editor
+            .fields
+            .iter()
+            .any(|f| f.key == "DATE" && f.error.is_some())
+    );
+    assert!(rt.state.items(operations::Group::Selection).is_err());
+    rt.click("track-1");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.rows[0].shown().unwrap().get("DATE"),
+        "2025-01-03"
     );
 }

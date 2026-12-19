@@ -480,7 +480,20 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     .widths
                     .get(&c)
                     .copied()
-                    .unwrap_or_else(|| c.width())
+                    .unwrap_or_else(|| {
+                        if width < 545. {
+                            match c {
+                                Column::Title => 108.,
+                                Column::Artist => 94.,
+                                Column::Duration => 54.,
+                                Column::Format => 61.,
+                                Column::Rate => 72.,
+                                _ => c.width(),
+                            }
+                        } else {
+                            c.width()
+                        }
+                    })
                     .clamp(34., 600.),
             )
         })
