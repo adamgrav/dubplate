@@ -96,7 +96,7 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
 fn form(s: &State, p: Palette, raw: bool) -> El {
     let editor = &s.editor;
     let mut body = col().w_full().gap(9.).px(14.).py(11.);
-    if let Some(message) = &editor.load_error {
+    if let Some(message) = &editor.storage_error {
         body = body.child(
             text(message.clone())
                 .font(TextStyle::new(12., 500.))

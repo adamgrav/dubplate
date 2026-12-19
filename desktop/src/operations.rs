@@ -100,6 +100,13 @@ pub enum Action {
     Restore,
     Clean,
 }
+#[derive(Default, PartialEq, Eq)]
+pub enum Exit {
+    #[default]
+    Idle,
+    Waiting,
+    Ready,
+}
 #[derive(Default)]
 pub struct Operations {
     pub page: Page,
@@ -116,7 +123,7 @@ pub struct Operations {
     pub writing: bool,
     waiting_inputs: bool,
     waiting_queue: bool,
-    pub quit: bool,
+    pub quit: Exit,
     pub revision: u64,
     pub draft_paths: Vec<PathBuf>,
     pub notice_job: Option<Job<Result<Option<String>, String>>>,
@@ -272,6 +279,10 @@ impl State {
     pub fn exit_review(&mut self, tx: &mut Tx) {
         if self.ops.writing {
             return;
+        }
+        if self.editor.confirm_exit {
+            self.editor.confirm_exit = false;
+            tx.cancel_quit();
         }
         self.ops.page = Page::Library;
         self.ops.draft_paths.clear();
@@ -780,9 +791,14 @@ impl State {
             self.check_plan(tx);
             changed = true;
         }
-        if self.ops.quit && !self.ops.writing && !self.queue.running {
-            self.ops.quit = false;
-            tx.quit();
+        if self.ops.quit == Exit::Waiting
+            && !self.ops.writing
+            && !self.queue.running
+            && !self.artwork.pending()
+            && !self.editor.saving()
+        {
+            self.ops.quit = Exit::Ready;
+            tx.request_quit();
         }
         changed || busy != self.ops.busy()
     }

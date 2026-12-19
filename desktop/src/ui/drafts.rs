@@ -106,12 +106,61 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .scroll(ScrollSpec::default())
             .child(rows)
     };
-    col()
+    let mut page = col()
         .key("drafts")
         .w_full()
         .h_full()
         .fill(p.paper)
         .child(bar)
-        .child(line(p))
-        .child(body)
+        .child(line(p));
+    if let Some(message) = &s.editor.storage_error {
+        let mut warning = col()
+            .key("draft-warning")
+            .w_full()
+            .gap(10.)
+            .padding(20.)
+            .child(
+                text(message.clone())
+                    .color(p.accent)
+                    .w_full()
+                    .wrap()
+                    .font(TextStyle::new(13., 550.)),
+            );
+        if s.editor.confirm_exit {
+            warning = warning.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(10.)
+                    .child(
+                        label(
+                            "Quitting may lose changes in this window.",
+                            13.,
+                            500.,
+                            p.ink,
+                        )
+                        .w(0.)
+                        .grow(1.)
+                        .min_w(0.),
+                    )
+                    .child(
+                        button("draft-abandon", "Quit without saving drafts", p).on_press(
+                            |s: &mut State, tx: &mut Tx| {
+                                if s.editor.confirm_exit && !s.ops.writing && !s.queue.running {
+                                    s.editor.abandon();
+                                    tx.quit();
+                                }
+                            },
+                        ),
+                    )
+                    .child(button("draft-stay", "Keep editing", p).on_press(State::exit_review))
+                    .child(
+                        primary("draft-retry", "Retry and quit", p)
+                            .on_press(|_: &mut State, tx: &mut Tx| tx.request_quit()),
+                    ),
+            );
+        }
+        page = page.child(warning).child(line(p));
+    }
+    page.child(body)
 }

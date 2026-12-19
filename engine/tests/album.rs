@@ -54,9 +54,11 @@ fn album(use_kid3: bool) -> Result<()> {
     assert_eq!(edits.undo().len(), 4);
     assert!(edits.pending().is_empty());
     assert_eq!(edits.redo().len(), 4);
-    drafts::save(&state, edits.pending(), &cancel)?;
+    drafts::Session::open(&state)?
+        .0
+        .save(edits.pending(), &cancel)?;
     drop(edits);
-    let restored = History::restore(drafts::load(&state)?);
+    let restored = History::restore(drafts::Session::open(&state)?.1);
     let mut items = Vec::new();
     for t in &tracks {
         let track = media::read(&t.path, &cancel)?;

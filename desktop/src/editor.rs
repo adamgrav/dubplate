@@ -72,37 +72,80 @@ pub struct Editor {
     pub custom_value: TextEdit,
     pub open_more: bool,
     pub conflicts: usize,
-    pub load_error: Option<String>,
+    pub storage_error: Option<String>,
+    pub confirm_exit: bool,
     bound: BTreeSet<usize>,
     initial: Vec<Option<Tags>>,
     autosave: Option<Job<Result<(), String>>>,
-    lock: Arc<Mutex<()>>,
+    store: Option<Arc<Mutex<drafts::Session>>>,
     modified: bool,
 }
 impl Editor {
     pub fn load() -> Self {
-        let mut editor = Self::default();
-        if let Some(base) = prefs::data_dir() {
-            match drafts::load(&base) {
-                Ok(records) => editor.history = History::restore(records),
-                Err(e) => editor.load_error = Some(format!("Cannot open drafts: {e:#}")),
-            }
+        match prefs::data_dir() {
+            Some(base) => Self::open_drafts(&base),
+            None => Self::default(),
         }
-        editor
     }
-    pub fn save_on_close(&self) {
-        if !self.modified || self.load_error.is_some() {
-            return;
+    pub(crate) fn open_drafts(base: &std::path::Path) -> Self {
+        match drafts::Session::open(base) {
+            Ok((store, records)) => Self {
+                history: History::restore(records),
+                store: Some(Arc::new(Mutex::new(store))),
+                ..Self::default()
+            },
+            Err(e) => Self {
+                store: Some(Arc::new(Mutex::new(drafts::Session::empty(base)))),
+                storage_error: Some(format!("Cannot open drafts: {e:#}")),
+                ..Self::default()
+            },
         }
-        if let Some(job) = &self.autosave {
-            job.cancel.cancel();
+    }
+    pub fn saving(&self) -> bool {
+        self.autosave.is_some()
+    }
+    pub fn safe_to_close(&mut self) -> bool {
+        if self.modified
+            && self.storage_error.is_some()
+            && !self.confirm_exit
+            && (self.store.is_some() || !self.history.pending().is_empty())
+        {
+            return false;
         }
-        if let Some(base) = prefs::data_dir() {
-            let _guard = self.lock.lock().expect("draft lock");
-            if let Err(e) = drafts::save(&base, self.history.pending(), &Cancel::default()) {
-                eprintln!("Could not store drafts: {e:#}");
+        self.flush()
+    }
+    // Retry an explicitly requested save or finish an unconditional OS quit.
+    // Normal exits wait for the worker and take the unmodified fast path.
+    pub fn flush(&mut self) -> bool {
+        if !self.modified {
+            return true;
+        }
+        self.autosave = None;
+        let Some(store) = &self.store else {
+            // A corrupt manifest must never be replaced with an empty one.
+            if self.history.pending().is_empty() {
+                return true;
+            }
+            self.storage_error
+                .get_or_insert_with(|| "No draft folder is available".into());
+            return false;
+        };
+        let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+        match store.save(self.history.pending(), &Cancel::default()) {
+            Ok(()) => {
+                self.modified = false;
+                self.storage_error = None;
+                true
+            }
+            Err(e) => {
+                self.storage_error = Some(format!("Drafts not saved: {e:#}"));
+                false
             }
         }
+    }
+    pub fn abandon(&mut self) {
+        self.autosave = None;
+        self.modified = false;
     }
     pub fn field(&self, key: &str) -> Option<usize> {
         self.fields.iter().position(|f| f.key == key)
@@ -175,20 +218,23 @@ impl Editor {
 
 impl State {
     fn schedule_drafts(&mut self) {
-        if self.ephemeral || self.editor.load_error.is_some() {
+        if self.ephemeral {
             return;
         }
-        let Some(base) = prefs::data_dir() else {
+        self.editor.modified = true;
+        let Some(store) = self.editor.store.clone() else {
             return;
         };
-        let lock = self.editor.lock.clone();
         let snapshot = self.editor.history.pending().clone();
-        self.editor.modified = true;
         self.editor.autosave = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
-            std::thread::sleep(std::time::Duration::from_millis(140));
-            let _guard = lock.lock().expect("draft lock");
+            crate::jobs::debounce(140);
+            let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
             if !out.cancel.cancelled() {
-                out.send(drafts::save(&base, &snapshot, &out.cancel).map_err(|e| format!("{e:#}")));
+                out.send(
+                    store
+                        .save(&snapshot, &out.cancel)
+                        .map_err(|e| format!("{e:#}")),
+                );
             }
         }));
     }
@@ -308,10 +354,21 @@ impl State {
     pub fn poll_edits(&mut self) -> bool {
         let mut changed = false;
         for result in Job::drain(&mut self.editor.autosave, 10) {
-            if let Err(error) = result {
-                self.status = format!("Draft not saved: {error}");
-                changed = true;
+            match result {
+                Ok(()) => {
+                    self.editor.modified = false;
+                    if self.editor.storage_error.as_ref() == Some(&self.status) {
+                        self.status.clear();
+                    }
+                    self.editor.storage_error = None;
+                }
+                Err(error) => {
+                    let msg = format!("Drafts not saved: {error}");
+                    self.editor.storage_error = Some(msg.clone());
+                    self.status = msg;
+                }
             }
+            changed = true;
         }
         for i in 0..self.editor.fields.len() {
             let field = &self.editor.fields[i];

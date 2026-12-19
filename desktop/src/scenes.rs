@@ -13,6 +13,7 @@ pub const ALL: &[Scene] = &[
     ("rename", rename),
     ("review", review),
     ("drafts", drafts),
+    ("retry", retry),
     ("convert", convert),
     ("history", history),
     ("help", help),
@@ -140,6 +141,13 @@ fn drafts(s: &mut State) {
     s.editor.history = History::restore(drafts);
     s.ops.page = Page::Drafts;
     s.refresh_drafts();
+}
+
+fn retry(s: &mut State) {
+    drafts(s);
+    s.editor.confirm_exit = true;
+    s.editor.storage_error =
+        Some("Drafts not saved. There is no space left on this volume.".into());
 }
 
 fn convert(s: &mut State) {

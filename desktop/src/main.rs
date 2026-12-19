@@ -88,6 +88,38 @@ impl State {
             ..Self::default()
         }
     }
+    fn ready_to_leave(&mut self, tx: &mut Tx) -> bool {
+        self.poll_edits();
+        self.transport.pause();
+        // A native close can overtake queued text events. Keep the editor
+        // mounted through the next frame before requesting consent again.
+        let resumed = std::mem::take(&mut self.ops.quit) == operations::Exit::Ready;
+        let editing = tx
+            .focused()
+            .is_some_and(|k| k.starts_with("tag-") || k == "inline");
+        if (!resumed && editing)
+            || self.ops.writing
+            || self.queue.running
+            || self.artwork.pending()
+            || self.editor.saving()
+        {
+            if self.queue.running {
+                self.queue.stop();
+            }
+            if self.ops.writing {
+                self.ops.cancel();
+            }
+            self.ops.quit = operations::Exit::Waiting;
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+        if self.editor.safe_to_close() {
+            return true;
+        }
+        self.drafts_page(tx);
+        self.editor.confirm_exit = true;
+        false
+    }
     fn persist(&self) {
         if !self.ephemeral {
             self.prefs.save()
@@ -455,35 +487,24 @@ fn app() -> App<State> {
                 .key_equivalent("mod+/".parse::<Shortcut>().unwrap()),
         )
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
-        .on_quit_request(|s, _| {
-            s.poll_edits();
-            s.transport.pause();
-            if s.ops.writing || s.queue.running {
-                s.queue.stop();
-                s.ops.quit = true;
-                s.ops.cancel();
-                rune::QuitResponse::Defer
-            } else {
+        .on_quit_request(|s, tx| {
+            if s.ready_to_leave(tx) {
                 rune::QuitResponse::Quit
+            } else {
+                rune::QuitResponse::Defer
             }
         })
-        .on_close_request(|s, _| {
-            s.poll_edits();
-            s.transport.pause();
-            if s.ops.writing || s.queue.running {
-                s.queue.stop();
-                s.ops.quit = true;
-                s.ops.cancel();
+        .on_close_request(|s, tx| {
+            if !s.ready_to_leave(tx) {
                 return rune::CloseResponse::Defer;
             }
             s.persist();
-            s.editor.save_on_close();
             rune::CloseResponse::Close
         })
         .on_quit(|s, _| {
             s.transport.pause();
             s.persist();
-            s.editor.save_on_close();
+            s.editor.flush();
         });
     let handle = app.handle();
     app.on_ready(move |_| handle.update(State::startup))

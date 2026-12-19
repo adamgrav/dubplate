@@ -1162,3 +1162,163 @@ fn image_drops_stage_the_selection_without_reopening_the_album() {
     );
     assert!(rt.state.editor.history.pending().is_empty());
 }
+
+fn draft_window(base: &std::path::Path) -> Runtime<State> {
+    let rt = app().with_state(State {
+        ephemeral: false,
+        editor: editor::Editor::open_drafts(base),
+        ..Default::default()
+    });
+    let mut rt = rt.headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt
+}
+
+#[test]
+fn failed_draft_write_keeps_the_window_open_and_retries_the_latest_input() {
+    use dubplate_engine::drafts::Session;
+    use rune::{CloseResponse, QuitReason, QuitResponse};
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let mut rt = draft_window(base);
+    // A non-directory in place of the cache prevents publication.
+    std::fs::write(base.join("artwork"), b"occupied").unwrap();
+    rt.state.set_field("TITLE", vec!["First edit".into()]);
+    wait(&mut rt, |s| s.editor.storage_error.is_some());
+    assert_eq!(rt.request_close(), CloseResponse::Defer);
+    rt.frame(DT);
+    assert!(!rt.window_closed());
+    assert_eq!(rt.state.ops.page, operations::Page::Drafts);
+    assert!(rt.find("draft-retry").is_some());
+    rt.click("draft-stay");
+    rt.frame(DT);
+    assert_eq!(rt.state.ops.page, operations::Page::Library);
+    assert!(!rt.state.editor.confirm_exit);
+    assert!(rt.core_mut().take_quit_consent().is_some());
+    rt.click("tag-TITLE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("Second edit".into())));
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    assert!(!rt.quitted());
+    assert_eq!(finish_deferred_quit(&mut rt), QuitResponse::Defer);
+    rt.frame(DT);
+    assert!(rt.state.editor.confirm_exit);
+    assert_eq!(
+        rt.state
+            .editor
+            .history
+            .pending()
+            .values()
+            .next()
+            .unwrap()
+            .patch
+            .fields["TITLE"],
+        ["Second edit"]
+    );
+    assert!(Session::open(base).unwrap().1.is_empty());
+    std::fs::rename(base.join("artwork"), base.join("occupied")).unwrap();
+    rt.click("draft-retry");
+    rt.frame(DT);
+    // Headless Runtime queues the shell request. Drive the same hook
+    // the platform host calls when it receives that request.
+    assert!(rt.core_mut().take_quit_consent().is_some());
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert!(rt.quitted());
+    let restored = Session::open(base).unwrap().1;
+    assert_eq!(restored.len(), 1);
+    assert_eq!(
+        restored.values().next().unwrap().patch.fields["TITLE"],
+        ["Second edit"]
+    );
+    assert_eq!(std::fs::read(base.join("occupied")).unwrap(), b"occupied");
+}
+
+#[test]
+fn stale_window_cannot_replace_newer_drafts_even_when_quitting() {
+    use dubplate_engine::drafts::Session;
+    use rune::{QuitReason, QuitResponse};
+    let temp = tempfile::tempdir().unwrap();
+    let mut a = draft_window(temp.path());
+    let mut b = draft_window(temp.path());
+    a.state.set_field("TITLE", vec!["Newest".into()]);
+    assert_eq!(a.request_quit(QuitReason::User), QuitResponse::Defer);
+    assert_eq!(finish_deferred_quit(&mut a), QuitResponse::Quit);
+    b.state.set_field("TITLE", vec!["Stale".into()]);
+    assert_eq!(b.request_quit(QuitReason::User), QuitResponse::Defer);
+    assert_eq!(finish_deferred_quit(&mut b), QuitResponse::Defer);
+    b.frame(DT);
+    assert!(
+        b.state
+            .editor
+            .storage_error
+            .as_ref()
+            .unwrap()
+            .contains("another session")
+    );
+    b.click("draft-abandon");
+    b.frame(DT);
+    assert_eq!(b.take_shell_request(), Some(rune::Shell::Quit));
+    assert_eq!(b.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert!(b.quitted());
+    let restored = Session::open(temp.path()).unwrap().1;
+    assert_eq!(
+        restored.values().next().unwrap().patch.fields["TITLE"],
+        ["Newest"]
+    );
+}
+
+// The headless host doesn't consume app requests automatically. Deliver
+// deferred requests after the input queue and the storage worker have run.
+fn finish_deferred_quit(rt: &mut Runtime<State>) -> rune::QuitResponse {
+    for _ in 0..4 {
+        wait(rt, |s| s.ops.quit == operations::Exit::Ready);
+        assert!(rt.core_mut().take_quit_consent().is_some());
+        let response = rt.request_quit(rune::QuitReason::User);
+        if response == rune::QuitResponse::Quit || rt.state.editor.confirm_exit {
+            return response;
+        }
+    }
+    panic!("quit never settled");
+}
+
+#[test]
+fn closing_the_window_keeps_text_queued_in_an_inline_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = draft_window(dir.path());
+    rt.key(KeyEvent::from(Key::Function(2)));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.find("inline").is_some());
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("High Tide".into())));
+    assert_eq!(rt.request_close(), rune::CloseResponse::Defer);
+    assert_eq!(finish_deferred_quit(&mut rt), rune::QuitResponse::Quit);
+    let restored = dubplate_engine::drafts::Session::open(dir.path())
+        .unwrap()
+        .1;
+    assert_eq!(
+        restored.values().next().unwrap().patch.fields["TITLE"],
+        ["High Tide"]
+    );
+}
+
+#[test]
+fn quitting_with_an_incoming_cover_finishes_the_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = draft_window(dir.path());
+    let pic = library::samples().join("cover.jpg");
+    rt.drop_files(vec![pic.clone()], Some((400., 280.)));
+    rt.frame(DT);
+    assert_eq!(
+        rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Defer
+    );
+    assert_eq!(finish_deferred_quit(&mut rt), rune::QuitResponse::Quit);
+    let restored = dubplate_engine::drafts::Session::open(dir.path())
+        .unwrap()
+        .1;
+    let cover = restored.values().next().unwrap().patch.art[&3]
+        .as_ref()
+        .unwrap();
+    assert_eq!(cover.data.as_ref(), std::fs::read(pic).unwrap());
+}
