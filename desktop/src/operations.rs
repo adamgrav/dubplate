@@ -503,6 +503,73 @@ impl State {
             out.send(Archive::fetch(&base, which, None).map(Event::Archive));
         }));
     }
+    pub fn extract_retained(&mut self, index: usize, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        let Some(archive) = &self.ops.archive else {
+            return;
+        };
+        let Some(entry) = archive.entries.get(index).filter(|r| r.can_extract()) else {
+            return;
+        };
+        let Some(journal) = archive.files.get(archive.which).cloned() else {
+            return;
+        };
+        let Some(base) = self.ops.base.clone() else {
+            return;
+        };
+        let ext = media::extension(&entry.source);
+        let stem = entry
+            .source
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let identity = entry.retained;
+        tx.save_file(
+            FileDialogOptions {
+                title: "Export retained version".into(),
+                file_name: Some(format!("{stem} (recovered).{ext}")),
+                filters: vec![("Audio".into(), vec![ext])],
+                ..Default::default()
+            },
+            move |s: &mut State, result, tx| {
+                let path = match result {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return,
+                    Err(e) => {
+                        s.ops.error = Some(e.to_string());
+                        return;
+                    }
+                };
+                if s.ops.writing || s.ops.page != Page::History {
+                    return;
+                }
+                s.ops.error = None;
+                s.ops.message = "Verifying a separate copy of the retained version…".into();
+                s.ops.writing = true;
+                s.ops.task = Some(Job::launch(Lane::Output, &s.wake, move |out| {
+                    let result = (|| -> Result<Event> {
+                        let mut j = Journal::open(&journal)?;
+                        ensure!(
+                            j.records.get(index).is_some_and(|r| r.retained == identity),
+                            "Retained file changed. Refresh History."
+                        );
+                        let copy = j.extract(index, &path, &out.cancel)?;
+                        drop(j);
+                        Ok(Event::Written {
+                            archive: Archive::fetch(&base, 0, Some(&journal))?,
+                            failed: false,
+                            message: format!("Verified recovered copy at {}", copy.display()),
+                            reload: Vec::new(),
+                        })
+                    })();
+                    out.finish(result);
+                }));
+                tx.instant();
+            },
+        );
+    }
     pub fn confirm_recovery(&mut self, tx: &mut Tx) {
         if self.ops.writing {
             return;

@@ -337,6 +337,14 @@ fn save_review_restores_and_cleans() {
         mods: rune::Mods::SHIFT,
     });
     wait(&mut rt, |s| !s.ops.busy());
+    let copy = folder.join("Recovered.flac");
+    rt.click("extract-backup-0");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(copy.clone())).unwrap();
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.error.is_none(), "{:?}", rt.state.ops.error);
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    assert_eq!(rt.state.library.track().unwrap().title(), "New title");
     rt.click("restore-0");
     rt.frame(DT);
     assert_eq!(rt.state.library.track().unwrap().title(), "New title");

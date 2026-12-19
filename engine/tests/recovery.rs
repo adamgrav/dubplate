@@ -251,3 +251,48 @@ fn output_appearing_late_survives() -> Result<()> {
     item.track.stamp.check(&item.track.path)?;
     Ok(())
 }
+
+#[test]
+fn recover_an_older_version_after_two_direct_saves() -> Result<()> {
+    let s = Session::new()?;
+    let a = s.item("01.flac")?;
+    let path = a.track.path.clone();
+    let original = fs::read(&path)?;
+    let first = save::run(s.plan(&[a])?, &s.journal, &s.cancel, |_| {})?;
+    let track = media::read(&path, &s.cancel)?;
+    let mut patch = Patch::default();
+    patch.put(&track.tags, "TITLE", vec!["Second edit".into()])?;
+    let second = save::run(
+        s.plan(&[Item { track, patch }])?,
+        &s.journal,
+        &s.cancel,
+        |_| {},
+    )?;
+    assert!(second.error.is_none());
+    let latest = fs::read(&path)?;
+    let mut history = Journal::open(&first.journal)?;
+    assert_eq!(history.records[0].phase, Phase::Conflict);
+    assert!(history.restore(0).is_err());
+    assert!(history.cleanup(0).is_err());
+    assert!(history.extract(0, &path, &s.cancel).is_err());
+    let copy = s.output.join("First.flac");
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert!(history.extract(0, &copy, &cancelled).is_err());
+    assert!(!copy.exists());
+    history.extract(0, &copy, &s.cancel)?;
+    assert_eq!(fs::read(&copy)?, original);
+    drop(history);
+    let mut history = Journal::open(&first.journal)?;
+    assert!(history.records[0].can_clean());
+    fs::write(&copy, b"external change")?;
+    assert!(history.cleanup(0).is_err());
+    assert!(history.extract(0, &copy, &s.cancel).is_err());
+    let next = s.output.join("Fresh.flac");
+    history.extract(0, &next, &s.cancel)?;
+    history.cleanup(0)?;
+    assert_eq!(fs::read(next)?, original);
+    assert_eq!(fs::read(path)?, latest);
+    assert_eq!(fs::read(copy)?, b"external change");
+    Ok(())
+}

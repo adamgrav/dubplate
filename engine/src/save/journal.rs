@@ -4,7 +4,12 @@ use super::{
     Plan,
     storage::{self, matches, missing, parent},
 };
-use crate::media::Stamp;
+use crate::{
+    edit,
+    media::{self, Stamp},
+    tag,
+    tools::Cancel,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -54,6 +59,9 @@ pub struct Record {
     pub message: Option<String>,
     pub installed: Option<Stamp>,
     pub retained: Option<Stamp>,
+    /// A separately verified copy of the retained version, if requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered: Option<(PathBuf, Stamp)>,
 }
 impl Record {
     pub fn can_restore(&self) -> bool {
@@ -63,10 +71,20 @@ impl Record {
                 Phase::Completed | Phase::Swapped | Phase::Restoring
             )
     }
+    pub fn can_extract(&self) -> bool {
+        self.update
+            && self.temporary.is_some()
+            && self.retained.is_some()
+            && matches!(
+                self.phase,
+                Phase::Completed | Phase::Restored | Phase::Swapped | Phase::Conflict
+            )
+    }
     pub fn can_clean(&self) -> bool {
         self.temporary.is_some()
             && (self.update && matches!(self.phase, Phase::Completed | Phase::Restored)
-                || matches!(self.phase, Phase::Prepared | Phase::Staging))
+                || matches!(self.phase, Phase::Prepared | Phase::Staging)
+                || self.phase == Phase::Conflict && self.can_extract() && self.recovered.is_some())
     }
     fn check_paths(&self) -> Result<()> {
         for p in [&self.source, &self.destination] {
@@ -126,7 +144,7 @@ impl Record {
                 return Ok(Conflict);
             }
             if matches(&self.destination, new) {
-                if self.phase == Completed
+                if matches!(self.phase, Completed | Conflict)
                     && self
                         .installed
                         .is_some_and(|s| s.check(&self.destination).is_err())
@@ -184,6 +202,7 @@ impl Journal {
                 message: None,
                 installed: None,
                 retained: None,
+                recovered: None,
             });
             journal.append(index)?;
         }
@@ -194,7 +213,12 @@ impl Journal {
     fn append(&mut self, index: usize) -> Result<()> {
         let mut bytes = serde_json::to_vec(&self.records[index])?;
         bytes.push(b'\n');
-        self.file.write_all(&bytes)?;
+        let start = self.file.metadata()?.len();
+        if let Err(e) = self.file.write_all(&bytes) {
+            // Do not append a second event to part of a line after a short write.
+            self.file.set_len(start)?;
+            return Err(e.into());
+        }
         Ok(())
     }
     pub(super) fn persist(&mut self, index: usize) -> Result<()> {
@@ -272,10 +296,53 @@ impl Journal {
         );
         let done = &mut self.records[index];
         done.phase = Phase::Restored;
+        done.recovered = None;
         done.retained = Some(Stamp::read(&backup)?);
         done.installed = Some(Stamp::read(&r.source)?);
         done.message = None;
         self.persist(index)
+    }
+    /// Recover retained bytes without replacing either version. This still
+    /// works when the installed file changed after another save.
+    pub fn extract(&mut self, index: usize, path: &Path, cancel: &Cancel) -> Result<PathBuf> {
+        let r = self.records.get(index).context("No such operation")?;
+        ensure!(r.can_extract(), "No retained version is available");
+        r.check_paths()?;
+        let source = r.temporary.as_ref().context("Backup path missing")?;
+        let stamp = r.retained.context("Missing backup identity")?;
+        stamp
+            .check(source)
+            .context("The retained file has changed")?;
+        let name = Path::new(path.file_name().context("Name the recovered copy")?);
+        edit::check_relative(name)?;
+        ensure!(
+            media::extension(name) == media::extension(source),
+            "Keep the original file extension"
+        );
+        let dir = fs::canonicalize(parent(path)?)?;
+        let target = dir.join(name);
+        ensure!(missing(&target)?, "Choose an unused filename");
+        storage::writable(&dir)?;
+        storage::local(&dir, false)?;
+        storage::space(&dir, stamp.size.saturating_add(1024 * 1024))?;
+        let mut tmp = tag::temporary(&dir, &media::extension(name))?;
+        tag::exact_copy(source, &mut tmp, cancel)?;
+        let prepared = Stamp::read(tmp.path())?;
+        cancel.check()?;
+        stamp.check(source)?;
+        ensure!(fs::canonicalize(&dir)? == dir, "Output folder moved");
+        prepared.check(tmp.path())?;
+        tmp.persist_noclobber(&target)
+            .context("Cannot publish recovered copy")?
+            .sync_all()?;
+        storage::sync_dir(&dir)?;
+        ensure!(
+            matches(&target, prepared),
+            "Recovered copy changed during publication"
+        );
+        self.records[index].recovered = Some((target.clone(), Stamp::read(&target)?));
+        self.persist(index)?;
+        Ok(target)
     }
     /// Called only on an explicit cleanup action, never during startup or save.
     pub fn cleanup(&mut self, index: usize) -> Result<()> {
@@ -287,6 +354,15 @@ impl Journal {
         let backup = r.temporary.as_ref().context("No retained file")?;
         if let Some(retained) = r.retained {
             retained.check(backup)?;
+        }
+        if r.phase == Phase::Conflict {
+            let (path, stamp) = r
+                .recovered
+                .as_ref()
+                .context("Extract the retained version before cleanup")?;
+            stamp
+                .check(path)
+                .context("Extracted copy moved or changed. Recover a fresh copy first.")?;
         }
         if r.phase == Phase::Restored && !matches(&r.source, r.original) {
             bail!("The restored file is no longer available");

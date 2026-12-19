@@ -175,11 +175,11 @@ pub(crate) fn prepare_into(
     cancel.check()?;
     track.stamp.check(&track.path)?;
     validate(track, changes)?;
-    let mut input = File::open(&track.path)?;
-    let output = tmp.as_file_mut();
     if changes.fields.is_empty() && changes.art.is_empty() {
-        copy(&mut input, output, cancel)?;
+        exact_copy(&track.path, tmp, cancel)?;
     } else {
+        let mut input = File::open(&track.path)?;
+        let output = tmp.as_file_mut();
         match media::demuxer(&track.path) {
             Some("flac") => flac::write(&mut input, output, changes, cancel)?,
             Some("mp3") => id3::write(&mut input, output, track, changes, cancel)?,
@@ -187,25 +187,29 @@ pub(crate) fn prepare_into(
             Some("ogg") => ogg::write(&mut input, output, changes, cancel)?,
             _ => bail!("No safe writer for this audio format"),
         }
-    }
-    tmp.as_file_mut().flush()?;
-    tmp.as_file().sync_all()?;
-    if changes.fields.is_empty() && changes.art.is_empty() {
-        // Renames and plain copies can also include read-only formats. Compare
-        // every byte, including container headers and non-audio streams.
-        let digest = |path: &Path| -> Result<_> {
-            let mut h = blake3::Hasher::new();
-            copy(File::open(path)?, &mut h, cancel)?;
-            Ok(h.finalize())
-        };
-        ensure!(
-            digest(&track.path)? == digest(tmp.path())?,
-            "Copy does not match the source"
-        );
-    } else {
+        tmp.as_file_mut().flush()?;
+        tmp.as_file().sync_all()?;
         verify(track, changes, tmp.path(), cancel)?;
     }
     track.stamp.check(&track.path)?;
+    Ok(())
+}
+
+// Plain copies, renames and backup extraction must match every byte, including
+// container headers, unsupported tags and any non-audio streams.
+pub(crate) fn exact_copy(source: &Path, tmp: &mut NamedTempFile, cancel: &Cancel) -> Result<()> {
+    copy(File::open(source)?, tmp.as_file_mut(), cancel)?;
+    tmp.as_file_mut().flush()?;
+    tmp.as_file().sync_all()?;
+    let digest = |path: &Path| -> Result<_> {
+        let mut h = blake3::Hasher::new();
+        copy(File::open(path)?, &mut h, cancel)?;
+        Ok(h.finalize())
+    };
+    ensure!(
+        digest(source)? == digest(tmp.path())?,
+        "Copy does not match the source"
+    );
     Ok(())
 }
 fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()> {

@@ -290,10 +290,11 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                         &entry.destination
                     };
                     let title = path.file_name().unwrap_or_default().to_string_lossy();
-                    let text = entry
-                        .message
-                        .clone()
-                        .unwrap_or_else(|| path.display().to_string());
+                    let text = if let Some((copy,_))=&entry.recovered{
+                        format!("Recovered to {}",copy.display())
+                    } else if entry.phase==Phase::Conflict && entry.can_extract(){
+                        "Export the retained version separately before cleanup.".into()
+                    } else {entry.message.clone().unwrap_or_else(||path.display().to_string())};
                     let muted = if matches!(
                         entry.phase,
                         Phase::Completed | Phase::Cleaned | Phase::Restored
@@ -320,6 +321,11 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                                 .child(label(&text, 11.5, 450., p.muted).help(&text).w_full()),
                         );
                     if active {
+                        if entry.can_extract(){
+                            r=r.child(button(&format!("extract-backup-{i}"),"Export backup…",p)
+                                .help("Save the retained version separately without replacing any file")
+                                .on_press(move |s:&mut State,tx:&mut Tx|s.extract_retained(i,tx)));
+                        }
                         if entry.can_restore() {
                             r = r.child(button(&format!("restore-{i}"), "Restore…", p).on_press(
                                 move |s: &mut State| confirm(s, Action::Restore, Some(i)),
