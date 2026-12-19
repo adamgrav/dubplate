@@ -7,3 +7,8 @@ pub mod raster;
 pub mod tools;
 
 pub mod png;
+
+pub mod edit;
+pub mod template;
+
+pub mod drafts;

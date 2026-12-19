@@ -1,0 +1,570 @@
+//! Staged, reversible edits. Every field has three states: missing means
+//! preserve, a nonempty vector replaces, and an empty vector explicitly clears.
+use crate::{
+    art::Picture,
+    media::{Stamp, Tags, Track},
+};
+use anyhow::{Context, Result, bail, ensure};
+use regex::RegexBuilder;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Component, Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Patch {
+    pub fields: Tags,
+    pub art: BTreeMap<u8, Option<Picture>>,
+    /// Relative to the original parent unless an output folder is chosen.
+    pub name: Option<PathBuf>,
+}
+impl Patch {
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.art.is_empty() && self.name.is_none()
+    }
+    pub fn tags(&self, source: &Tags) -> Tags {
+        let mut tags = source.clone();
+        for (k, v) in &self.fields {
+            if v.is_empty() {
+                tags.remove(k);
+            } else {
+                tags.insert(k.clone(), v.clone());
+            }
+        }
+        tags
+    }
+    pub fn preview(&self, source: &Track) -> Track {
+        let mut t = source.clone();
+        t.tags = self.tags(&source.tags);
+        t
+    }
+    pub fn pictures(&self, source: &[Picture]) -> Vec<Picture> {
+        let mut pics: Vec<_> = source
+            .iter()
+            .filter(|p| !self.art.contains_key(&p.kind))
+            .cloned()
+            .collect();
+        pics.extend(self.art.values().flatten().cloned());
+        pics
+    }
+    pub fn put(&mut self, source: &Tags, key: &str, values: Vec<String>) -> Result<()> {
+        let key = key.trim().to_ascii_uppercase();
+        validate(&key, &values)?;
+        if values == source.get(&key).map(Vec::as_slice).unwrap_or_default() {
+            self.fields.remove(&key);
+        } else {
+            self.fields.insert(key, values);
+        }
+        Ok(())
+    }
+    pub fn rename(&mut self, source: &Path, name: PathBuf) -> Result<()> {
+        check_relative(&name)?;
+        ensure!(
+            name.extension() == source.extension(),
+            "Keep the original file extension"
+        );
+        self.name = (!source.file_name().is_some_and(|s| s == name.as_os_str())).then_some(name);
+        Ok(())
+    }
+}
+
+pub fn validate(key: &str, values: &[String]) -> Result<()> {
+    ensure!(
+        !key.is_empty()
+            && key.len() <= 128
+            && key.bytes().all(|b| (32..=125).contains(&b) && b != b'='),
+        "Use a tag name without control characters or ="
+    );
+    ensure!(
+        !matches!(key, "METADATA_BLOCK_PICTURE" | "COVERART" | "COVERARTMIME"),
+        "Use the artwork editor for embedded images"
+    );
+    if values.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        values.len() <= 256
+            && values
+                .iter()
+                .all(|v| !v.trim().is_empty() && !v.contains('\0') && v.len() <= 1024 * 1024),
+        "Use a value or explicitly clear the field"
+    );
+    match key {
+        "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL" => ensure!(
+            values.len() == 1
+                && values[0].bytes().all(|b| b.is_ascii_digit())
+                && values[0].parse::<u16>().is_ok_and(|v| v > 0),
+            "Use a number from 1 to 65535"
+        ),
+        "COMPILATION" => ensure!(
+            values.len() == 1 && matches!(values[0].as_str(), "0" | "1"),
+            "Use 1 for a compilation or 0 for a single artist"
+        ),
+        "DATE" | "ORIGINALDATE" | "RELEASEDATE" => ensure!(
+            values.len() == 1 && valid_date(&values[0]),
+            "Use YYYY, YYYY-MM or YYYY-MM-DD"
+        ),
+        "BPM" => ensure!(
+            values.len() == 1
+                && values[0]
+                    .parse::<f32>()
+                    .is_ok_and(|n| n > 0. && n <= 65535.),
+            "Use a positive tempo up to 65535 BPM"
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+fn valid_date(value: &str) -> bool {
+    if ![4, 7, 10].contains(&value.len())
+        || !value.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return false;
+    }
+    let y = value[..4].parse::<u16>().unwrap();
+    if y == 0 || value.len() == 4 {
+        return y > 0;
+    }
+    let m = value[5..7].parse::<usize>().unwrap();
+    if !(1..=12).contains(&m) {
+        return false;
+    }
+    if value.len() == 7 {
+        return true;
+    }
+    let d = value[8..].parse::<u8>().unwrap();
+    let leap = y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    (1..=[
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ][m - 1])
+        .contains(&d)
+}
+
+pub fn check_relative(name: &Path) -> Result<()> {
+    ensure!(
+        !name.as_os_str().is_empty() && name.components().count() <= 12,
+        "Choose a short relative path"
+    );
+    for part in name.components() {
+        let Component::Normal(part) = part else {
+            bail!("Choose a relative path inside the output folder")
+        };
+        let s = part.to_str().context("Use Unicode filenames")?;
+        ensure!(
+            !s.starts_with('.')
+                && !s.ends_with(['.', ' '])
+                && s.len() <= 255
+                && !s
+                    .chars()
+                    .any(|c| c.is_control() || ":\\*?\"<>|".contains(c)),
+            "Unsafe or hidden name: {s}"
+        );
+    }
+    Ok(())
+}
+
+pub fn collision_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .nfkc()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .replace('ß', "ss")
+        .replace('ς', "σ")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub stamp: Stamp,
+    pub patch: Patch,
+}
+pub type Drafts = BTreeMap<PathBuf, Entry>;
+type Diff = Vec<(PathBuf, Option<Entry>)>;
+#[derive(Default)]
+pub struct History {
+    pending: Drafts,
+    undo: VecDeque<Diff>,
+    redo: Vec<Diff>,
+    merge: Option<String>,
+}
+impl History {
+    pub fn restore(drafts: Drafts) -> Self {
+        Self {
+            pending: drafts,
+            ..Self::default()
+        }
+    }
+    pub fn pending(&self) -> &Drafts {
+        &self.pending
+    }
+    pub fn patch(&self, t: &Track) -> Result<Patch> {
+        let Some(e) = self.pending.get(&t.path) else {
+            return Ok(Patch::default());
+        };
+        ensure!(
+            t.stamp == e.stamp,
+            "File changed since the draft. Discard its draft before editing."
+        );
+        Ok(e.patch.clone())
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn boundary(&mut self) {
+        self.merge = None;
+    }
+    /// Validate the complete edit group before changing any state.
+    pub fn edit<'a>(
+        &mut self,
+        tracks: impl IntoIterator<Item = &'a Track>,
+        merge: Option<&str>,
+        mut update: impl FnMut(usize, &Track, &mut Patch) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
+        let mut changes = Vec::new();
+        for (i, t) in tracks.into_iter().enumerate() {
+            ensure!(
+                t.path.to_str().is_some(),
+                "Editing requires a Unicode file path"
+            );
+            let mut patch = self.patch(t)?;
+            update(i, t, &mut patch)?;
+            let entry = (!patch.is_empty()).then_some(Entry {
+                stamp: t.stamp,
+                patch,
+            });
+            if self.pending.get(&t.path) != entry.as_ref() {
+                changes.push((t.path.clone(), entry));
+            }
+        }
+        Ok(self.apply(changes, merge))
+    }
+    pub fn discard(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+        let diff = files
+            .into_iter()
+            .filter(|p| self.pending.contains_key(p))
+            .map(|p| (p, None))
+            .collect();
+        self.apply(diff, None)
+    }
+    pub fn saved(&mut self, path: &Path) {
+        self.pending.remove(path);
+        self.undo
+            .iter_mut()
+            .chain(self.redo.iter_mut())
+            .for_each(|group| group.retain(|(p, _)| p != path));
+        self.undo.retain(|d| !d.is_empty());
+        self.redo.retain(|d| !d.is_empty());
+        self.boundary();
+    }
+    fn swap(&mut self, diff: &mut Diff) -> Vec<PathBuf> {
+        diff.iter_mut()
+            .map(|(p, value)| {
+                *value = if let Some(e) = value.take() {
+                    self.pending.insert(p.clone(), e)
+                } else {
+                    self.pending.remove(p)
+                };
+                p.clone()
+            })
+            .collect()
+    }
+    fn apply(&mut self, mut diff: Diff, merge: Option<&str>) -> Vec<PathBuf> {
+        if diff.is_empty() {
+            return vec![];
+        }
+        let paths = self.swap(&mut diff);
+        let same = merge.is_some()
+            && self.merge.as_deref() == merge
+            && self
+                .undo
+                .back()
+                .is_some_and(|prior| prior.iter().map(|v| &v.0).eq(paths.iter()));
+        if !same {
+            self.undo.push_back(diff);
+            if self.undo.len() > 100 {
+                self.undo.pop_front();
+            }
+        }
+        self.redo.clear();
+        self.merge = merge.map(str::to_owned);
+        paths
+    }
+    pub fn undo(&mut self) -> Vec<PathBuf> {
+        let Some(mut group) = self.undo.pop_back() else {
+            return vec![];
+        };
+        let paths = self.swap(&mut group);
+        self.redo.push(group);
+        self.boundary();
+        paths
+    }
+    pub fn redo(&mut self) -> Vec<PathBuf> {
+        let Some(mut group) = self.redo.pop() else {
+            return vec![];
+        };
+        let paths = self.swap(&mut group);
+        self.undo.push_back(group);
+        self.boundary();
+        paths
+    }
+}
+
+/// A spreadsheet paste is rectangular. Empty cells leave that value alone.
+/// A literal minus explicitly removes a value.
+pub fn table(data: &str, keys: &[String], count: usize) -> Result<Vec<Tags>> {
+    ensure!(!keys.is_empty(), "Choose the paste columns");
+    let rows = data.lines().collect::<Vec<_>>();
+    ensure!(
+        rows.len() == count,
+        "Paste has {} rows for {count} tracks",
+        rows.len()
+    );
+    let mut result = vec![];
+    for (i, row) in rows.iter().enumerate() {
+        let cells = row.split('\t').collect::<Vec<_>>();
+        ensure!(
+            cells.len() == keys.len(),
+            "Row {} needs {} columns",
+            i + 1,
+            keys.len()
+        );
+        let mut tags = Tags::new();
+        for (k, v) in keys.iter().zip(cells) {
+            if v.is_empty() {
+                continue;
+            }
+            let key = k.to_ascii_uppercase();
+            let values = if v == "-" { vec![] } else { split(v) };
+            validate(&key, &values)?;
+            ensure!(tags.insert(key, values).is_none(), "Duplicate column {k}");
+        }
+        result.push(tags);
+    }
+    Ok(result)
+}
+/// The editor uses a semicolon followed by a space between repeated entries.
+pub fn split(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        vec![]
+    } else {
+        text.split("; ").map(|s| s.trim().into()).collect()
+    }
+}
+pub fn number(tracks: &[Track], first: u16, width: usize) -> Result<Vec<Tags>> {
+    ensure!(
+        first > 0 && width <= 5,
+        "Choose a positive start number and at most five digits"
+    );
+    let mut groups = HashMap::<(&str, &str), (usize, usize)>::new();
+    fn group(t: &Track) -> (&str, &str) {
+        (t.get("ALBUM"), t.get("DISCNUMBER"))
+    }
+    for t in tracks {
+        groups.entry(group(t)).or_default().0 += 1;
+    }
+    tracks
+        .iter()
+        .map(|t| {
+            let (count, offset) = groups.get_mut(&group(t)).unwrap();
+            let total = *count + first as usize - 1;
+            ensure!(total <= 65535, "More than 65535 tracks in one disc");
+            let value = first as usize + *offset;
+            *offset += 1;
+            Ok(Tags::from([
+                ("TRACKNUMBER".to_owned(), vec![format!("{value:0width$}")]),
+                ("TRACKTOTAL".to_owned(), vec![total.to_string()]),
+            ]))
+        })
+        .collect()
+}
+pub fn replace(
+    tracks: &[Track],
+    key: &str,
+    needle: &str,
+    replacement: &str,
+    regex: bool,
+    case: bool,
+) -> Result<Vec<Tags>> {
+    ensure!(!needle.is_empty(), "Enter a search term");
+    let expression = if regex {
+        needle.to_string()
+    } else {
+        regex::escape(needle)
+    };
+    let re = RegexBuilder::new(&expression)
+        .case_insensitive(!case)
+        .size_limit(1024 * 1024)
+        .build()?;
+    tracks
+        .iter()
+        .map(|t| {
+            let mut out = Tags::new();
+            if let Some(v) = t.tags.get(key) {
+                let mut values = vec![];
+                for s in v {
+                    let mut next = String::new();
+                    let mut last = 0;
+                    for hit in re.captures_iter(s) {
+                        let m = hit.get(0).unwrap();
+                        next.push_str(&s[last..m.start()]);
+                        if regex {
+                            hit.expand(replacement, &mut next);
+                        } else {
+                            next.push_str(replacement);
+                        }
+                        ensure!(next.len() <= 1024 * 1024, "Replacement value too long");
+                        last = m.end();
+                    }
+                    next.push_str(&s[last..]);
+                    if !next.is_empty() {
+                        values.push(next);
+                    }
+                }
+                if &values != v {
+                    validate(key, &values)?;
+                    out.insert(key.to_owned(), values);
+                }
+            }
+            Ok(out)
+        })
+        .collect()
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    Clean,
+    Title,
+    Lower,
+    Upper,
+}
+pub fn transform(s: &str, mode: Case) -> String {
+    match mode {
+        Case::Clean => s
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .nfc()
+            .collect(),
+        Case::Lower => s.to_lowercase(),
+        Case::Upper => s.to_uppercase(),
+        Case::Title => s
+            .split(' ')
+            .map(|word| {
+                let mut c = word.chars();
+                c.next()
+                    .map(|first| {
+                        first.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{media, template::Template, tools::Cancel};
+    fn album() -> Vec<Track> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        (0..4)
+            .map(|i| {
+                let mut t = media::read(
+                    &dir.join(["01.flac", "02.flac", "03.m4a", "04.mp3"][i]),
+                    &Cancel::default(),
+                )
+                .unwrap();
+                t.tags
+                    .insert("DISCNUMBER".into(), vec![(i / 2 + 1).to_string()]);
+                t.tags
+                    .insert("ARTIST".into(), vec![format!("Player {i}"), "Guest".into()]);
+                t
+            })
+            .collect()
+    }
+    #[test]
+    fn double_album_changes_are_reversible_and_keep_credit() -> Result<()> {
+        let tracks = album();
+        let mut h = History::default();
+        for v in ["V", "Various Artists"] {
+            h.edit(&tracks, Some("ALBUMARTIST"), |_, t, p| {
+                p.put(&t.tags, "ALBUMARTIST", vec![v.into()])
+            })?;
+        }
+        let numbers = number(&tracks, 1, 2)?;
+        h.edit(&tracks, None, |i, t, p| {
+            for (k, v) in &numbers[i] {
+                p.put(&t.tags, k, v.clone())?
+            }
+            p.put(&t.tags, "DATE", vec![])
+        })?;
+        for (i, t) in tracks.iter().enumerate() {
+            let tags = h.patch(t)?.tags(&t.tags);
+            assert_eq!(tags["ARTIST"], t.tags["ARTIST"]);
+            assert_eq!(tags["ALBUMARTIST"], ["Various Artists"]);
+            assert_eq!(tags["TRACKNUMBER"], [format!("0{}", i % 2 + 1)]);
+            assert_eq!(tags["TRACKTOTAL"], ["2"]);
+            assert!(!tags.contains_key("DATE"));
+        }
+        h.undo();
+        assert!(
+            h.patch(&tracks[0])?
+                .tags(&tracks[0].tags)
+                .contains_key("DATE")
+        );
+        h.undo();
+        assert!(h.pending.is_empty());
+        h.redo();
+        h.redo();
+        assert_eq!(h.pending.len(), 4);
+        let before = h.pending.clone();
+        assert!(
+            h.edit(&tracks, None, |i, t, p| p.put(
+                &t.tags,
+                "DISCNUMBER",
+                vec![(2 - i.min(2)).to_string()]
+            ))
+            .is_err()
+        );
+        assert_eq!(h.pending, before);
+        Ok(())
+    }
+    #[test]
+    fn templates_tables_and_collisions() -> Result<()> {
+        let mut t = album().remove(0);
+        let pattern = Template::parse("Disc {disc}/{track:02} - {title}")?;
+        t.path = pattern.render(&t, "flac")?;
+        assert_eq!(t.path, Path::new("Disc 1/01 - Breakwater.flac"));
+        assert_eq!(pattern.extract(&t)?["TITLE"], ["Breakwater"]);
+        assert!(Template::parse("../{title}")?.render(&t, "mp3").is_err());
+        assert_eq!(
+            collision_key(Path::new("café.MP3")),
+            collision_key(Path::new("CAFE\u{301}.mp3"))
+        );
+        let keys = vec!["TITLE".into(), "DATE".into()];
+        let data = table("A\t2024-02-29\n\t-", &keys, 2)?;
+        assert!(!data[1].contains_key("TITLE") && data[1]["DATE"].is_empty());
+        assert!(table("A\t2023-02-29", &keys, 1).is_err());
+        let edits = replace(&[t], "TITLE", "(Break)(water)", "$2 $1", true, false)?;
+        assert_eq!(edits[0]["TITLE"], ["water Break"]);
+        Ok(())
+    }
+}

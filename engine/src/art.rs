@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 pub const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub kind: u8,
     pub description: String,
@@ -44,7 +44,40 @@ impl Picture {
             _ => "Other",
         }
     }
-    pub fn thumbnail(&self, side: u32) -> Result<Thumbnail> {
+    pub fn resized(&self, side: u32) -> Result<Self> {
+        ensure!((32..=4096).contains(&side), "Choose 32 to 4096 pixels");
+        let img = self.decode()?;
+        if img.width() <= side && img.height() <= side {
+            return Ok(self.clone());
+        }
+        let small = img.resize(side, side, image::imageops::FilterType::Lanczos3);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        if self.mime == "image/png" {
+            small.write_to(&mut bytes, image::ImageFormat::Png)?;
+        } else {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92)
+                .encode_image(&small)?;
+        }
+        ensure!(
+            bytes.get_ref().len() <= MAX_PICTURE_BYTES,
+            "Resized image exceeds 32 MiB"
+        );
+        let mut picture = self.clone();
+        picture.data = bytes.into_inner().into();
+        Ok(picture)
+    }
+    pub fn export(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        let mut tmp = tempfile::NamedTempFile::new_in(
+            path.parent().context("Missing artwork output directory")?,
+        )?;
+        tmp.write_all(&self.data)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist_noclobber(path)
+            .context("Choose an unused image name")?;
+        Ok(())
+    }
+    fn decode(&self) -> Result<image::DynamicImage> {
         ensure!(
             self.data.len() <= MAX_PICTURE_BYTES,
             "Picture exceeds 32 MiB"
@@ -62,7 +95,10 @@ impl Picture {
         limits.max_image_height = Some(12000);
         limits.max_alloc = Some(192 * 1024 * 1024);
         reader.limits(limits);
-        let image = reader.decode().context("Cannot decode picture")?;
+        reader.decode().context("Cannot decode picture")
+    }
+    pub fn thumbnail(&self, side: u32) -> Result<Thumbnail> {
+        let image = self.decode()?;
         let (width, height) = (image.width(), image.height());
         let small = image.thumbnail(side, side).into_rgba8();
         let (w, h) = small.dimensions();
@@ -129,5 +165,14 @@ mod tests {
             assert_eq!(t.height, 640);
         }
         assert!(Picture::from_file(&dir.join("01.flac"), 3).is_err());
+        let pic = Picture::from_file(&dir.join("cover.jpg"), 4)
+            .unwrap()
+            .resized(320)
+            .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("export.jpg");
+        pic.export(&path).unwrap();
+        assert_eq!(image::image_dimensions(&path).unwrap(), (320, 320));
+        assert!(pic.export(&path).is_err());
     }
 }
