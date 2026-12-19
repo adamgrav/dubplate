@@ -57,14 +57,11 @@ impl<T: Send + 'static> Job<T> {
             cancel: cancel.clone(),
             wake: wake.clone(),
         };
-        let wake = wake.clone();
-        lane.workers().enqueue(
-            cancel.clone(),
-            Box::new(move || {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(out)));
-                wake();
-            }),
-        );
+        lane.workers().enqueue(Task {
+            cancel: cancel.clone(),
+            work: Box::new(move || run(out)),
+            wake: wake.clone(),
+        });
         Self { rx, cancel }
     }
     pub fn drain(slot: &mut Option<Self>, limit: usize) -> Vec<T> {
@@ -88,9 +85,25 @@ impl<T: Send + 'static> Job<T> {
 // Cancelled selections never queue behind an entire folder. Keeping scan and
 // interaction capacity separate also prevents a full result pipe from
 // starving the selected track. Each job owns a fresh receiver.
-type Task = Box<dyn FnOnce() + Send>;
+struct Task {
+    cancel: Cancel,
+    work: Box<dyn FnOnce() + Send>,
+    wake: Waker,
+}
+impl Task {
+    fn dispatch(self) {
+        // The UI can be waiting to finish a deferred quit. Close the result
+        // pipe before waking it, even when cancellation won the race to start.
+        if self.cancel.cancelled() {
+            drop(self.work);
+        } else {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(self.work));
+        }
+        (self.wake)();
+    }
+}
 struct Pool {
-    work: std::sync::Mutex<std::collections::VecDeque<(Cancel, Task)>>,
+    work: std::sync::Mutex<std::collections::VecDeque<Task>>,
     ready: std::sync::Condvar,
 }
 impl Pool {
@@ -103,24 +116,34 @@ impl Pool {
             let q = pool.clone();
             std::thread::spawn(move || {
                 loop {
-                    let (cancel, task) = {
+                    let task = {
                         let lock = q.work.lock().unwrap();
                         let mut queue = q.ready.wait_while(lock, |queue| queue.is_empty()).unwrap();
                         queue.pop_front().unwrap()
                     };
-                    if !cancel.cancelled() {
-                        task();
-                    }
+                    task.dispatch();
                 }
             });
         }
         pool
     }
-    fn enqueue(&self, cancel: Cancel, task: Task) {
+    fn enqueue(&self, task: Task) {
         let mut queue = self.work.lock().unwrap();
-        queue.retain(|(cancel, _)| !cancel.cancelled());
-        queue.push_back((cancel, task));
+        let mut skipped = Vec::new();
+        queue.retain(|task| {
+            if task.cancel.cancelled() {
+                skipped.push(task.wake.clone());
+                false
+            } else {
+                true
+            }
+        });
+        queue.push_back(task);
+        drop(queue);
         self.ready.notify_one();
+        for wake in skipped {
+            wake();
+        }
     }
 }
 
@@ -158,6 +181,51 @@ impl Lane {
             Self::Storage => STORAGE.get_or_init(|| Pool::new(1)),
             Self::Output => OUTPUT.get_or_init(|| Pool::new(1)),
             Self::Scan => SCAN.get_or_init(|| Pool::new(1)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Arc, time::Duration};
+
+    #[test]
+    fn cancelled_before_start_closes_the_pipe_then_wakes_the_ui() {
+        for prune in [true, false] {
+            let (started, ready) = mpsc::channel();
+            let (release, blocker) = mpsc::channel();
+            let pool = Pool::new(1);
+            pool.enqueue(Task {
+                cancel: Cancel::default(),
+                work: Box::new(move || {
+                    started.send(()).unwrap();
+                    let _ = blocker.recv();
+                }),
+                wake: Arc::new(|| {}),
+            });
+            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            let token = Cancel::default();
+            let (result, rx) = mpsc::channel();
+            let (wake, ui) = mpsc::channel();
+            pool.enqueue(Task {
+                cancel: token.clone(),
+                work: Box::new(move || result.send(()).unwrap()),
+                wake: Arc::new(move || wake.send(()).unwrap()),
+            });
+            token.cancel();
+            if prune {
+                pool.enqueue(Task {
+                    cancel: Cancel::default(),
+                    work: Box::new(|| {}),
+                    wake: Arc::new(|| {}),
+                });
+            } else {
+                release.send(()).unwrap();
+            }
+            ui.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+            drop(release);
         }
     }
 }
