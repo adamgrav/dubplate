@@ -55,7 +55,7 @@ impl Archive {
             which
         };
         let entries = if let Some(path) = files.get(which) {
-            Journal::open(path)?.records
+            Journal::open(path)?.into_records()
         } else {
             vec![]
         };

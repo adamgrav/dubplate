@@ -174,7 +174,17 @@ pub struct Journal {
     pub records: Vec<Record>,
     file: File,
 }
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // File locks are shared by duplicated descriptors. Release explicitly
+        // before reporting completion, including while a helper is spawning.
+        let _ = self.file.unlock();
+    }
+}
 impl Journal {
+    pub fn into_records(mut self) -> Vec<Record> {
+        std::mem::take(&mut self.records)
+    }
     pub(super) fn create(base: &Path, plan: &Plan) -> Result<Self> {
         fs::create_dir_all(base)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
@@ -445,4 +455,30 @@ pub fn latest_interruption(base: &Path) -> Result<Option<String>> {
             .to_string_lossy()
             .into_owned()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exclusive_during_use_then_immediately_reopenable_with_a_duplicate_handle() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let plan = Plan {
+            steps: vec![],
+            update: false,
+            bytes: 0,
+        };
+        let journal = Journal::create(root.path(), &plan)?;
+        let file = journal.file.try_clone()?;
+        let path = journal.path.clone();
+        assert!(Journal::open(&path).is_err());
+        assert!(journal.into_records().is_empty());
+        let next = Journal::open(&path)?;
+        assert!(Journal::open(&path).is_err());
+        drop(file);
+        assert!(Journal::open(&path).is_err());
+        drop(next);
+        Journal::open(&path)?;
+        Ok(())
+    }
 }
