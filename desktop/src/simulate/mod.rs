@@ -1,5 +1,6 @@
 //! Tear drives the same Rune runtime as the interaction tests. A trial owns
 //! its window and holds background jobs until the model delivers work.
+mod batch;
 mod conversion;
 mod covers;
 mod editor;
@@ -98,6 +99,7 @@ fn serve() -> std::io::Result<()> {
     );
     tear_host::serve_tests(vec![
         test::<selection::Selection>(),
+        test::<batch::Batch>(),
         test::<scan::Scan>(),
         test::<conversion::Conversion>(),
         test::<recovery::Recovery>(),

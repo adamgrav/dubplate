@@ -108,6 +108,9 @@ impl Model for Editor {
                         w.replace("tag-ALBUMARTIST", &values.join("; "))?;
                     }
                     self.undo.push(std::mem::replace(&mut self.expected, next));
+                    if self.undo.len() > 100 {
+                        self.undo.remove(0);
+                    }
                     self.redo.clear();
                 }
             }
