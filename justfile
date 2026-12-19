@@ -25,4 +25,4 @@ lint:
 check: lint test build
 
 snapshot: ensure-fixtures
-    cargo run --locked -p dubplate-desktop --features snapshots -- --snap target/dubplate.png
+    cargo run --locked -p dubplate-desktop --features snapshots -- --scene album --scale 1 --snap target/dubplate.png

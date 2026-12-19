@@ -1,0 +1,106 @@
+use crate::library::Column;
+use anyhow::{Context, Result};
+use dubplate_engine::{analysis::Channel, raster::Scale};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub sidebar: f32,
+    pub inspector: f32,
+    pub list_height: f32,
+    pub show_side: bool,
+    pub show_inspector: bool,
+    pub recursive: bool,
+    pub columns: Vec<Column>,
+    pub recent: Vec<PathBuf>,
+    pub scale: Scale,
+    pub fft: usize,
+    pub channel: Channel,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            sidebar: 212.,
+            inspector: 264.,
+            list_height: 224.,
+            show_side: true,
+            show_inspector: true,
+            recursive: false,
+            columns: vec![
+                Column::Number,
+                Column::Title,
+                Column::Artist,
+                Column::Format,
+                Column::Rate,
+                Column::Duration,
+            ],
+            recent: Vec::new(),
+            scale: Scale::default(),
+            fft: 2048,
+            channel: Channel::Max,
+        }
+    }
+}
+
+pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join("Library/Application Support/Dubplate"))
+}
+
+pub fn store(file: &Path, data: &impl Serialize) -> Result<()> {
+    let dir = file.parent().context("No state directory")?;
+    fs::create_dir_all(dir)?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(&temp, data)?;
+    temp.as_file().sync_all()?;
+    temp.persist(file)?;
+    Ok(())
+}
+impl Settings {
+    pub fn load() -> Self {
+        let mut settings: Self = data_dir()
+            .and_then(|d| fs::read(d.join("preferences.json")).ok())
+            .and_then(|d| serde_json::from_slice(&d).ok())
+            .unwrap_or_default();
+        if settings.columns.is_empty()
+            || settings
+                .columns
+                .iter()
+                .any(|c| settings.columns.iter().filter(|x| *x == c).count() > 1)
+        {
+            settings.columns = Self::default().columns;
+        }
+        if !dubplate_engine::analysis::FFT_SIZES.contains(&settings.fft) {
+            settings.fft = 2048;
+        }
+        settings
+    }
+    pub fn save(&self) {
+        if let Some(dir) = data_dir()
+            && let Err(error) = store(&dir.join("preferences.json"), self)
+        {
+            eprintln!("Could not save preferences: {error}");
+        }
+    }
+    pub fn remember(&mut self, folder: PathBuf) {
+        self.recent.retain(|p| p != &folder);
+        self.recent.insert(0, folder);
+        self.recent.truncate(8);
+    }
+}

@@ -1,255 +1,292 @@
-//! Silent Rune feasibility build. The pair is fixed so both plots share axes.
+//! Dubplate native desktop.
 #![forbid(unsafe_code)]
-use dubplate_engine::{HEIGHT, WIDTH, measure};
-use rune::{AppSpec, Color, Cx, El, Pixels, TextStyle, col, el, row, text};
-use std::path::Path;
-use std::process::Command;
+mod inspect;
+mod jobs;
+mod library;
+mod prefs;
+#[cfg(test)]
+mod tests;
+mod ui;
+use dubplate_engine::analysis::Request;
+use inspect::Inspect;
+use jobs::Job;
+use library::{Found, Library};
+use prefs::Settings;
+use rune::{
+    App, AppSpec, FileDialogOptions, Key, KeyEvent, MenuItem, Shortcut, TextEdit, Tx, Waker,
+};
+use std::path::PathBuf;
 
-const INK: u32 = 0x202323;
-const MUTED: u32 = 0x666967;
-const PAPER: u32 = 0xf8f7f2;
-const ORANGE: u32 = 0xff6236;
-const WHITE: u32 = 0xfbfafa;
+pub struct State {
+    pub library: Library,
+    pub prefs: Settings,
+    pub inspect: Inspect,
+    pub search: TextEdit,
+    pub status: String,
+    pub wake: Waker,
+    pub drag_over: bool,
+    pub chart_only: bool,
+    pub table_only: bool,
 
-struct Track {
-    pixels: Pixels,
-    title: &'static str,
-    peak: f32,
-    high: f64,
-    seconds: f32,
+    pub started: bool,
+    pub ephemeral: bool,
 }
-struct State {
-    pair: Result<[Track; 2], String>,
-    view: usize,
-}
-
-fn colour(value: u8) -> [u8; 4] {
-    const STOPS: [[u8; 3]; 8] = [
-        [8, 10, 26],
-        [28, 22, 72],
-        [74, 34, 120],
-        [169, 47, 130],
-        [237, 71, 79],
-        [255, 143, 54],
-        [255, 226, 137],
-        [255, 253, 232],
-    ];
-    let x = value as f32 * 7. / 255.;
-    let i = (x as usize).min(6);
-    let mut out = [255; 4];
-    for (j, component) in out[..3].iter_mut().enumerate() {
-        let a = STOPS[i][j] as f32;
-        *component = (a + (STOPS[i + 1][j] as f32 - a) * (x - i as f32)) as u8;
-    }
-    out
-}
-
-fn read(file: &str, title: &'static str) -> Result<Track, String> {
-    let ff = Path::new(option_env!("DUBPLATE_FFMPEG").unwrap_or("")).join("ffmpeg");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../samples")
-        .join(file);
-    let raw = Command::new(ff)
-        .args([
-            "-nostdin",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
-            "-f",
-            "flac",
-            "-i",
-        ])
-        .arg(path)
-        .args([
-            "-map", "0:a:0", "-t", "45", "-ar", "48000", "-ac", "2", "-f", "f32le", "pipe:1",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !raw.status.success() || raw.stdout.is_empty() || !raw.stdout.len().is_multiple_of(8) {
-        return Err(format!(
-            "Could not read {file}. Generate the demo tracks with bash samples.sh."
-        ));
-    }
-    let samples: Vec<_> = raw
-        .stdout
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| f32::from_le_bytes(*p))
-        .collect();
-    let spectrum = measure(&samples, 2, 48000);
-    let rgba = spectrum
-        .pixels
-        .into_iter()
-        .flat_map(colour)
-        .collect::<Vec<_>>();
-    Ok(Track {
-        title,
-        pixels: Pixels::from_rgba(WIDTH as u32, HEIGHT as u32, rgba),
-        peak: 20. * spectrum.peak.log10(),
-        high: 10. * spectrum.high.unwrap_or(0.).log10(),
-        seconds: samples.len() as f32 / 96000.,
-    })
-}
-fn initial() -> State {
-    let pair = read("01.flac", "Original")
-        .and_then(|a| read("02.flac", "12 kHz low-pass").map(|b| [a, b]));
-    State { pair, view: 0 }
-}
-fn label(t: impl Into<String>, size: f32, weight: f32, c: u32) -> El {
-    text(t.into())
-        .font(TextStyle::new(size, weight))
-        .color(Color::srgb(c))
-}
-fn panel(t: &Track, letter: &str) -> El {
-    let header = row()
-        .w_full()
-        .items_center()
-        .gap(10.)
-        .child(
-            el().size(24., 24.)
-                .radius(6.)
-                .fill(Color::srgb(ORANGE))
-                .center()
-                .child(label(letter, 14., 700., INK)),
-        )
-        .child(label(t.title, 16., 600., WHITE))
-        .child(el().grow(1.))
-        .child(label(
-            format!(
-                "Peak  {:.1} dBFS      Above 16 kHz  {:.1} dB",
-                t.peak, t.high
-            ),
-            13.,
-            500.,
-            0xdad7e3,
-        ));
-    let mut axis = col().w(46.).h_full();
-    for freq in [24, 18, 12, 6, 0] {
-        if freq != 24 {
-            axis = axis.child(el().grow(1.))
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            library: Library::default(),
+            prefs: Settings::default(),
+            inspect: Inspect::default(),
+            search: TextEdit::new(""),
+            status: String::new(),
+            wake: std::sync::Arc::new(|| {}),
+            drag_over: false,
+            chart_only: false,
+            table_only: false,
+            started: false,
+            ephemeral: true,
         }
-        axis = axis.child(label(format!("{freq} kHz"), 11., 500., 0xbab9c5));
     }
-    let mut ticks = row().w_full().pl(56.);
-    for i in 0..=6 {
-        if i > 0 {
-            ticks = ticks.child(el().grow(1.))
-        }
-        ticks = ticks.child(label(
-            format!("{:.1} s", t.seconds * i as f32 / 6.),
-            11.,
-            500.,
-            0xbab9c5,
-        ));
-    }
-    col()
-        .w_full()
-        .h(0.)
-        .min_h(0.)
-        .grow(1.)
-        .padding(17.)
-        .gap(10.)
-        .radius(12.)
-        .fill(Color::srgb(0x191922))
-        .child(header)
-        .child(
-            row()
-                .w_full()
-                .h(0.)
-                .min_h(0.)
-                .grow(1.)
-                .gap(10.)
-                .child(axis)
-                .child(el().w(0.).min_w(0.).grow(1.).h_full().pixels(&t.pixels)),
-        )
-        .child(ticks)
 }
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let mut modes = row()
-        .gap(4.)
-        .radius(9.)
-        .padding(4.)
-        .fill(Color::srgb(0xe9e8e2));
-    for (i, name) in ["Both", "A", "B"].iter().copied().enumerate() {
-        let selected = s.view == i;
-        modes = modes.child(
-            el().key(name)
-                .role("button")
-                .label(name)
-                .focusable(true)
-                .size(if i == 0 { 70. } else { 42. }, 30.)
-                .radius(6.)
-                .center()
-                .fill(Color::srgb(if selected { INK } else { 0xe9e8e2 }))
-                .on_press(move |s: &mut State| s.view = i)
-                .child(label(name, 13., 600., if selected { WHITE } else { INK })),
-        );
+impl State {
+    fn boot() -> Self {
+        Self {
+            prefs: Settings::load(),
+            ephemeral: false,
+            ..Self::default()
+        }
     }
-    let mut body=col().w_full().h_full().padding(24.).gap(14.).fill(Color::srgb(PAPER))
-        .child(row().w_full().items_center().gap(12.)
-            .child(col().gap(4.).child(label("Breakwater",27.,700.,INK))
-            .child(label("North Pier   /   Tidal Studies      •      FLAC   /   48 kHz   /   Stereo",13.,500.,MUTED)))
-            .child(el().grow(1.)).child(modes));
-    match &s.pair {
-        Ok(pair) => {
-            for (i, track) in pair.iter().enumerate() {
-                if s.view == 0 || s.view == i + 1 {
-                    body = body.child(panel(track, if i == 0 { "A" } else { "B" }))
-                }
+    fn persist(&self) {
+        if !self.ephemeral {
+            self.prefs.save()
+        }
+    }
+    fn open(&mut self, paths: Vec<PathBuf>, demo: bool, tx: &mut Tx) {
+        if paths.is_empty() {
+            return;
+        }
+        self.started = true;
+        self.inspect = Inspect::default();
+        self.search = TextEdit::new("");
+        self.status.clear();
+        if !demo && let Some(p) = paths.first() {
+            let folder = if p.is_dir() {
+                Some(p.as_path())
+            } else {
+                p.parent()
+            };
+            if let Some(folder) = folder {
+                self.prefs.remember(folder.into());
             }
         }
-        Err(message) => body = body.child(label(message, 15., 500., INK)),
+        self.library
+            .open(paths, self.prefs.recursive, demo, &self.wake);
+        tx.scroll_to_instant("viewport", 0., 0.);
+        tx.instant();
     }
-    body.child(
-        row()
-            .w_full()
-            .items_center()
-            .key("footer")
-            .child(label("Dubplate   /   Spectrum comparison", 13., 650., INK))
-            .child(el().grow(1.))
-            .child(label(
-                "Hann   ·   2,048 FFT      /      −108 to 0 dBFS",
-                12.,
-                500.,
-                MUTED,
-            )),
-    )
-}
-fn main() {
-    rune::run(AppSpec::new(
-        "Dubplate · Compare",
-        (960., 740.),
-        initial,
-        view,
-    ));
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn compare_switches_without_playback() {
-        let s = initial();
-        let pair = s.pair.as_ref().unwrap();
-        assert!(pair[0].high > pair[1].high + 30.);
-        let mut rt = rune::Runtime::new(
-            s,
-            view,
-            (960., 740.),
-            rune::Env {
-                system_dark: false,
-                scale: 2.,
-            },
-        );
-        for (key, index) in [("B", 2), ("A", 1), ("Both", 0)] {
-            rt.frame(0.);
-            assert!(rt.find("footer").unwrap().1 < 740.);
-            let (x, y) = rt.find(key).unwrap();
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1.0 / 60.0);
-            assert_eq!(rt.state.view, index)
+    fn choose(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Open audio files or folders".into(),
+            allow_directories: true,
+            ..Default::default()
+        };
+        tx.open_files(options, |s: &mut State, result, tx| match result {
+            Ok(Some(paths)) => s.open(paths, false, tx),
+            Ok(None) => {}
+            Err(e) => s.status = e.to_string(),
+        });
+    }
+    fn demo(&mut self, tx: &mut Tx) {
+        self.open(vec![library::samples()], true, tx);
+    }
+    fn analyze(&mut self) {
+        if let Some(t) = self.library.track() {
+            let request = Request {
+                fft: self.prefs.fft,
+                channel: self.prefs.channel,
+                ..Request::default()
+            };
+            self.inspect.start(t, request, &self.wake);
+        } else {
+            self.inspect = Inspect::default();
         }
+    }
+    fn refresh(&mut self) {
+        if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
+            self.analyze();
+        }
+    }
+    fn select(&mut self, i: usize, tx: &mut Tx) {
+        self.library.select(i, tx.mods().shift, tx.mods().cmd);
+        self.refresh();
+        tx.instant();
+    }
+    fn step(&mut self, by: isize, range: bool, tx: &mut Tx) {
+        if let Some(pos) = self.library.step(by, range) {
+            let i = self.library.order[pos];
+            if by.unsigned_abs() > 4 {
+                tx.scroll_to_instant(
+                    "viewport",
+                    0.,
+                    pos.saturating_sub(1) as f32 * ui::ROW_HEIGHT,
+                );
+            }
+            tx.scroll_into_view(format!("track-{i}"));
+            self.refresh();
+        }
+    }
+    fn cancel(&mut self) {
+        if self.library.scan.take().is_some() {
+            self.status = "Scan cancelled. Reopen to finish reading tags.".into();
+        }
+        self.inspect.cancel();
+    }
+    fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        match ev.key {
+            Key::Command('o') => self.choose(tx),
+            Key::Command('f') => tx.focus("search", true),
+            Key::Command('a') => self.library.select_all(),
+            Key::Command('1') => {
+                self.chart_only = false;
+                self.table_only = false;
+            }
+            Key::Command('2') => {
+                self.chart_only = true;
+                self.table_only = false;
+            }
+            Key::Command('3') => {
+                self.chart_only = false;
+                self.table_only = true;
+            }
+            Key::Up => self.step(-1, ev.mods.shift, tx),
+            Key::Down => self.step(1, ev.mods.shift, tx),
+            Key::Home => self.step(isize::MIN, ev.mods.shift, tx),
+            Key::End => self.step(isize::MAX, ev.mods.shift, tx),
+            Key::Escape => {
+                if !self.library.query.is_empty() {
+                    self.search = TextEdit::new("");
+                } else {
+                    self.cancel()
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn poll(&mut self, _now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let scanning = self.library.scan.is_some();
+        let updates = Job::drain(&mut self.library.scan, 32);
+        if !updates.is_empty() || scanning && self.library.scan.is_none() {
+            for update in updates {
+                match update {
+                    Found::Paths(batch) => {
+                        for path in batch {
+                            self.library.push(path);
+                        }
+                    }
+                    Found::Tracks(batch) => {
+                        for (index, track) in batch {
+                            self.library.loaded(index, track);
+                        }
+                    }
+                    Found::Error(message) => {
+                        self.library.failed += 1;
+                        self.status = message;
+                    }
+                }
+            }
+            if (self.library.scan.is_none() && self.library.sort.is_some())
+                || !self.library.query.is_empty()
+            {
+                self.library.rebuild();
+            }
+            changed = true;
+        }
+        if self.search.text != self.library.query {
+            self.library.query = self.search.text.clone();
+            self.library.rebuild();
+            tx.scroll_to_instant("viewport", 0., 0.);
+            changed = true;
+        }
+        if changed {
+            self.refresh();
+        }
+        changed |= self.inspect.poll(&self.prefs);
+        if changed {
+            tx.instant();
+        }
+        changed
+    }
+}
+
+fn menu(name: &str, key: &str, shortcut: &str, action: fn(&mut State, &mut Tx)) -> MenuItem<State> {
+    MenuItem::new(name, action)
+        .id(key)
+        .menu("File")
+        .key_equivalent(shortcut.parse::<Shortcut>().unwrap())
+}
+
+fn app() -> App<State> {
+    let spec = AppSpec {
+        min_size: Some((970., 660.)),
+        setup: Some(|s: &mut State, wake| s.wake = wake),
+        poll: Some(State::poll),
+        on_key: Some(State::key),
+        scenes: &[("album", scene)],
+        ..AppSpec::new("Dubplate", (1280., 820.), State::boot, ui::view)
+    };
+    let app = App::new(spec)
+        .menu_item(menu(
+            "Open Files or Folder…",
+            "open",
+            "mod+o",
+            State::choose,
+        ))
+        .menu_item(menu("Open Demo Album", "demo", "mod+shift+d", State::demo))
+        .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
+        .on_close_request(|s, _| {
+            s.persist();
+            rune::CloseResponse::Close
+        })
+        .on_quit(|s, _| s.persist());
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        handle.update(|s, tx| {
+            if !s.started {
+                s.demo(tx);
+            }
+        })
+    })
+}
+
+fn main() {
+    app().run()
+}
+
+fn scene(s: &mut State) {
+    *s = State {
+        started: true,
+        ..State::default()
+    };
+    s.library.demo = true;
+    let cancel = dubplate_engine::tools::Cancel::default();
+    let mut paths = Vec::new();
+    dubplate_engine::media::discover(&[library::samples()], false, &cancel, |entry| {
+        if let Ok(p) = entry {
+            paths.push(p)
+        }
+    });
+    for (i, p) in paths.into_iter().enumerate() {
+        s.library.push(p.clone());
+        s.library.loaded(
+            i,
+            dubplate_engine::media::read(&p, &cancel).map_err(|e| e.to_string()),
+        );
+    }
+    s.refresh();
+    while s.inspect.busy() {
+        s.inspect.poll(&s.prefs);
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
