@@ -511,6 +511,24 @@ fn app() -> App<State> {
 }
 
 fn main() {
+    #[cfg(not(feature = "snapshots"))]
+    if std::env::args_os().skip(1).any(|flag| {
+        matches!(
+            flag.to_str(),
+            Some("--scene" | "--snap" | "--list-scenes" | "--tree")
+        )
+    }) {
+        eprintln!("Use just snapshot or just ui-gallery for Rune captures.");
+        std::process::exit(2);
+    }
+    #[cfg(not(feature = "window-bench"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|flag| flag == "--measure-window")
+    {
+        eprintln!("Use just bench-window to run the window benchmark.");
+        std::process::exit(2);
+    }
     #[cfg(feature = "window-bench")]
     if std::env::args_os()
         .nth(1)
