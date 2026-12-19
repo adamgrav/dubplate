@@ -13,6 +13,7 @@ mod batch;
 mod chart;
 mod icons;
 mod operations;
+mod queue;
 mod tags;
 use icons::*;
 
@@ -169,7 +170,6 @@ fn toolbar(s: &State, p: Palette) -> El {
         .fill(p.paper)
         .child(logo)
         .child(label("Dubplate", 20., 730., p.ink))
-        .child(el().w(8.))
         .child(
             symbol("side", "Toggle album sidebar", &SIDE, p)
                 .on_press(|s: &mut State| s.prefs.show_side = !s.prefs.show_side),
@@ -194,6 +194,19 @@ fn toolbar(s: &State, p: Palette) -> El {
             }
             .help("Review edits or export copies · ⌘S")
             .on_press(State::show_review),
+        )
+        .child(
+            button(
+                "convert-button",
+                if s.queue.running {
+                    "Queue…"
+                } else {
+                    "Convert…"
+                },
+                p,
+            )
+            .help("Audio conversion · ⌘E")
+            .on_press(State::show_queue),
         )
         .child(spacer())
         .child(group)
@@ -738,6 +751,8 @@ fn status(s: &State, p: Palette) -> El {
         "Writing PNG…".into()
     } else if s.inspect.busy() || s.scope.busy() {
         "Analyzing…".into()
+    } else if s.queue.running {
+        s.queue.summary()
     } else if !s.status.is_empty() {
         s.status.clone()
     } else {
@@ -762,6 +777,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     match s.ops.page {
         crate::operations::Page::Review => return operations::review(s, p),
         crate::operations::Page::History => return operations::activity(s, p),
+        crate::operations::Page::Convert => return queue::view(s, p),
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();

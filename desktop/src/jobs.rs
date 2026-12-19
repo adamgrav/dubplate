@@ -119,11 +119,13 @@ pub enum Lane {
     Storage,
     Artwork,
     Preview,
+    Conversion,
 }
 impl Lane {
     fn workers(self) -> &'static Pool {
         use std::sync::{Arc, OnceLock};
         static INTERACTIVE: OnceLock<Arc<Pool>> = OnceLock::new();
+        static CONVERSION: OnceLock<Arc<Pool>> = OnceLock::new();
         static PREVIEW: OnceLock<Arc<Pool>> = OnceLock::new();
         static ARTWORK: OnceLock<Arc<Pool>> = OnceLock::new();
         static STORAGE: OnceLock<Arc<Pool>> = OnceLock::new();
@@ -131,6 +133,7 @@ impl Lane {
         static SCAN: OnceLock<Arc<Pool>> = OnceLock::new();
         match self {
             Self::Inspect => INTERACTIVE.get_or_init(|| Pool::new(2)),
+            Self::Conversion => CONVERSION.get_or_init(|| Pool::new(1)),
             Self::Preview => PREVIEW.get_or_init(|| Pool::new(1)),
             Self::Artwork => ARTWORK.get_or_init(|| Pool::new(1)),
             Self::Storage => STORAGE.get_or_init(|| Pool::new(1)),

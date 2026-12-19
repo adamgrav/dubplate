@@ -1,0 +1,374 @@
+use super::operations::{header, primary};
+use super::*;
+use crate::{operations::Group, queue::Status};
+use dubplate_engine::convert::{FORMATS, Format, Metadata, Progress};
+
+fn format_menu(s: &mut State, tx: &mut Tx) {
+    let choices = FORMATS.iter().map(|f| (f.label(), f.label()));
+    tx.popup_menu(
+        PopupMenu::picker(choices, s.prefs.encoding.format.label()),
+        "format",
+        |s: &mut State, id, _| {
+            if let Some(fmt) = FORMATS.iter().find(|f| Some(f.label()) == id) {
+                s.prefs.encoding.switch(*fmt);
+            }
+        },
+    );
+}
+fn rate_menu(s: &mut State, tx: &mut Tx) {
+    let choices = s
+        .prefs
+        .encoding
+        .format
+        .rates()
+        .iter()
+        .map(|&n| (n.to_string(), rate_name(n)));
+    tx.popup_menu(
+        PopupMenu::picker(choices, &s.prefs.encoding.rate.to_string()),
+        "rate",
+        |s: &mut State, id, _| {
+            if let Some(n) = id.and_then(|v| v.parse().ok()) {
+                s.prefs.encoding.rate = n;
+            }
+        },
+    );
+}
+fn quality_menu(s: &mut State, tx: &mut Tx) {
+    let choices = s
+        .prefs
+        .encoding
+        .format
+        .choices()
+        .iter()
+        .map(|&(n, name)| (n.to_string(), name));
+    tx.popup_menu(
+        PopupMenu::picker(choices, &s.prefs.encoding.quality.to_string()),
+        "quality",
+        |s: &mut State, id, _| {
+            if let Some(n) = id.and_then(|v| v.parse().ok()) {
+                s.prefs.encoding.quality = n;
+            }
+        },
+    );
+}
+const POLICY: &[Metadata] = &[Metadata::WithArt, Metadata::TagsOnly, Metadata::AudioOnly];
+fn metadata_menu(s: &mut State, tx: &mut Tx) {
+    let choices = POLICY.iter().map(|p| (p.name(), p.name()));
+    tx.popup_menu(
+        PopupMenu::picker(choices, s.prefs.encoding.metadata.name()),
+        "policy",
+        |s: &mut State, id, _| {
+            if let Some(p) = POLICY.iter().find(|p| Some(p.name()) == id) {
+                s.prefs.encoding.metadata = *p;
+            }
+        },
+    );
+}
+fn rate_name(n: u32) -> String {
+    if n == 0 {
+        "Source if supported".into()
+    } else {
+        format!("{} kHz", n as f64 / 1000.)
+    }
+}
+fn picker(
+    key: &str,
+    caption: &str,
+    value: &str,
+    active: bool,
+    action: fn(&mut State, &mut Tx),
+    p: Palette,
+) -> El {
+    let b = button(key, &format!("{value}   ▾"), p).w_full();
+    col()
+        .gap(6.)
+        .w(0.)
+        .min_w(0.)
+        .grow(1.)
+        .child(head(caption, p))
+        .child(if active {
+            b.on_press(action)
+        } else {
+            b.opacity(0.65)
+        })
+}
+fn small(v: &str, p: Palette) -> El {
+    label(v, 12., 500., p.muted)
+        .help(v)
+        .w(0.)
+        .grow(1.)
+        .min_w(0.)
+}
+pub(super) fn view(s: &State, p: Palette) -> El {
+    let q = &s.queue;
+    let preset = &s.prefs.encoding;
+    let fmt = preset.format;
+    let fixed = q.running || q.finished;
+    let mut surface=col().key("convert").w_full().h_full().fill(p.paper)
+        .child(header(s,p,"Convert audio","Each file is encoded and decoded for verification before it appears at the destination. You can keep browsing during conversion."))
+        .child(line(p));
+    let mut controls = col().w_full().padding(21.).gap(14.);
+    if !fixed {
+        let mut group = row().w_full().gap(5.).items_center();
+        for (k, name, mode) in [
+            ("sel", "Selected", Group::Selection),
+            ("folder", "All tracks", Group::Folder),
+            ("edits", "Edited", Group::Edits),
+        ] {
+            group = group.child(
+                pill(k, name, q.group == mode, p)
+                    .on_press(move |s: &mut State| s.queue.group = mode),
+            );
+        }
+        let folder = q
+            .folder
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "No destination chosen".into());
+        controls = controls.child(
+            group
+                .child(el().w(14.))
+                .child(small(&folder, p))
+                .child(button("destination", "Choose folder…", p).on_press(State::choose_target)),
+        );
+    }
+    controls = controls.child(
+        row()
+            .w_full()
+            .gap(12.)
+            .child(picker(
+                "format",
+                "Format",
+                fmt.label(),
+                !fixed,
+                format_menu,
+                p,
+            ))
+            .child(picker(
+                "quality",
+                if fmt.lossless() {
+                    "Bit depth"
+                } else {
+                    "Quality"
+                },
+                preset.quality_name(),
+                !fixed,
+                quality_menu,
+                p,
+            ))
+            .child(picker(
+                "rate",
+                "Sample rate",
+                &rate_name(preset.rate),
+                !fixed && fmt != Format::Opus,
+                rate_menu,
+                p,
+            ))
+            .child(picker(
+                "policy",
+                "Metadata",
+                preset.metadata.name(),
+                !fixed && fmt.tags(),
+                metadata_menu,
+                p,
+            )),
+    );
+    if !fixed {
+        controls = controls.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.)
+                .child(label("Filename", 12., 540., p.muted))
+                .child(
+                    field("pattern", "{filename}", &q.pattern, p)
+                        .w(0.)
+                        .grow(1.)
+                        .on_edit(|s: &mut State| &mut s.queue.pattern),
+                )
+                .child(label(format!(".{}", fmt.extension()), 13., 600., p.ink))
+                .child(
+                    button("original", "Keep name", p)
+                        .on_press(|s: &mut State| s.queue.pattern = TextEdit::new("{filename}")),
+                )
+                .child(
+                    button("album-tree", "Album folders", p).on_press(|s: &mut State| {
+                        s.queue.pattern =
+                            TextEdit::new("{albumartist}/{album}/{track:02} - {title}")
+                    }),
+                ),
+        );
+    }
+    let note = match preset.metadata {
+        Metadata::WithArt if matches!(fmt, Format::Aac | Format::Alac) => {
+            "Copies descriptive tags and one cover. M4A cannot retain cover roles. Source measurements, cue sheets and custom fields are omitted."
+        }
+        Metadata::WithArt => {
+            "Copies descriptive tags and JPEG/PNG art. Source measurements, cue sheets and custom fields are omitted."
+        }
+        Metadata::TagsOnly => {
+            "Copies descriptive tags. Artwork, source measurements, cue sheets and custom fields are omitted."
+        }
+        Metadata::AudioOnly => {
+            "No source tags or pictures are transferred. The encoder may add its own identification."
+        }
+    };
+    let second = if fmt.lossless() {
+        "A lossless format cannot recover detail lost earlier. Downsampling or reducing bit depth can change samples."
+    } else {
+        "Lossy encoding changes the audio. The source is always retained."
+    };
+    controls = controls.child(
+        text(format!("{note} {second}"))
+            .w_full()
+            .wrap()
+            .color(p.muted)
+            .font(TextStyle::new(12., 450.)),
+    );
+    surface = surface.child(controls).child(line(p));
+    if let Some(plan) = &q.plan {
+        let list = col()
+            .key("queue-list")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                plan.tasks.len(),
+                60.,
+                |_: &State, i| Cow::Owned(format!("job-{i}")),
+                move |s: &State, i| {
+                    let q = &s.queue;
+                    let Some(plan) = &q.plan else { return el() };
+                    let Some(t) = plan.tasks.get(i) else {
+                        return el();
+                    };
+                    let Some(status) = q.statuses.get(i) else {
+                        return el();
+                    };
+                    let name = t
+                        .target
+                        .strip_prefix(&plan.root)
+                        .unwrap_or(&t.target)
+                        .display()
+                        .to_string();
+                    let mut info = format!("{}   →   {} Hz", t.item.track.format(), t.rate);
+                    if t.bits > 0 {
+                        info.push_str(&format!(" · {} bit", t.bits));
+                    }
+                    if !t.skipped.is_empty() {
+                        info.push_str(&format!("     /     Skipping {}", t.skipped.join(", ")));
+                    }
+                    let state = status.label();
+                    let mut r = row()
+                        .h(60.)
+                        .w_full()
+                        .px(22.)
+                        .items_center()
+                        .gap(15.)
+                        .fill(if i % 2 == 0 { p.panel } else { p.paper })
+                        .child(label(format!("{:02}", i + 1), 12., 590., p.muted).w(31.))
+                        .child(
+                            col()
+                                .w(0.)
+                                .min_w(0.)
+                                .grow(1.)
+                                .gap(4.)
+                                .child(
+                                    label(&name, 13.5, 600., p.ink)
+                                        .help(t.target.display().to_string())
+                                        .w_full(),
+                                )
+                                .child(label(&info, 11.5, 450., p.muted).help(&info).w_full()),
+                        );
+                    if let Status::Progress(Progress::Encoding(f)) = status {
+                        r = r.child(
+                            el().w(138.)
+                                .h(5.)
+                                .radius(3.)
+                                .fill(p.line)
+                                .child(el().h(5.).radius(3.).w(f * 138.).fill(p.accent)),
+                        );
+                    }
+                    r = r.child(
+                        label(
+                            &state,
+                            12.,
+                            550.,
+                            if matches!(status, Status::Error(_)) {
+                                p.accent
+                            } else {
+                                p.muted
+                            },
+                        )
+                        .help(&state)
+                        .w(if matches!(status, Status::Error(_)) {
+                            294.
+                        } else {
+                            125.
+                        }),
+                    );
+                    if matches!(status, Status::Complete) {
+                        let path = t.target.clone();
+                        r = r
+                            .child(
+                                button(&format!("ab-{i}"), "A/B", p)
+                                    .help("Inspect original and verified copy")
+                                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                                        s.compare_output(i, tx)
+                                    }),
+                            )
+                            .child(
+                                symbol(&format!("locate-{i}"), "Reveal in Finder", &REVEAL, p)
+                                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                                        if let Err(e) = tx.reveal_path(&path) {
+                                            s.queue.error = Some(e.to_string());
+                                        }
+                                    }),
+                            );
+                    }
+                    r
+                },
+            );
+        surface = surface.child(
+            col()
+                .w_full()
+                .min_h(0.)
+                .grow(1.)
+                .scroll(ScrollSpec::default())
+                .child(list),
+        );
+    } else {
+        surface = surface.child(col().w_full().grow(1.).center().child(label(
+            if q.busy() {
+                "Planning…"
+            } else {
+                "Your output preview will appear here"
+            },
+            15.,
+            540.,
+            p.muted,
+        )));
+    }
+    let next = if q.running {
+        button("stop-convert", "Stop queue", p).on_press(|s: &mut State| s.queue.stop())
+    } else if q.finished {
+        button("again", "New conversion", p).on_press(|s: &mut State| s.queue.reset())
+    } else if q.plan.is_some() {
+        primary("start-queue", "Convert", p).on_press(State::start_queue)
+    } else if q.folder.is_some() {
+        button("retry-plan", "Check again", p).on_press(|s: &mut State| s.queue.reset())
+    } else {
+        button("choose-output", "Choose folder…", p).on_press(State::choose_target)
+    };
+    let msg = q.error.clone().unwrap_or_else(|| q.summary());
+    surface.child(line(p)).child(
+        row()
+            .w_full()
+            .h(62.)
+            .px(23.)
+            .gap(12.)
+            .items_center()
+            .fill(p.panel)
+            .child(small(&msg, p).color(if q.error.is_some() { p.accent } else { p.ink }))
+            .child(next),
+    )
+}

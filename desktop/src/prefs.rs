@@ -17,6 +17,7 @@ pub enum Theme {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    pub encoding: dubplate_engine::convert::Settings,
     pub sidebar: f32,
     pub inspector: f32,
     pub list_height: f32,
@@ -33,6 +34,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            encoding: Default::default(),
             sidebar: 212.,
             inspector: 264.,
             list_height: 224.,

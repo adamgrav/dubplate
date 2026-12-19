@@ -364,3 +364,42 @@ fn demo_exports_copies_only() {
         std::fs::read(library::samples().join("01.flac")).unwrap()
     );
 }
+
+#[test]
+fn encode_and_compare_from_queue() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.click("destination");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
+        .unwrap();
+    wait(&mut rt, |s| !s.queue.busy());
+    assert!(rt.state.queue.plan.is_some(), "{:?}", rt.state.queue.error);
+    rt.click("start-queue");
+    rt.frame(DT);
+    rt.click("back");
+    rt.frame(DT);
+    wait(&mut rt, |s| s.queue.finished);
+    assert_eq!(
+        rt.state.queue.completed(),
+        1,
+        "{:?}",
+        rt.state.queue.statuses
+    );
+    assert!(temp.path().join("01.opus").is_file());
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.click("ab-0");
+    rt.frame(DT);
+    wait(&mut rt, |s| {
+        s.scope.reference.is_some() && !s.scope.busy() && !s.inspect.busy()
+    });
+    assert_eq!(
+        rt.state.scope.reference.as_ref().unwrap().track.codec,
+        "FLAC"
+    );
+    assert_eq!(rt.state.library.track().unwrap().codec, "Opus");
+}

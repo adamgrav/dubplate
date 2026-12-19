@@ -20,6 +20,7 @@ pub enum Page {
     Library,
     Review,
     History,
+    Convert,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Group {
@@ -587,7 +588,7 @@ impl State {
         {
             self.check_plan(tx);
         }
-        if self.ops.quit && !self.ops.writing {
+        if self.ops.quit && !self.ops.writing && !self.queue.running {
             self.ops.quit = false;
             tx.quit();
         }

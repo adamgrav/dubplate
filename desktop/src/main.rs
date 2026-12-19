@@ -8,6 +8,7 @@ mod jobs;
 mod library;
 mod operations;
 mod prefs;
+mod queue;
 mod scope;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
+    pub queue: queue::Queue,
     pub ops: operations::Operations,
     pub batch: batch::Batch,
     pub artwork: artwork::Artwork,
@@ -45,6 +47,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            queue: queue::Queue::default(),
             ops: operations::Operations::default(),
             batch: batch::Batch::default(),
             artwork: artwork::Artwork::default(),
@@ -83,6 +86,7 @@ impl State {
             return;
         }
         self.exit_review(tx);
+        self.queue.auto_compare = false;
         self.started = true;
         self.inspect = Inspect::default();
         self.scope.range = None;
@@ -190,6 +194,7 @@ impl State {
             return true;
         }
         match ev.key {
+            Key::Command('e') if !ev.mods.shift => self.show_queue(tx),
             Key::Command('s') => self.show_review(tx),
             Key::Command('h') if ev.mods.shift => self.history_page(tx),
             Key::Command('=') | Key::Command('+') => self.zoom(0.5),
@@ -288,6 +293,7 @@ impl State {
         changed |= self.poll_scope();
         changed |= self.poll_art();
         changed |= self.poll_batch();
+        changed |= self.poll_queue(tx);
         changed |= self.poll_ops(tx);
         if changed {
             tx.instant();
@@ -338,9 +344,16 @@ fn app() -> App<State> {
             "mod+shift+h",
             State::history_page,
         ))
+        .menu_item(menu(
+            "Convert Audio…",
+            "convert-menu",
+            "mod+e",
+            State::show_queue,
+        ))
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, _| {
-            if s.ops.writing {
+            if s.ops.writing || s.queue.running {
+                s.queue.stop();
                 s.ops.quit = true;
                 s.ops.cancel();
                 rune::QuitResponse::Defer
@@ -349,7 +362,8 @@ fn app() -> App<State> {
             }
         })
         .on_close_request(|s, _| {
-            if s.ops.writing {
+            if s.ops.writing || s.queue.running {
+                s.queue.stop();
                 s.ops.quit = true;
                 s.ops.cancel();
                 return rune::CloseResponse::Defer;
