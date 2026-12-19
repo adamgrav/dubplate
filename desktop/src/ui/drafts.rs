@@ -121,7 +121,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .padding(20.)
             .child(
                 text(message.clone())
-                    .color(p.accent)
+                    .color(p.accent_text)
                     .w_full()
                     .wrap()
                     .font(TextStyle::new(13., 550.)),

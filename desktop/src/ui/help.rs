@@ -73,6 +73,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 ("Play or pause", "Space"),
                 ("Seek", "Click plot or waveform"),
                 ("Skip five seconds", "⇧←  ⇧→"),
+                ("Adjust volume or position", "Focus slider · ←  →"),
                 ("Switch between A and B", "⌘\\"),
                 ("Set loop bounds", "Drag on the waveform"),
                 ("Toggle a loop of the visible range", "⌘L"),

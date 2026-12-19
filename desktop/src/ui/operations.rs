@@ -67,7 +67,7 @@ fn footer(s: &State, p: Palette, action: El) -> El {
                 .grow(1.)
                 .font(TextStyle::new(13., 510.))
                 .color(if s.ops.error.is_some() {
-                    p.accent
+                    p.accent_text
                 } else {
                     p.ink
                 })
@@ -307,7 +307,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                     ) {
                         p.muted
                     } else {
-                        p.accent
+                        p.accent_text
                     };
                     let mut r = row()
                         .w_full()

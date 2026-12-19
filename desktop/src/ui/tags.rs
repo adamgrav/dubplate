@@ -62,16 +62,21 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
         .and_then(|t| t.tags.get(&f.key))
         .map(|v| v.join(" · "))
         .unwrap_or_else(|| "Empty".into());
-    let mut title = row().w_full().h(17.).items_center().child(
-        label(name, 11., 600., if f.dirty { p.accent } else { p.muted })
-            .w(0.)
-            .grow(1.)
-            .min_w(0.)
-            .help(if f.dirty {
-                format!("On disk · {original}")
-            } else {
-                f.key.clone()
-            }),
+    let mut title = row().w_full().h(24.).items_center().child(
+        label(
+            name,
+            11.,
+            600.,
+            if f.dirty { p.accent_text } else { p.muted },
+        )
+        .w(0.)
+        .grow(1.)
+        .min_w(0.)
+        .help(if f.dirty {
+            format!("On disk · {original}")
+        } else {
+            f.key.clone()
+        }),
     );
     if f.mixed || !f.text.text.is_empty() {
         title = title.child(
@@ -81,7 +86,7 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
                 &CLEAR,
                 p,
             )
-            .size(18., 17.)
+            .size(24., 24.)
             .on_press(move |s: &mut State| s.set_field(&clear, vec![])),
         );
     }
@@ -90,14 +95,14 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
         .w(0.)
         .min_w(0.)
         .grow(1.)
-        .gap(3.)
+        .gap(1.)
         .child(title)
         .child(input(s, p, n, false).w_full());
     if let Some(msg) = &f.error {
         body = body.child(
             text(msg.clone())
                 .font(TextStyle::new(11., 520.))
-                .color(p.accent)
+                .color(p.accent_text)
                 .w_full()
                 .wrap(),
         );
@@ -107,19 +112,19 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
 
 fn form(s: &State, p: Palette, raw: bool) -> El {
     let editor = &s.editor;
-    let mut body = col().w_full().gap(9.).px(14.).py(11.);
+    let mut body = col().w_full().gap(4.).px(14.).py(11.);
     if let Some(message) = &editor.storage_error {
         body = body.child(
             text(message.clone())
                 .key("draft-error")
                 .font(TextStyle::new(12., 500.))
-                .color(p.accent)
+                .color(p.accent_text)
                 .w_full()
                 .wrap(),
         );
     }
     if editor.conflicts > 0 {
-        return body.child(text("A source changed after editing. Its draft is separate. Discard the selected drafts to use the current tags.").w_full().wrap().color(p.accent)).child(button("discard","Discard selected drafts",p).on_press(State::discard));
+        return body.child(text("A source changed after editing. Its draft is separate. Discard the selected drafts to use the current tags.").w_full().wrap().color(p.accent_text)).child(button("discard","Discard selected drafts",p).on_press(State::discard));
     }
     if editor.fields.is_empty() {
         let message = if s.library.scan.is_some() {
@@ -253,11 +258,13 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
                 p,
             )
             .w_full()
+            .mt(5.)
             .on_press(|s: &mut State| s.editor.open_more = !s.editor.open_more),
         );
     }
     body = body.child(
         text("Separate multiple artists, composers or genres with a semicolon and space.")
+            .mt(8.)
             .w_full()
             .wrap()
             .font(TextStyle::new(11., 450.))

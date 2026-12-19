@@ -79,7 +79,7 @@ fn picker(
     action: fn(&mut State, &mut Tx),
     p: Palette,
 ) -> El {
-    let name = format!("{caption} · {value}");
+    let name = format!("{value} · {caption}");
     col()
         .gap(6.)
         .w(0.)
@@ -87,7 +87,7 @@ fn picker(
         .grow(1.)
         .child(head(caption, p))
         .child(if active {
-            button(key, &format!("{value}   ▾"), p)
+            menu_button(key, value, p)
                 .label(&name)
                 .w_full()
                 .on_press(action)
@@ -309,7 +309,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                             12.,
                             550.,
                             if matches!(status, Status::Error(_)) {
-                                p.accent
+                                p.accent_text
                             } else {
                                 p.muted
                             },
@@ -415,7 +415,11 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .gap(12.)
             .items_center()
             .fill(p.panel)
-            .child(small(&msg, p).color(if q.error.is_some() { p.accent } else { p.ink }))
+            .child(small(&msg, p).color(if q.error.is_some() {
+                p.accent_text
+            } else {
+                p.ink
+            }))
             .child(next),
     )
 }

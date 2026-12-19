@@ -5,6 +5,7 @@ macro_rules! glyph{
         pub static $name:Icon=Icon{name:stringify!($name),view:24.,body:concat!(r#"<path stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=""#,$path,r#""/>"#)};
     }
 }
+glyph!(CHEVRON_DOWN, "M5 9L12 16L19 9");
 glyph!(
     FOLDER,
     "M2 6Q2 4 4 4H10L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18ZM2 10H22"

@@ -1,5 +1,39 @@
 use super::*;
 
+// Both sliders move in steps of five (seconds or percent). Read the current
+// value for each event so several adjustments within one frame accumulate.
+fn slider(
+    control: El,
+    s: &State,
+    max: f64,
+    value: fn(&State) -> f64,
+    set: fn(&mut State, f64),
+    p: Palette,
+) -> El {
+    const STEP: f64 = 5.;
+    control
+        .role("slider")
+        .focusable(true)
+        .focus_border(p.accent)
+        .disabled(max <= 0.)
+        .range_value(value(s), 0., max)
+        .range_step(STEP)
+        .on_step(move |s: &mut State, steps, _| set(s, value(s) + f64::from(steps) * STEP))
+        .on_set_value(move |s: &mut State, v, _| set(s, v))
+        .on_key(move |s: &mut State, ev, tx| {
+            use rune::Key;
+            match ev.key {
+                Key::Left | Key::Down => set(s, value(s) - STEP),
+                Key::Right | Key::Up => set(s, value(s) + STEP),
+                Key::Home => set(s, 0.),
+                Key::End => set(s, max),
+                Key::Escape => tx.blur(),
+                _ => return false,
+            }
+            true
+        })
+}
+
 pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let t = &s.transport;
     let playing = t.playing();
@@ -94,6 +128,8 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let (start, length) = s.wave_range();
     let length = length.max(0.0001);
     let position = t.position;
+    let elapsed = library::time(position.floor());
+    let total = library::time(duration);
     let clock_w = if duration >= 3600. { 65. } else { 46. };
     let width = (w
         - 32.
@@ -108,11 +144,12 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let at = |time: f64| (((time - start) / length).clamp(0., 1.) as f32) * width;
     let mut timeline = el()
         .key("waveform")
-        .label("Waveform, click to seek or drag to loop")
+        .label("Playback position")
+        .a11y_value(format!("{elapsed} of {total}"))
         .w(width)
         .h(34.)
         .cursor(Cursor::Crosshair)
-        .help("Click to seek · Drag to loop")
+        .help("Click to seek · Drag to loop · Arrow keys skip five seconds")
         .on_drag(State::wave_drag);
     if let Some(plot) = wave {
         timeline = timeline.pixels(&plot.wave);
@@ -131,6 +168,14 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     }
     let x = at(position).min(width - 2.);
     timeline = timeline.child(el().absolute(x, 0.).w(2.).h_full().fill(p.accent));
+    let timeline = slider(
+        timeline,
+        s,
+        duration,
+        |s| s.transport.position,
+        State::seek,
+        p,
+    );
     let volume = s.prefs.volume;
     let control = row()
         .key("volume")
@@ -139,8 +184,12 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .items_center()
         .gap(10.)
         .cursor(Cursor::Pointer)
-        .label(format!("Playback volume {:.0}%", 100. * volume))
-        .help("Dubplate volume · Does not affect files")
+        .label("Playback volume")
+        .a11y_value(format!("{:.0}%", 100. * volume))
+        .help(format!(
+            "Dubplate volume · {:.0}% · Arrow keys adjust by 5%",
+            100. * volume
+        ))
         .child(icon(&VOLUME, 16.).color(p.muted))
         .child(
             el().w(76.)
@@ -157,16 +206,16 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
                 ),
         )
         .on_drag(|s: &mut State, d: &mut Drag, _| s.adjust_gain((d.x - 26.) / 76.));
-    bar.child(
-        label(library::time(position.floor()), 12., 620., p.ink)
-            .key("elapsed")
-            .w(clock_w),
-    )
-    .child(timeline)
-    .child(
-        label(library::time(duration), 12., 520., p.muted)
-            .key("duration")
-            .w(clock_w),
-    )
-    .child(control)
+    let control = slider(
+        control,
+        s,
+        100.,
+        |s| f64::from(s.prefs.volume) * 100.,
+        |s, v| s.adjust_gain((v / 100.) as f32),
+        p,
+    );
+    bar.child(label(elapsed, 12., 620., p.ink).key("elapsed").w(clock_w))
+        .child(timeline)
+        .child(label(total, 12., 520., p.muted).key("duration").w(clock_w))
+        .child(control)
 }

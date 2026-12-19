@@ -50,6 +50,8 @@ impl Model for Timeline {
         let before = &w.rt.state;
         let playing = before.transport.playing();
         let active = before.library.active;
+        let last = before.library.order.len() - 1;
+        let pinned = before.scope.reference.is_some();
         let at = before.transport.position;
         match action {
             Compare => w.key(Key::Command('b')),
@@ -99,6 +101,14 @@ impl Model for Timeline {
             .unwrap()
             .duration
             .max(s.scope.reference.as_ref().map_or(0., |r| r.track.duration));
+        let expected = match action {
+            Compare if !pinned => active.map(|i| if i == last { i - 1 } else { i + 1 }),
+            Next => active.map(|i| (i + 1).min(last)),
+            First => Some(0),
+            Last => Some(last),
+            _ => active,
+        };
+        check("track-navigation", s.library.active, expected)?;
         if let Some((start, len)) = s.scope.range {
             check(
                 "visible-time",

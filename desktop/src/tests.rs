@@ -1324,6 +1324,23 @@ fn quitting_with_an_incoming_cover_finishes_the_draft() {
 }
 
 #[test]
+fn first_edit_marker_keeps_the_inline_field_focused() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent::from(Key::Function(2)));
+    rt.frame(DT);
+    rt.frame(DT);
+    for (piece, expected) in [("潮", "潮"), ("汐", "潮汐")] {
+        rt.key(KeyEvent::from(Key::Text(piece.into())));
+        rt.frame(DT);
+        rt.frame(DT);
+        assert_eq!(rt.state.library.track().unwrap().title(), expected);
+        assert!(rt.find("inline").is_some());
+        assert!(rt.state.editor.fields[0].text.focused);
+    }
+}
+
+#[test]
 fn leaving_an_inline_edit_restores_the_inspector_and_another_keyboard_edit() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     loaded(&mut rt);
@@ -1388,4 +1405,97 @@ fn preview_explains_mono_limits_and_rechecks_when_quality_changes() {
     assert_eq!(rt.state.queue.tasks()[0].target.to_str(), Some("mono.opus"));
     assert_eq!(std::fs::read(source).unwrap(), silent_wav());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn accessibility_exposes_track_positions_and_selection_actions() {
+    use rune::rune_a11y::{Action, Role};
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.frame(DT);
+    let tree = rt.accessibility_tree();
+    let node = |key: &str| {
+        &tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap_or_else(|| panic!("Missing accessible element {key}"))
+            .1
+    };
+    let table = node("table-surface");
+    assert_eq!(table.role(), Role::Table);
+    assert_eq!(table.row_count(), Some(6));
+    assert_eq!(table.column_count(), Some(6));
+    assert_eq!(node("sort-Title").role(), Role::ColumnHeader);
+    assert_eq!(node("track-3").role(), Role::Row);
+    let cell = node("cell-3-TITLE");
+    assert_eq!(cell.role(), Role::Cell);
+    // AccessKit reports zero-based indices, including the header row.
+    assert_eq!((cell.row_index(), cell.column_index()), (Some(4), Some(1)));
+    assert!(rt.accessibility_action("track-3", Action::Click, None));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.chosen(), [3]);
+    assert!(rt.accessibility_action("sort-Title", Action::Click, None));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.sort, Some((library::Column::Title, false)));
+    let updated = rt.accessibility_tree();
+    let row = &updated
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("track-3"))
+        .unwrap()
+        .1;
+    assert_eq!(row.is_selected(), Some(true));
+    let position = rt.state.library.order.iter().position(|&i| i == 3).unwrap();
+    assert_ne!(position, 3);
+    assert_eq!(row.row_index(), Some(position + 1));
+}
+
+#[test]
+fn accessibility_can_seek_and_adjust_volume_without_starting_audio() {
+    use rune::rune_a11y::{Action, ActionData};
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.frame(DT);
+    let initial = rt.state.library.chosen();
+    assert!(rt.accessibility_action(
+        "volume",
+        Action::SetValue,
+        Some(ActionData::NumericValue(35.))
+    ));
+    assert!(rt.accessibility_action("volume", Action::Decrement, None));
+    assert!(rt.accessibility_action("volume", Action::Decrement, None));
+    rt.frame(DT);
+    assert!((rt.state.prefs.volume - 0.25).abs() < 0.0001);
+    assert!(rt.accessibility_action("volume", Action::Focus, None));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Up));
+    rt.frame(DT);
+    assert!((rt.state.prefs.volume - 0.30).abs() < 0.0001);
+    assert!(rt.accessibility_action(
+        "waveform",
+        Action::SetValue,
+        Some(ActionData::NumericValue(3.25))
+    ));
+    assert!(rt.accessibility_action("waveform", Action::Increment, None));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 8.25);
+    assert!(rt.accessibility_action("waveform", Action::Focus, None));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Right));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 13.25);
+    rt.key(KeyEvent::from(Key::End));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.transport.position,
+        rt.state.library.track().unwrap().duration
+    );
+    assert_eq!(rt.state.library.chosen(), initial);
+    assert!(!rt.state.transport.playing());
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.chosen(), [1]);
 }

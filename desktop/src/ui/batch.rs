@@ -115,7 +115,7 @@ pub(super) fn view(s: &State, p: Palette) -> El {
             col().w_full().grow(1.).center().child(
                 text(msg.clone())
                     .font(TextStyle::new(13., 500.))
-                    .color(p.accent)
+                    .color(p.accent_text)
                     .w_full()
                     .wrap(),
             ),
@@ -154,7 +154,7 @@ pub(super) fn view(s: &State, p: Palette) -> El {
                                 .grow(1.)
                                 .min_w(0.),
                         )
-                        .child(label("→", 12., 500., p.accent))
+                        .child(label("→", 12., 500., p.accent_text))
                         .child(
                             label(&change.after, 12., 550., p.ink)
                                 .help(&change.after)

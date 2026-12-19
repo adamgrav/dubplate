@@ -190,3 +190,28 @@ fn help(s: &mut State) {
     empty(s);
     s.ops.page = Page::Help;
 }
+
+#[test]
+fn accessibility_of_synthetic_scenes() {
+    let mut failures = Vec::new();
+    for &(name, setup) in ALL {
+        for (size, dark, scale) in [((970., 660.), false, 1.), ((1440., 900.), true, 2.)] {
+            let mut rt = crate::app().headless_runtime(size, rune::Env::new(dark, scale));
+            setup(&mut rt.state);
+            rt.frame(1. / 60.);
+            rt.frame(1. / 60.);
+            for issue in rt.a11y_audit_with(&rune::A11yAuditOptions::all()) {
+                failures.push(format!(
+                    "{name}/{} {} {:?} {} {}",
+                    size.0, issue.rule, issue.key, issue.role, issue.detail
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} issues:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

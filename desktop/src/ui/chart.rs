@@ -366,12 +366,12 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
                 .on_press(State::compare),
         )
         .child(
-            button("fft", &format!("FFT {}  ▾", s.prefs.fft), p)
+            menu_button("fft", &format!("FFT {}", s.prefs.fft), p)
                 .help("FFT size and channel")
                 .on_press(fft_menu),
         )
         .child(
-            button("scale", "Scale  ▾", p)
+            menu_button("scale", "Scale", p)
                 .help("Frequency scale and dynamic range")
                 .on_press(scale_menu),
         )

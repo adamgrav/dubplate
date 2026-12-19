@@ -32,6 +32,7 @@ struct Palette {
     line: Color,
     hover: Color,
     accent: Color,
+    accent_text: Color,
     inverse: Color,
     selected: Color,
     sub: Color,
@@ -47,10 +48,11 @@ impl Palette {
             panel: pair(0xf1f1ec, 0x202225),
             control: pair(0xfffefa, 0x2a2d31),
             ink: pair(0x202321, 0xf4f3ef),
-            muted: pair(0x686b66, 0xadafac),
+            muted: pair(0x646760, 0xadafac),
             line: pair(0xddded8, 0x373a3d),
             hover: pair(0xe5e6df, 0x34373a),
             accent: pair(0xeb4c1b, 0xff784d),
+            accent_text: pair(0xb9380a, 0xff835b),
             inverse: pair(0xffffff, 0x161b1b),
             selected: pair(0x252928, 0xe2e5e0),
             sub: pair(0xf4f4ef, 0x1e2022),
@@ -106,6 +108,11 @@ fn inactive(key: &str, title: &str, p: Palette) -> El {
 }
 fn button(key: &str, title: &str, p: Palette) -> El {
     click(key, title, p).child(label(title, 12., 550., p.ink))
+}
+fn menu_button(key: &str, value: &str, p: Palette) -> El {
+    button(key, value, p)
+        .gap(4.)
+        .child(icon(&CHEVRON_DOWN, 11.).color(p.ink))
 }
 fn symbol(key: &str, title: &str, ic: &'static Icon, p: Palette) -> El {
     click(key, title, p)
@@ -196,7 +203,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
                 .on_press(|s: &mut State| s.prefs.show_side = !s.prefs.show_side),
         )
         .child(
-            click("open", "Open files or folders", p)
+            click("open", "Open… · Files or folders", p)
                 .help("Open files or folders · ⌘O")
                 .on_press(State::choose)
                 .child(icon(&FOLDER, 16.).color(p.ink))
@@ -363,7 +370,7 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
         .child(line(p).mt(9.).mb(8.))
         .child(head("Sources", p))
         .child(
-            click("demo", "Open demo album", p)
+            click("demo", "Demo album", p)
                 .w_full()
                 .border(0., p.line)
                 .fill(if lib.demo {
@@ -377,7 +384,7 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
                 .child(spacer()),
         )
         .child(
-            click("folders", "Open folder", p)
+            click("folders", "Open folder…", p)
                 .w_full()
                 .border(0., p.line)
                 .fill(Color::TRANSPARENT)
@@ -568,25 +575,38 @@ fn table(s: &State, p: Palette, width: f32) -> El {
     {
         *w += surface_width - natural;
     }
+    let column_count = columns.len();
     let mut header = row()
+        .role("row")
+        .row_index(1)
         .w_full()
         .h(32.)
         .items_center()
         .pl(16.)
         .pr(9.)
         .fill(p.sub);
-    for &(col, col_width) in &columns {
+    for (index, &(col, col_width)) in columns.iter().enumerate() {
         let text = match l.sort {
             Some((v, d)) if v == col => format!("{} {}", col.label(), if d { "↓" } else { "↑" }),
             _ => col.label().to_string(),
         };
         let b = row()
             .key(format!("sort-{}", col.label()))
+            .role("columnheader")
+            .row_index(1)
+            .column_index(index + 1)
             .h_full()
             .items_center()
             .cursor(Cursor::Pointer)
             .hover(p.hover)
-            .label(format!("Sort by {}", col.label()))
+            .label(format!(
+                "{} · Sort",
+                if col == Column::Number {
+                    "Track number"
+                } else {
+                    &text
+                }
+            ))
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.library.sort(col);
                 s.refresh();
@@ -619,6 +639,8 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     p.paper
                 };
                 let mut r = row()
+                    .role("row")
+                    .row_index(n + 2)
                     .h(ROW_HEIGHT)
                     .w_full()
                     .items_center()
@@ -660,11 +682,11 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                             .fill(p.accent),
                     );
                 }
-                for &(col, col_width) in &columns {
+                for (index, &(col, col_width)) in columns.iter().enumerate() {
                     let ink = if selected {
                         p.inverse
                     } else if item.error.is_some() {
-                        p.accent
+                        p.accent_text
                     } else if col == elastic {
                         p.ink
                     } else {
@@ -681,11 +703,14 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                         .pr(6.)
                     };
                     let node = if let Some(tag) = col.tag() {
+                        // The first edit inserts a marker before the cells. Keep the
+                        // text input attached to its column as siblings move.
+                        let cell = row().key(format!("cell-{i}-{tag}")).h_full().items_center();
                         if active
                             && s.editor.inline.as_deref() == Some(tag)
                             && let Some(index) = s.editor.field(tag)
                         {
-                            tags::input(s, p, index, true)
+                            cell.child(tags::input(s, p, index, true).w_full())
                         } else {
                             let value = if title.is_empty() { "Empty" } else { &title };
                             let field = if col == Column::Number {
@@ -693,11 +718,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                             } else {
                                 col.label()
                             };
-                            row()
-                                .h_full()
-                                .items_center()
-                                .key(format!("cell-{i}-{tag}"))
-                                .label(format!("{field} · {value}"))
+                            cell.label(format!("{value} · {field}"))
                                 .on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx))
                                 .on_double_press(move |s: &mut State, tx: &mut Tx| {
                                     s.inline(i, tag, tx)
@@ -707,7 +728,12 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     } else {
                         text(title)
                     };
-                    r = r.child(node.w(col_width));
+                    r = r.child(
+                        node.role("cell")
+                            .row_index(n + 2)
+                            .column_index(index + 1)
+                            .w(col_width),
+                    );
                 }
                 r
             },
@@ -737,6 +763,10 @@ fn table(s: &State, p: Palette, width: f32) -> El {
     };
     let surface = col()
         .key("table-surface")
+        .role("table")
+        .label("Tracks")
+        .row_count(l.order.len() + 1)
+        .column_count(column_count)
         .h_full()
         .w(surface_width)
         .min_h(0.)
@@ -868,7 +898,7 @@ fn info(s: &State, p: Palette) -> El {
             );
         }
     } else if let Some(error) = s.library.current().and_then(|r| r.error.as_ref()) {
-        body = body.child(text(error.clone()).wrap().w_full().color(p.accent));
+        body = body.child(text(error.clone()).wrap().w_full().color(p.accent_text));
     } else {
         body = body.child(label("Select a track", 13., 480., p.muted));
     }
@@ -951,7 +981,12 @@ fn status(s: &State, p: Palette) -> El {
         );
     }
     if l.failed > 0 {
-        bar = bar.child(label(format!("{} skipped", l.failed), 11.5, 600., p.accent));
+        bar = bar.child(label(
+            format!("{} skipped", l.failed),
+            11.5,
+            600.,
+            p.accent_text,
+        ));
     }
     let busy = l.scan.is_some() || s.inspect.busy() || s.scope.busy();
     let message = if s.drag_over {

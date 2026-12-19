@@ -10,7 +10,7 @@ mod operations;
 mod output;
 mod prefs;
 mod queue;
-#[cfg(feature = "snapshots")]
+#[cfg(any(test, feature = "snapshots"))]
 mod scenes;
 mod scope;
 mod self_check;

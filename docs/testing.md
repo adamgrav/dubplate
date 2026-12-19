@@ -21,8 +21,11 @@ for the generator. The automated tests do not send sound to an output device.
 
 Open `target/ui-gallery/index.html` to inspect the captures. The overlay marks
 the reserved macOS window controls. The script checks clearance, dimensions,
-control bounds and accessible names. Expand **Compare with previous** on changed
-views to see the last capture and the difference image. Black pixels are unchanged.
+control bounds and accessible names. The desktop tests also run Rune’s audit
+for contrast, target sizes, names and roles across the same scenes. They
+select and sort tracks, seek and adjust volume using accessibility actions.
+Expand **Compare with previous** on changed views to see the last capture and
+the difference image. Black pixels are unchanged.
 A failed render leaves the previous gallery in place. Check clipping and keyboard
 focus manually. A tree with labels cannot establish VoiceOver usability.
 
