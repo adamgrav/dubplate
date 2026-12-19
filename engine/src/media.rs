@@ -1,0 +1,375 @@
+//! Folder discovery and read-only audio metadata, independent of any desktop toolkit.
+use crate::tools::{self, Cancel};
+use anyhow::{Context, Result, ensure};
+use lofty::{
+    config::ParseOptions,
+    file::{AudioFile, FileType, TaggedFileExt},
+    probe::Probe,
+    tag::{ItemKey, TagType},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+pub type Tags = BTreeMap<String, Vec<String>>;
+
+pub fn value<'a>(tags: &'a Tags, key: &str) -> &'a str {
+    tags.get(key)
+        .and_then(|v| v.first())
+        .map(String::as_str)
+        .unwrap_or_default()
+}
+
+pub fn extension(path: &Path) -> String {
+    path.extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+}
+
+pub fn demuxer(path: &Path) -> Option<&'static str> {
+    Some(match extension(path).as_str() {
+        "flac" => "flac",
+        "mp3" => "mp3",
+        "wav" | "wave" => "wav",
+        "aif" | "aiff" | "aifc" => "aiff",
+        "ogg" | "opus" | "oga" => "ogg",
+        "m4a" | "m4b" | "mp4" | "alac" => "mov",
+        "aac" => "aac",
+        "wv" => "wv",
+        "ape" => "ape",
+        _ => return None,
+    })
+}
+
+pub fn discover(
+    paths: &[PathBuf],
+    recursive: bool,
+    cancel: &Cancel,
+    mut visit: impl FnMut(Result<PathBuf>),
+) {
+    let mut seen = HashSet::new();
+    for root in paths {
+        if cancel.cancelled() {
+            return;
+        }
+        let walk = WalkDir::new(root)
+            .max_depth(if recursive { usize::MAX } else { 1 })
+            .follow_root_links(false)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+        for entry in walk {
+            if cancel.cancelled() {
+                return;
+            }
+            match entry {
+                Ok(e) if e.file_type().is_file() && demuxer(e.path()).is_some() => {
+                    let path = e.into_path();
+                    if seen.insert(path.clone()) {
+                        visit(Ok(path));
+                    }
+                }
+                Ok(e) if e.depth() == 0 && !e.file_type().is_dir() => visit(Err(anyhow::anyhow!(
+                    "Skipped unsupported file or link: {}",
+                    e.path().display()
+                ))),
+                Err(error) => visit(Err(error.into())),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Stamp {
+    pub device: u64,
+    pub inode: u64,
+    pub size: u64,
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
+}
+impl Stamp {
+    pub fn read(path: &Path) -> Result<Self> {
+        let meta = fs::symlink_metadata(path)
+            .with_context(|| format!("Cannot inspect {}", path.display()))?;
+        ensure!(meta.is_file(), "Expected a regular file, links are skipped");
+        Ok(Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.len(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+    pub fn check(&self, path: &Path) -> Result<()> {
+        ensure!(
+            *self == Self::read(path)?,
+            "The file changed on disk. Reload before continuing."
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub path: PathBuf,
+    pub stamp: Stamp,
+    pub codec: String,
+    pub tag_types: Vec<String>,
+    pub tags: Tags,
+    pub channels: u16,
+    pub rate: u32,
+    pub bits: u16,
+    pub duration: f64,
+    pub kbps: u32,
+}
+
+impl Track {
+    pub fn title(&self) -> &str {
+        let t = value(&self.tags, "TITLE");
+        if !t.is_empty() {
+            return t;
+        }
+        self.path
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .unwrap_or("Untitled")
+    }
+    pub fn get(&self, key: &str) -> &str {
+        value(&self.tags, key)
+    }
+    pub fn format(&self) -> String {
+        let mut s = format!("{} · {} kHz", self.codec, self.rate as f64 / 1000.);
+        if self.bits > 0 {
+            s.push_str(&format!(" · {} bit", self.bits))
+        }
+        s
+    }
+}
+
+fn key(k: ItemKey) -> String {
+    if k == ItemKey::Year {
+        return "DATE".into();
+    }
+    k.map_key(TagType::VorbisComments)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{k:?}").to_ascii_uppercase())
+}
+
+fn display_file_type(ty: FileType) -> &'static str {
+    match ty {
+        FileType::Wav => "WAV",
+        FileType::Flac => "FLAC",
+        FileType::Mpeg => "MP3",
+        FileType::Vorbis => "Vorbis",
+        FileType::Opus => "Opus",
+        FileType::Aiff => "AIFF",
+        FileType::Aac => "AAC",
+        FileType::Mp4 => "M4A",
+        FileType::WavPack => "WavPack",
+        FileType::Ape => "APE",
+        _ => "Audio",
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct StreamInfo {
+    #[serde(default)]
+    pub codec_name: String,
+    #[serde(default)]
+    pub sample_rate: String,
+    #[serde(default)]
+    pub channels: u16,
+    #[serde(default)]
+    pub bits_per_raw_sample: Option<String>,
+    #[serde(default)]
+    pub bits_per_sample: u16,
+    pub duration: Option<String>,
+    pub bit_rate: Option<String>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+}
+#[derive(Deserialize, Debug)]
+pub struct ContainerInfo {
+    pub duration: Option<String>,
+    pub bit_rate: Option<String>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+}
+#[derive(Deserialize, Debug)]
+pub struct ProbeInfo {
+    pub streams: Vec<StreamInfo>,
+    pub format: ContainerInfo,
+}
+impl ProbeInfo {
+    pub fn audio(&self) -> &StreamInfo {
+        &self.streams[0]
+    }
+    pub fn seconds(&self) -> f64 {
+        self.audio()
+            .duration
+            .as_deref()
+            .or(self.format.duration.as_deref())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.)
+    }
+    pub fn rate(&self) -> u32 {
+        self.audio().sample_rate.parse().unwrap_or_default()
+    }
+    pub fn depth(&self) -> u16 {
+        self.audio()
+            .bits_per_raw_sample
+            .as_deref()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(self.audio().bits_per_sample)
+    }
+}
+
+pub fn probe(path: &Path, cancel: &Cancel) -> Result<ProbeInfo> {
+    let mut cmd = tools::command("ffprobe");
+    tools::input(&mut cmd, path)?;
+    cmd.args(["-select_streams","a","-show_entries",
+        "stream=codec_name,sample_rate,channels,bits_per_raw_sample,bits_per_sample,duration,bit_rate:format=duration,bit_rate:format_tags:stream_tags",
+        "-of","json"]);
+    let info: ProbeInfo =
+        serde_json::from_slice(&tools::output(&mut cmd, cancel, 4 * 1024 * 1024)?)?;
+    ensure!(!info.streams.is_empty(), "No audio stream");
+    ensure!(
+        (1000..=768000).contains(&info.rate()) && (1..=64).contains(&info.audio().channels),
+        "Unsupported sample rate or channel count"
+    );
+    Ok(info)
+}
+
+pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
+    cancel.check()?;
+    ensure!(demuxer(path).is_some(), "Unsupported file extension");
+    let stamp = Stamp::read(path)?;
+    let file = Probe::open(path)?
+        .options(ParseOptions::new().read_cover_art(false))
+        .guess_file_type()?
+        .read()?;
+    let props = file.properties();
+    let mut tags = Tags::new();
+    let mut types = vec![];
+    // Prefer the primary metadata block. Do not combine shadow ID3v1 values with ID3v2.
+    for t in file.tags() {
+        types.push(format!("{:?}", t.tag_type()));
+    }
+    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        for item in tag.items() {
+            if let Some(v) = item.value().text().or_else(|| item.value().locator()) {
+                let list = tags.entry(key(item.key())).or_default();
+                if item.key() == ItemKey::Year && !list.is_empty() {
+                    continue;
+                }
+                list.push(v.to_string());
+            }
+        }
+    }
+    let mut track = Track {
+        path: path.into(),
+        stamp,
+        codec: display_file_type(file.file_type()).into(),
+        tag_types: types,
+        tags,
+        channels: props.channels().unwrap_or(0) as u16,
+        bits: props.bit_depth().unwrap_or(0) as u16,
+        rate: props.sample_rate().unwrap_or(0),
+        kbps: props
+            .audio_bitrate()
+            .or(props.overall_bitrate())
+            .unwrap_or(0),
+        duration: props.duration().as_secs_f64(),
+    };
+    if file.file_type() == FileType::Mp4
+        || track.duration <= 0.
+        || track.rate == 0
+        || track.channels == 0
+    {
+        let detail = probe(path, cancel)?;
+        track.codec = detail.audio().codec_name.to_ascii_uppercase();
+        track.rate = detail.rate();
+        track.duration = detail.seconds();
+        track.bits = detail.depth();
+        track.channels = detail.audio().channels;
+        track.kbps = detail
+            .audio()
+            .bit_rate
+            .as_ref()
+            .or(detail.format.bit_rate.as_ref())
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0)
+            / 1000;
+    }
+    ensure!(
+        (1000..=768000).contains(&track.rate) && (1..=64).contains(&track.channels),
+        "Invalid audio properties"
+    );
+    ensure!(
+        track.duration.is_finite() && track.duration > 0.,
+        "Cannot determine track duration"
+    );
+    stamp.check(path)?;
+    Ok(track)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn album_formats_and_tags() {
+        for (file, codec) in [("01.flac", "FLAC"), ("03.m4a", "AAC"), ("04.mp3", "MP3")] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../samples")
+                .join(file);
+            let cancel = Cancel::default();
+            let t = read(&path, &cancel).unwrap();
+            assert_eq!(t.codec, codec);
+            assert_eq!(t.rate, 48000);
+            assert_eq!(t.get("ARTIST"), "North Pier");
+            assert_eq!(t.get("ALBUM"), "Tidal Studies");
+            assert!(t.duration > 18.);
+            let other = probe(&path, &cancel).unwrap();
+            assert!((other.seconds() - t.duration).abs() < 0.2);
+        }
+    }
+    #[test]
+    fn ignore_links_dotfiles_and_duplicates() {
+        let d = tempfile::tempdir().unwrap();
+        let sub = d.path().join("disc");
+        fs::create_dir(&sub).unwrap();
+        for name in ["file.FLAC", ".hidden.mp3", "disc/a.WAV", "other.md"] {
+            fs::write(d.path().join(name), []).unwrap();
+        }
+        std::os::unix::fs::symlink(d.path(), sub.join("loop")).unwrap();
+        for (deep, expected) in [(true, 2), (false, 1)] {
+            let mut found = Vec::new();
+            discover(
+                &[d.path().into(), d.path().into()],
+                deep,
+                &Cancel::default(),
+                |r| found.push(r.unwrap()),
+            );
+            assert_eq!(found.len(), expected);
+        }
+        let cancel = Cancel::default();
+        cancel.cancel();
+        discover(&[d.path().into()], true, &cancel, |_| panic!("cancelled"));
+    }
+    #[test]
+    fn external_edits_are_detected() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("test.flac");
+        fs::write(&p, b"bad").unwrap();
+        let stamp = Stamp::read(&p).unwrap();
+        assert!(read(&p, &Cancel::default()).is_err());
+        fs::write(&p, b"changed").unwrap();
+        assert!(stamp.check(&p).is_err());
+    }
+}

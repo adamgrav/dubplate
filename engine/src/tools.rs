@@ -1,0 +1,156 @@
+//! FFmpeg processes used for local decoding and export. No URL inputs or shell interpolation.
+use anyhow::{Context, Result, bail, ensure};
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!(!self.cancelled(), "Cancelled");
+        Ok(())
+    }
+}
+
+pub fn binary(name: &str) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        let embedded = parent.join("../Helpers").join(name);
+        if embedded.is_file() {
+            return embedded;
+        }
+    }
+    option_env!("DUBPLATE_FFMPEG")
+        .map(|dir| Path::new(dir).join(name))
+        .unwrap_or_else(|| name.into())
+}
+
+pub fn command(name: &str) -> Command {
+    let mut cmd = Command::new(binary(name));
+    cmd.args(["-v", "error", "-hide_banner"])
+        .stdin(Stdio::null());
+    if name == "ffmpeg" {
+        cmd.args(["-nostdin", "-xerror"]);
+    }
+    cmd
+}
+
+pub fn input(cmd: &mut Command, path: &Path) -> Result<()> {
+    ensure!(
+        path.is_absolute() && path.is_file(),
+        "Expected an absolute local file path"
+    );
+    let demuxer = crate::media::demuxer(path).context("Unsupported audio extension")?;
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        demuxer,
+        "-threads",
+        "1",
+        "-i",
+    ])
+    .arg(path);
+    Ok(())
+}
+
+// The supervisor owns the child. Even if the reader is blocked on a pipe, cancel or
+// timeout can interrupt it. Continue draining stderr beyond the diagnostic cap.
+pub fn stream<T>(
+    cmd: &mut Command,
+    cancel: &Cancel,
+    timeout: Duration,
+    read: impl FnOnce(BufReader<std::process::ChildStdout>) -> Result<T>,
+) -> Result<T> {
+    cancel.check()?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("Cannot start {}", cmd.get_program().to_string_lossy()))?;
+    let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    thread::scope(|scope| {
+        let errors = scope.spawn(move || {
+            let mut first = Vec::new();
+            let _ = (&mut stderr).take(8192).read_to_end(&mut first);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            String::from_utf8_lossy(&first).trim().to_string()
+        });
+        let (done, stop) = std::sync::mpsc::channel::<bool>();
+        let supervisor = scope.spawn(move || -> Result<_> {
+            let started = Instant::now();
+            let mut reading = true;
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+                let timed_out = started.elapsed() > timeout;
+                let abort = if reading {
+                    match stop.recv_timeout(Duration::from_millis(20)) {
+                        Ok(true) => {
+                            reading = false;
+                            false
+                        }
+                        Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => true,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                    }
+                } else {
+                    thread::sleep(Duration::from_millis(10));
+                    false
+                };
+                if abort || cancel.cancelled() || timed_out {
+                    let _ = child.kill();
+                    let status = child.wait()?;
+                    if timed_out {
+                        bail!("Media operation timed out");
+                    }
+                    return Ok(status);
+                }
+            }
+        });
+        let result = read(BufReader::with_capacity(64 * 1024, stdout));
+        let _ = done.send(result.is_ok());
+        let status = supervisor.join().expect("media supervisor failed")?;
+        let message = errors.join().unwrap_or_default();
+        cancel.check()?;
+        let value = result?;
+        if !status.success() {
+            bail!(
+                "Media tool failed ({status}): {}",
+                if message.is_empty() {
+                    "no diagnostic"
+                } else {
+                    &message
+                }
+            );
+        }
+        Ok(value)
+    })
+}
+
+pub fn output(cmd: &mut Command, cancel: &Cancel, limit: u64) -> Result<Vec<u8>> {
+    stream(cmd, cancel, Duration::from_secs(30), |reader| {
+        let mut bytes = Vec::new();
+        reader.take(limit + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 <= limit,
+            "Media output exceeds the size limit"
+        );
+        Ok(bytes)
+    })
+}
