@@ -445,6 +445,7 @@ fn app() -> App<State> {
         )
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, _| {
+            s.poll_edits();
             s.transport.pause();
             if s.ops.writing || s.queue.running {
                 s.queue.stop();
@@ -456,6 +457,7 @@ fn app() -> App<State> {
             }
         })
         .on_close_request(|s, _| {
+            s.poll_edits();
             s.transport.pause();
             if s.ops.writing || s.queue.running {
                 s.queue.stop();

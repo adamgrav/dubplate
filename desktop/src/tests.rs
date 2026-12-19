@@ -963,3 +963,32 @@ fn copy_and_context_menu_use_edited_rows_and_preserve_selection() {
         rt.state.status
     );
 }
+
+#[test]
+fn rapid_inspector_input_survives_a_row_change_before_the_next_frame() {
+    let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("tag-TITLE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("Afterglow".into())));
+    rt.click("track-1");
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.library.active, Some(1));
+    assert_eq!(
+        rt.state.library.rows[0].shown().unwrap().title(),
+        "Afterglow"
+    );
+    assert_eq!(
+        rt.state.library.rows[1].shown().unwrap().title(),
+        "Breakwater (12 kHz)"
+    );
+    rt.click("tag-ARTIST");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("A New Artist".into())));
+    rt.click("clear-ALBUM");
+    rt.frame(DT);
+    let track = rt.state.library.track().unwrap();
+    assert_eq!(track.get("ARTIST"), "A New Artist");
+    assert_eq!(track.get("ALBUM"), "");
+}

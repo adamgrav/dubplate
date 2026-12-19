@@ -122,6 +122,7 @@ impl State {
         if self.ops.writing {
             return;
         }
+        self.poll_edits();
         self.transport.pause();
         self.ops.page = Page::Convert;
         if !self.queue.running && !self.queue.finished {
