@@ -14,18 +14,15 @@ use dubplate_engine::{
 // No library preferences, recovery records or user files are loaded here.
 pub fn check() -> Result<()> {
     let start = std::time::Instant::now();
-    let app = rune::App::new(rune::AppSpec::new(
-        "Dubplate",
-        (1280., 820.),
-        crate::State::default,
-        crate::ui::view,
-    ));
+    let app = crate::app().with_state(crate::State::default());
     let mut rt = app.headless_runtime((1280., 820.), rune::Env::new(false, 1.));
     rt.frame(1. / 60.);
     ensure!(
         rt.presented("window").is_some(),
         "Rune did not present a window"
     );
+    let [logo_x, _, _, _] = rt.presented("logo").context("Missing toolbar")?.0;
+    ensure!(logo_x >= 95., "Toolbar overlaps native window buttons");
     println!(
         "Rune layout in {:.1} ms",
         start.elapsed().as_secs_f64() * 1000.
@@ -36,6 +33,7 @@ pub fn check() -> Result<()> {
     let source = media::read(&root.join("01.flac"), &cancel)?;
     let mut patch = Patch::default();
     patch.put(&source.tags, "ALBUMARTIST", vec!["Dubplate".into()])?;
+    let mut plots = Vec::new();
     for name in ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"] {
         let t = media::read(&root.join(name), &cancel)?;
         ensure!(t.get("ALBUM") == "Tidal Studies", "Invalid demo metadata");
@@ -52,6 +50,13 @@ pub fn check() -> Result<()> {
             s.complete && s.measured > 16.,
             "Incomplete analysis of {name}"
         );
+        if plots.len() < 2 {
+            plots.push(dubplate_engine::png::Panel {
+                title: t.title().into(),
+                axis: dubplate_engine::raster::Axis::from_spectra(Default::default(), &s, None),
+                data: std::sync::Arc::new(s.clone()),
+            });
+        }
         let frames = playback::decode(&t, 48000, 1., Some(1.25), &cancel, |_| Ok(()))?;
         ensure!(
             frames.abs_diff(12000) < 3,
@@ -67,6 +72,15 @@ pub fn check() -> Result<()> {
             t.codec, s.measured
         );
     }
+    ensure!(
+        plots[0].data.high_db.context("No reference spectrum")?
+            > plots[1].data.high_db.context("No filtered spectrum")? + 35.,
+        "Filtered demo spectrum does not match the reference"
+    );
+    let plot = folder.path().join("comparison.png");
+    dubplate_engine::png::save(&plot, &plots, &cancel)?;
+    ensure!(plot.metadata()?.len() > 8192, "Incomplete PNG comparison");
+    println!("A/B spectra and PNG export verified");
     for &format in FORMATS {
         let mut settings = Settings::default();
         settings.switch(format);

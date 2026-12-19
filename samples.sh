@@ -2,7 +2,8 @@
 # Regenerate only the project-owned demo recordings.
 set -euo pipefail
 cd "$(dirname "$0")"
-mkdir -p target samples
+album=${1:-samples}
+mkdir -p target "$album"
 work=$(mktemp -d target/album.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 rustc -O fixtures/synth.rs -o "$work/synth"
@@ -22,5 +23,5 @@ make_track 1 03 "Low Water" m4a -b:a 160k
 make_track 2 04 "Buoy Lines" mp3 -b:a 128k
 make_track 3 05 "Overfall" flac -af "volume=10dB"
 for file in 01.flac 02.flac 03.m4a 04.mp3 05.flac cover.jpg; do
-  mv "$work/$file" "samples/$file"
+  mv "$work/$file" "$album/$file"
 done

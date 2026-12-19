@@ -82,8 +82,12 @@ try {
   fs.writeFileSync(join(contents, "Info.plist"),
     fs.readFileSync("scripts/Info.plist", "utf8").replace("@VERSION@", version));
   fs.copyFileSync("icons/App.icns", join(resources, "App.icns"));
+  // Never pick up local edits, personal artwork or an unrelated file that
+  // happens to share a name with one of the developer fixtures.
+  const demos = join(stage, "generated");
+  exec("bash", ["samples.sh", demos], { stdio: "inherit" });
   for (const f of ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"]) {
-    fs.copyFileSync(join("samples", f), join(resources, "samples", f));
+    fs.copyFileSync(join(demos, f), join(resources, "samples", f));
   }
   require("./notices.cjs")(join(resources, "Notices"), media, codecs);
   relocate("target/release/dubplate-desktop", binary);
