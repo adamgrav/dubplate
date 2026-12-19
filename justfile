@@ -50,3 +50,6 @@ bench-long: ensure-fixtures
 
 check-kid3: ensure-fixtures
     cargo test --locked -p dubplate-engine --test album read_export_in_kid3 -- --ignored --nocapture
+
+bench-window: ensure-fixtures
+    cargo run --release --locked -p dubplate-desktop --features window-bench -- --measure-window

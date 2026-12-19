@@ -20,3 +20,5 @@ rtrb = { version = "0.4.1", default-features = false }
 
 [features]
 snapshots = ["rune/tooling", "rune/png"]
+
+window-bench = []

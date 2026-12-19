@@ -16,6 +16,8 @@ mod self_check;
 mod tests;
 mod transport;
 mod ui;
+#[cfg(feature = "window-bench")]
+mod window_bench;
 use inspect::Inspect;
 use jobs::Job;
 use library::{Found, Library};
@@ -403,6 +405,13 @@ fn app() -> App<State> {
 }
 
 fn main() {
+    #[cfg(feature = "window-bench")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--measure-window")
+    {
+        return window_bench::run(std::time::Instant::now());
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--self-check")
