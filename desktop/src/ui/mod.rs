@@ -8,6 +8,8 @@ use rune::{
     TextStyle, Tx, col, el, icon, row, text, text_input,
 };
 use std::borrow::Cow;
+pub const TOOLBAR_HEIGHT: f32 = 59.;
+const PAGE_HEADER_HEIGHT: f32 = 76.;
 pub const ROW_HEIGHT: f32 = 32.;
 mod batch;
 mod chart;
@@ -124,10 +126,14 @@ fn field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
         .border(1., p.line)
         .focus_border(p.accent)
 }
-fn toolbar(s: &State, p: Palette) -> El {
-    let mut logo = row().gap(2.5).items_center().h(32.);
+fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El {
+    let mut logo = row().key("logo").gap(2.5).items_center().h(32.);
     for h in [9., 18., 26., 14., 21., 10.] {
         logo = logo.child(el().w(3.).h(h).radius(1.5).fill(p.accent));
+    }
+    let mut identity = row().items_center().gap(8.).child(logo);
+    if width - insets.leading - insets.trailing >= 977. {
+        identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
     }
     let group = row()
         .padding(3.)
@@ -165,13 +171,14 @@ fn toolbar(s: &State, p: Palette) -> El {
     row()
         .key("toolbar")
         .w_full()
-        .h(59.)
-        .px(18.)
+        .h(TOOLBAR_HEIGHT)
+        .window_drag()
+        .pl(insets.leading + 18.)
+        .pr(insets.trailing + 18.)
         .items_center()
         .gap(8.)
         .fill(p.paper)
-        .child(logo)
-        .child(label("Dubplate", 20., 730., p.ink))
+        .child(identity)
         .child(
             symbol("side", "Toggle album sidebar", &SIDE, p)
                 .on_press(|s: &mut State| s.prefs.show_side = !s.prefs.show_side),
@@ -897,11 +904,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Theme::Dark => true,
         Theme::System => cx.system_dark(),
     });
+    // macOS draws native controls over a full-size content view. Rune
+    // provides the current reservation including full-screen transitions.
+    let insets = cx.chrome_insets();
+    cx.titlebar_height(if s.ops.page == crate::operations::Page::Library {
+        TOOLBAR_HEIGHT
+    } else {
+        PAGE_HEADER_HEIGHT
+    });
     match s.ops.page {
-        crate::operations::Page::Review => return operations::review(s, p),
-        crate::operations::Page::History => return operations::activity(s, p),
-        crate::operations::Page::Convert => return queue::view(s, p),
-        crate::operations::Page::Drafts => return drafts::view(s, p),
+        crate::operations::Page::Review => return operations::review(s, p, insets),
+        crate::operations::Page::History => return operations::activity(s, p, insets),
+        crate::operations::Page::Convert => return queue::view(s, p, insets),
+        crate::operations::Page::Drafts => return drafts::view(s, p, insets),
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();
@@ -974,7 +989,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.paper)
-        .child(toolbar(s, p))
+        .child(toolbar(s, p, insets, w))
         .child(line(p))
         .child(body)
         .child(line(p))

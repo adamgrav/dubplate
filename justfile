@@ -28,7 +28,7 @@ lint:
 check: lint test build
 
 snapshot: ensure-fixtures
-    cargo run --locked -p dubplate-desktop --features snapshots -- --scene album --scale 1 --snap target/dubplate.png
+    cargo run --locked -p dubplate-desktop --features snapshots -- --scene album --chrome --scale 1 --snap target/dubplate.png
 
 release: ensure-fixtures
     bash scripts/release.sh

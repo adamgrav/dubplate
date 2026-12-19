@@ -1,9 +1,9 @@
 use super::operations::{header, primary};
 use super::*;
 
-pub(super) fn view(s: &State, p: Palette) -> El {
+pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let count = s.ops.draft_paths.len();
-    let mut bar=header(s,p,"Unsaved drafts","Drafts stay on this Mac until saved or discarded. Opening a draft checks the original file again.")
+    let mut bar=header(s,p,insets,"Unsaved drafts","Drafts stay on this Mac until saved or discarded. Opening a draft checks the original file again.")
         .child(symbol("draft-undo","Undo · ⌘Z",&UNDO,p).on_press(|s:&mut State,tx:&mut Tx|s.draft_history(false,tx)))
         .child(symbol("draft-redo","Redo · ⇧⌘Z",&REDO,p).on_press(|s:&mut State,tx:&mut Tx|s.draft_history(true,tx)));
     if count > 0 {

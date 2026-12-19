@@ -764,3 +764,69 @@ fn returning_to_a_recent_zoom_reuses_its_spectrum_and_pixels() {
             .is_none()
     );
 }
+
+#[test]
+fn mac_window_buttons_have_room_on_every_page() {
+    use operations::Page;
+    for width in [970., 1040., 1080., 1280.] {
+        let mut rt = app().headless_runtime((width, 720.), Env::new(true, 2.));
+        for page in [
+            Page::Library,
+            Page::Review,
+            Page::History,
+            Page::Convert,
+            Page::Drafts,
+            Page::Library,
+        ] {
+            rt.frame(DT);
+            if rt.state.ops.page != Page::Library {
+                rt.click("back");
+                rt.frame(DT);
+            }
+            match page {
+                Page::Review => {
+                    rt.click("review-button");
+                }
+                Page::History => {
+                    rt.click("history");
+                }
+                Page::Convert => {
+                    rt.click("convert-button");
+                }
+                Page::Drafts => {
+                    rt.key(KeyEvent {
+                        key: Key::Command('s'),
+                        mods: rune::Mods::SHIFT,
+                    });
+                }
+                Page::Library => {}
+            }
+            rt.frame(DT);
+            assert_eq!(rt.state.ops.page, page);
+            rt.frame(DT);
+            let first = if page == Page::Library {
+                "logo"
+            } else {
+                "back"
+            };
+            let [x, y, _, h] = rt
+                .presented(first)
+                .unwrap_or_else(|| panic!("Missing {first} on {page:?}"))
+                .0;
+            assert!(x >= 80., "{page:?} starts at {x} on {width}");
+            let band = rt
+                .presented(if page == Page::Library {
+                    "toolbar"
+                } else {
+                    "page-header"
+                })
+                .unwrap()
+                .0;
+            assert!((y + h / 2. - band[3] / 2.).abs() < 1.1);
+            if page == Page::Library {
+                let [x, _, w, _] = rt.presented("settings").unwrap().0;
+                assert!(x + w <= width - 12., "{x} + {w} at {width}");
+            }
+        }
+    }
+}

@@ -10,13 +10,22 @@ pub(super) fn primary(key: &str, title: &str, p: Palette) -> El {
         .press(c(0xdc4b20))
         .child(label(title, 12., 650., c(0x1b1716)))
 }
-pub(super) fn header(s: &State, p: Palette, title: &str, sub: &str) -> El {
+pub(super) fn header(
+    s: &State,
+    p: Palette,
+    insets: rune::ChromeInsets,
+    title: &str,
+    sub: &str,
+) -> El {
     let mut bar = row()
         .w_full()
-        .h(76.)
+        .key("page-header")
+        .h(PAGE_HEADER_HEIGHT)
+        .window_drag()
         .items_center()
         .gap(14.)
-        .px(23.)
+        .pl(insets.leading + 18.)
+        .pr(insets.trailing + 18.)
         .fill(p.panel);
     if !s.ops.writing {
         bar = bar
@@ -70,7 +79,7 @@ fn footer(s: &State, p: Palette, action: El) -> El {
 fn cell(v: &str, p: Palette) -> El {
     label(v, 12.5, 500., p.ink).help(v).w(0.).min_w(0.).grow(1.)
 }
-pub(super) fn review(s: &State, p: Palette) -> El {
+pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let ops = &s.ops;
     let sub = if ops.direct {
         "Each verified file replaces its original on local APFS. Originals stay available in History until cleanup."
@@ -82,7 +91,7 @@ pub(super) fn review(s: &State, p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(p.paper)
-        .child(header(s, p, "Review changes", sub))
+        .child(header(s, p, insets, "Review changes", sub))
         .child(line(p));
     if !ops.writing {
         let mut controls = row().w_full().items_center().px(25.).h(58.).gap(5.);
@@ -201,7 +210,7 @@ fn confirm(s: &mut State, action: Action, index: Option<usize>) {
     }
     .into();
 }
-pub(super) fn activity(s: &State, p: Palette) -> El {
+pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let ops = &s.ops;
     let active = !ops.writing && ops.confirmation.is_none();
     let mut surface = col()
@@ -212,6 +221,7 @@ pub(super) fn activity(s: &State, p: Palette) -> El {
         .child(header(
             s,
             p,
+            insets,
             "History & recovery",
             "A backup belongs to one file. Restore checks that both files still match the journal.",
         ))

@@ -362,6 +362,7 @@ fn app() -> App<State> {
         ..AppSpec::new("Dubplate", (1280., 820.), State::boot, ui::view)
     };
     let app = App::new(spec)
+        .titlebar(rune::Titlebar::new(ui::TOOLBAR_HEIGHT))
         .menu_item(menu(
             "Open Files or Folder…",
             "open",
