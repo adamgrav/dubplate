@@ -24,8 +24,8 @@ pub(super) fn header(
         .window_drag()
         .items_center()
         .gap(14.)
-        .pl(insets.leading + 18.)
-        .pr(insets.trailing + 18.)
+        .pl(chrome_padding(insets.leading))
+        .pr(chrome_padding(insets.trailing))
         .fill(p.panel);
     if !s.ops.writing {
         bar = bar
@@ -175,13 +175,12 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     } else {
         "Write copies"
     };
-    let apply = primary("write", title, p);
     let action = if ops.plan.is_some() {
-        apply.on_press(State::write_review)
+        primary("write", title, p).on_press(State::write_review)
     } else if ops.error.is_some() {
         button("recheck", "Check again", p).on_press(State::check_plan)
     } else {
-        apply.opacity(0.35)
+        inactive("write", title, p)
     };
     surface
         .child(columns)

@@ -79,7 +79,7 @@ fn picker(
     action: fn(&mut State, &mut Tx),
     p: Palette,
 ) -> El {
-    let b = button(key, &format!("{value}   ▾"), p).w_full();
+    let name = format!("{caption} · {value}");
     col()
         .gap(6.)
         .w(0.)
@@ -87,9 +87,12 @@ fn picker(
         .grow(1.)
         .child(head(caption, p))
         .child(if active {
-            b.on_press(action)
+            button(key, &format!("{value}   ▾"), p)
+                .label(&name)
+                .w_full()
+                .on_press(action)
         } else {
-            b.opacity(0.65)
+            inactive(key, value, p).label(name).w_full()
         })
 }
 fn small(v: &str, p: Palette) -> El {

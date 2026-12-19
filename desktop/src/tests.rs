@@ -813,7 +813,7 @@ fn mac_window_buttons_have_room_on_every_page() {
                 .presented(first)
                 .unwrap_or_else(|| panic!("Missing {first} on {page:?}"))
                 .0;
-            assert!(x >= 80., "{page:?} starts at {x} on {width}");
+            assert!(x >= 95., "{page:?} starts at {x} on {width}");
             let band = rt
                 .presented(if page == Page::Library {
                     "toolbar"

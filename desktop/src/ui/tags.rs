@@ -140,7 +140,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         actions = actions.child(if can {
             control.on_press(move |s: &mut State, tx: &mut Tx| s.history(flag, tx))
         } else {
-            control.opacity(0.35)
+            control.disabled(true).opacity(0.35)
         });
     }
     body = body.child(actions);

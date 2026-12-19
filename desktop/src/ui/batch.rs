@@ -174,7 +174,6 @@ pub(super) fn view(s: &State, p: Palette) -> El {
                 .child(list),
         );
     }
-    let apply = button("stage-batch", "Apply to drafts", p);
     panel.child(line(p)).child(
         row()
             .w_full()
@@ -190,9 +189,9 @@ pub(super) fn view(s: &State, p: Palette) -> El {
             ))
             .child(spacer())
             .child(if b.changes.is_empty() {
-                apply.opacity(0.45)
+                inactive("stage-batch", "Apply to drafts", p)
             } else {
-                apply.on_press(State::stage_batch)
+                button("stage-batch", "Apply to drafts", p).on_press(State::stage_batch)
             }),
     )
 }

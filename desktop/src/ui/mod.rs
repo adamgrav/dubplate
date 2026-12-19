@@ -89,6 +89,20 @@ fn click(key: &str, title: &str, p: Palette) -> El {
         .press(p.line)
         .focus_border(p.accent)
 }
+fn inactive(key: &str, title: &str, p: Palette) -> El {
+    row()
+        .key(key)
+        .label(title)
+        .role("button")
+        .disabled(true)
+        .center()
+        .h(30.)
+        .px(10.)
+        .radius(6.)
+        .fill(p.sub)
+        .border(1., p.line)
+        .child(label(title, 12., 530., p.muted))
+}
 fn button(key: &str, title: &str, p: Palette) -> El {
     click(key, title, p).child(label(title, 12., 550., p.ink))
 }
@@ -102,7 +116,11 @@ fn symbol(key: &str, title: &str, ic: &'static Icon, p: Palette) -> El {
         .child(icon(ic, 16.).color(p.ink))
 }
 fn pill(key: &str, title: &str, selected: bool, p: Palette) -> El {
-    let b = click(key, title, p).h(27.).border(0., p.paper).px(12.);
+    let b = click(key, title, p)
+        .a11y_selected(selected)
+        .h(27.)
+        .border(0., p.paper)
+        .px(12.);
     if selected {
         b.fill(p.selected)
             .hover(p.selected)
@@ -126,13 +144,17 @@ fn field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
         .border(1., p.line)
         .focus_border(p.accent)
 }
+// Allow for the wider system sharing indicator while the window is captured.
+fn chrome_padding(inset: f32) -> f32 {
+    if inset > 0. { inset + 26. } else { 18. }
+}
 fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El {
     let mut logo = row().key("logo").gap(2.5).items_center().h(32.);
     for h in [9., 18., 26., 14., 21., 10.] {
         logo = logo.child(el().w(3.).h(h).radius(1.5).fill(p.accent));
     }
     let mut identity = row().items_center().gap(8.).child(logo);
-    if width - insets.leading - insets.trailing >= 977. {
+    if width - insets.leading - insets.trailing >= 988. {
         identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
     }
     let group = row()
@@ -173,8 +195,8 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         .w_full()
         .h(TOOLBAR_HEIGHT)
         .window_drag()
-        .pl(insets.leading + 18.)
-        .pr(insets.trailing + 18.)
+        .pl(chrome_padding(insets.leading))
+        .pr(chrome_padding(insets.trailing))
         .items_center()
         .gap(8.)
         .fill(p.paper)
@@ -570,7 +592,18 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     .fill(bg)
                     .hover(if selected { bg } else { p.hover })
                     .help(item.path.display().to_string())
-                    .label(item.name());
+                    .a11y_selected(selected)
+                    .label(item.shown().map_or_else(
+                        || item.name(),
+                        |track| {
+                            format!(
+                                "{} · {} · {}",
+                                track.title(),
+                                track.get("ARTIST"),
+                                item.name()
+                            )
+                        },
+                    ));
                 if !active || s.editor.inline.is_none() {
                     r = r.on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx));
                 }
