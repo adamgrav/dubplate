@@ -38,3 +38,15 @@ bundle: release
 
 self-check: ensure-fixtures
     cargo run --locked -p dubplate-desktop -- --self-check
+
+bench: ensure-fixtures
+    cargo test --release --locked -p dubplate-desktop measure_ -- --ignored --nocapture --test-threads=1
+
+bench-long: ensure-fixtures
+    @mkdir -p target/bench
+    @if [ ! -s target/bench/long.flac ]; then ffmpeg -v error -nostdin -stream_loop 187 -i samples/01.flac -map 0:a:0 -vn -t 7200 -map_metadata -1 -c:a flac -compression_level 1 -threads 1 -n target/bench/long.flac; fi
+    cargo build --release --locked -p dubplate-engine --example profile
+    /usr/bin/time -l target/release/examples/profile target/bench/long.flac
+
+check-kid3: ensure-fixtures
+    cargo test --locked -p dubplate-engine --test album read_export_in_kid3 -- --ignored --nocapture

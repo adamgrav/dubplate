@@ -478,3 +478,86 @@ fn text_spaces_do_not_trigger_playback() {
     assert!(!rt.state.transport.playing());
     assert_eq!(rt.state.search.text, " ");
 }
+
+#[test]
+#[ignore = "opt-in release measurement with 10,000 synthetic local files"]
+fn measure_library() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real mono WAV with 480 silent frames. No shared inodes or external library.
+    let mut wav = Vec::from(b"RIFF".as_slice());
+    wav.extend(996u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(48000u32.to_le_bytes());
+    wav.extend(96000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(960u32.to_le_bytes());
+    wav.resize(1004, 0);
+    for i in 0..10_000 {
+        std::fs::write(dir.path().join(format!("Track {i:05}.wav")), &wav).unwrap();
+    }
+    for pass in 1..=2 {
+        let start = Instant::now();
+        let mut rt = app().headless_runtime((1280., 820.), Env::new(false, 1.));
+        rt.frame(DT);
+        let init = start.elapsed().as_secs_f64() * 1000.;
+        let opened = Instant::now();
+        rt.drop_files(vec![dir.path().to_path_buf()], Some((500., 300.)));
+        wait(&mut rt, |s| !s.library.rows.is_empty());
+        assert!(rt.find("track-0").is_some());
+        let first = opened.elapsed().as_secs_f64() * 1000.;
+        wait(&mut rt, |s| s.library.scan.is_none() && !s.inspect.busy());
+        let all = opened.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(rt.state.library.loaded, 10_000);
+        assert_eq!(rt.state.library.failed, 0);
+        let [x, y, w, h] = rt.presented("viewport").unwrap().0;
+        let mut times = vec![];
+        for i in 0..480 {
+            let start = Instant::now();
+            rt.wheel(x + w / 2., y + h / 2., if i < 240 { -32. } else { -1300. });
+            rt.frame(DT);
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+        }
+        let offset = rt.scroll_offset_f64("viewport").unwrap().1;
+        assert!(offset > 300_000., "viewport offset {offset}");
+        times.sort_by(f64::total_cmp);
+        let missed = times.iter().filter(|v| **v > 1000. / 60.).count();
+        println!(
+            "Pass {pass} · Rune layout {init:.2} ms · first rows {first:.2} ms · all {all:.2} ms · p50 {:.3} p95 {:.3} p99 {:.3} ms · {missed}/480 over 16.67 ms",
+            times[240], times[456], times[475]
+        );
+    }
+}
+
+#[test]
+#[ignore = "opt-in release measurement with repeated selection and cancellation"]
+fn measure_selections() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    let mut selections = Vec::new();
+    let mut cancels = Vec::new();
+    for i in 1..=100 {
+        let start = Instant::now();
+        rt.click(&format!("track-{}", i % 5));
+        rt.frame(DT);
+        assert_eq!(rt.state.library.active, Some(i % 5));
+        selections.push(start.elapsed().as_secs_f64() * 1000.);
+        if i % 10 == 0 {
+            loaded(&mut rt);
+        } else {
+            let start = Instant::now();
+            rt.key(KeyEvent::from(Key::Escape));
+            rt.frame(DT);
+            assert!(!rt.state.inspect.busy());
+            cancels.push(start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+    selections.sort_by(f64::total_cmp);
+    cancels.sort_by(f64::total_cmp);
+    println!(
+        "100 selections · p95 {:.2} ms · 90 cancellations · feedback p95 {:.2} ms max {:.2} ms",
+        selections[95], cancels[85], cancels[89]
+    );
+}
