@@ -272,22 +272,125 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
         )
 }
 fn artwork(s: &State, p: Palette, width: f32) -> El {
-    let mut body = col().w_full().padding(16.).gap(12.);
-    if let Some(art) = &s.inspect.cover {
-        body = body
-            .child(
-                el().size(width - 32., width - 32.)
-                    .pixels(&art.pixels)
-                    .radius(9.),
-            )
-            .child(label(
-                format!("{} × {} px · {} images", art.width, art.height, art.count),
-                12.,
-                500.,
-                p.muted,
-            ));
+    let mut body = col().w_full().padding(15.).gap(10.);
+    let art = &s.artwork;
+    let kind = art.kind;
+    let mut tabs = row().w_full().gap(4.);
+    for (id, name, n) in [
+        ("front", "Front", 3),
+        ("back", "Back", 4),
+        ("leaflet", "Booklet", 5),
+    ] {
+        tabs = tabs.child(
+            pill(id, name, n == kind, p)
+                .px(1.)
+                .w(0.)
+                .grow(1.)
+                .on_press(move |s: &mut State| s.artwork.kind = n),
+        );
+    }
+    body = body.child(tabs);
+    let pics = s.pictures();
+    let pic = pics.iter().find(|p| p.kind == kind);
+    let side = width - 30.;
+    let mut panel = el().size(side, side).radius(9.).fill(p.line).center();
+    if let Some(preview) = &art.preview {
+        panel = panel
+            .pixels_fit(&preview.pixels, rune::SurfaceFit::Fit)
+            .clip_rounded(9.);
     } else {
-        body = body.child(label("No embedded cover", 13., 500., p.muted));
+        let message = if let Some(error) = &art.error {
+            error.as_str()
+        } else if art.busy() {
+            "Reading…"
+        } else {
+            "Choose an image"
+        };
+        panel = panel.child(label(message, 12., 550., p.muted).shrink());
+    }
+    body = body.child(
+        panel
+            .key("image-well")
+            .cursor(Cursor::Pointer)
+            .on_press(State::choose_image),
+    );
+    if let Some(preview) = &art.preview
+        && let Some(pic) = pic
+    {
+        body = body.child(label(
+            format!(
+                "{} × {} px    ·    {}",
+                preview.width,
+                preview.height,
+                library::bytes(pic.data.len() as u64)
+            ),
+            12.,
+            500.,
+            p.muted,
+        ));
+    }
+    let count = s.library.selected.len();
+    let apply = if count > 1 {
+        format!(" for {count} tracks")
+    } else {
+        String::new()
+    };
+    body = body.child(
+        button("choose-art", &format!("Choose{apply}…"), p)
+            .w_full()
+            .on_press(State::choose_image),
+    );
+    if let Some(pic) = pic.cloned() {
+        if count > 1 {
+            let copy = pic.clone();
+            body = body.child(
+                button("apply-art", "Apply to selection", p)
+                    .w_full()
+                    .on_press(move |s: &mut State| s.set_picture(kind, Some(copy.clone()))),
+            );
+        }
+        let resize = button("resize-art", "Resize…", p).grow(1.).on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let copy = pic.clone();
+                let items = [320, 600, 800, 1000, 1200, 1600, 2000]
+                    .into_iter()
+                    .map(|side| (side.to_string(), format!("Fit within {side} px")));
+                tx.popup_menu(
+                    PopupMenu::picker(items, ""),
+                    "resize-art",
+                    move |s: &mut State, id, _| {
+                        if let Some(n) = id.and_then(|v| v.parse().ok()) {
+                            s.resize_picture(copy.clone(), n);
+                        }
+                    },
+                )
+            },
+        );
+        body = body.child(
+            row().w_full().gap(5.).child(resize).child(
+                button("remove-art", "Remove", p)
+                    .grow(1.)
+                    .on_press(move |s: &mut State| s.set_picture(kind, None)),
+            ),
+        );
+    }
+    body=body.child(text("Changes replace all images of this type on the selected tracks. Other types stay intact.").font(TextStyle::new(11.,440.)).w_full().wrap().color(p.muted));
+    if !pics.is_empty() {
+        body = body.child(line(p)).child(head("Images on active track", p));
+        for (i, pic) in pics.into_iter().enumerate() {
+            let name = format!("{} · {}", pic.name(), library::bytes(pic.data.len() as u64));
+            body = body.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(label(name, 12., 500., p.ink).w(0.).grow(1.).min_w(0.))
+                    .child(
+                        symbol(&format!("extract-{i}"), "Extract image", &EXPORT, p).on_press(
+                            move |s: &mut State, tx: &mut Tx| s.export_image(pic.clone(), tx),
+                        ),
+                    ),
+            );
+        }
     }
     body
 }

@@ -1,5 +1,6 @@
 //! Dubplate native desktop.
 #![forbid(unsafe_code)]
+mod artwork;
 mod editor;
 mod inspect;
 mod jobs;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
+    pub artwork: artwork::Artwork,
     pub editor: editor::Editor,
     pub prefs: Settings,
     pub inspect: Inspect,
@@ -39,6 +41,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            artwork: artwork::Artwork::default(),
             editor: editor::Editor::default(),
             prefs: Settings::default(),
             inspect: Inspect::default(),
@@ -256,6 +259,7 @@ impl State {
         }
         changed |= self.poll_edits();
         changed |= self.poll_scope();
+        changed |= self.poll_art();
         if changed {
             tx.instant();
         }

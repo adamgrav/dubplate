@@ -216,3 +216,38 @@ fn spreadsheet_paste_and_validation() {
     assert!(rt.state.editor.fields[8].error.is_some());
     assert_eq!(rt.state.library.track().unwrap().get("DATE"), "2026");
 }
+
+#[test]
+fn artwork_add_export_resize_and_undo() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("art");
+    rt.frame(DT);
+    rt.click("back");
+    rt.frame(DT);
+    rt.click("choose-art");
+    rt.frame(DT);
+    let pic = library::samples().join("cover.jpg");
+    rt.resolve_file_dialog(Some(pic.clone())).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.pictures().len(), 2);
+    assert_eq!(rt.state.artwork.preview.as_ref().unwrap().width, 640);
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("back.jpg");
+    rt.click("extract-1");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(dest.clone())).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(std::fs::read(pic).unwrap(), std::fs::read(dest).unwrap());
+    rt.click("resize-art");
+    rt.frame(DT);
+    rt.resolve_popup(Some("320")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.artwork.preview.as_ref().unwrap().width, 320);
+    rt.click("remove-art");
+    rt.frame(DT);
+    assert_eq!(rt.state.pictures().len(), 1);
+    rt.key(KeyEvent::from(Key::Command('z')));
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.pictures().len(), 2);
+}

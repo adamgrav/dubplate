@@ -244,14 +244,19 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
         .fill(p.line)
         .radius(8.)
         .clip_rounded(8.);
-    if let Some(cover) = &s.inspect.cover {
+    if let Some(cover) = s.front() {
         art = art
             .pixels_fit(&cover.pixels, rune::SurfaceFit::Fit)
             .help(format!(
                 "{} × {} · {} embedded",
                 cover.width, cover.height, cover.count
             ));
-        if lib.demo {
+        if lib.demo
+            && s.inspect
+                .cover
+                .as_ref()
+                .is_some_and(|c| std::ptr::eq(c, cover))
+        {
             art = art.child(
                 col()
                     .absolute(11., 14.)
@@ -276,7 +281,15 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
         .w_full()
         .padding(16.)
         .gap(8.)
-        .child(art)
+        .child(
+            art.key("sidebar-cover")
+                .cursor(Cursor::Pointer)
+                .help("Edit artwork")
+                .on_press(|s: &mut State| {
+                    s.editor.tab = crate::editor::Tab::Artwork;
+                    s.prefs.show_inspector = true;
+                }),
+        )
         .child(
             label(
                 if album.is_empty() { "No album" } else { &album },

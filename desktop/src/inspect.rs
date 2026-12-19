@@ -2,7 +2,7 @@ use crate::jobs::Job;
 use crate::prefs::Settings;
 use dubplate_engine::{
     analysis::{self, COLUMNS, Channel, ROWS, Request, Spectrum},
-    art::{self, Thumbnail},
+    art::{self, Picture, Thumbnail},
     media::Track,
     raster::{self, Axis, WAVE_H, WAVE_W},
 };
@@ -17,7 +17,7 @@ pub struct Cover {
     pub count: usize,
 }
 enum Update {
-    Art(Thumbnail, usize),
+    Art(Option<Thumbnail>, Vec<Picture>),
     Data(Arc<Spectrum>),
     Failed(String),
 }
@@ -49,7 +49,7 @@ impl Plot {
     }
 }
 impl Cover {
-    fn decode(t: Thumbnail, count: usize) -> Self {
+    pub fn decode(t: Thumbnail, count: usize) -> Self {
         Self {
             width: t.width,
             height: t.height,
@@ -62,6 +62,7 @@ impl Cover {
 pub struct Inspect {
     pub path: Option<PathBuf>,
     pub cover: Option<Cover>,
+    pub pictures: Vec<Picture>,
     pub plot: Option<Plot>,
     overview: Option<Plot>,
     pub error: Option<String>,
@@ -83,6 +84,7 @@ impl Inspect {
             self.overview = Some(p);
         }
         if artwork {
+            self.pictures.clear();
             self.cover = None
         }
         self.plot = None;
@@ -107,10 +109,13 @@ impl Inspect {
             if artwork
                 && !out.cancel.cancelled()
                 && let Ok(pics) = art::embedded(&track.path)
-                && let Some(pic) = pics.iter().find(|p| p.kind == 3).or_else(|| pics.first())
-                && let Ok(thumb) = pic.thumbnail(520)
             {
-                out.send(Update::Art(thumb, pics.len()));
+                let thumb = pics
+                    .iter()
+                    .find(|p| p.kind == 3)
+                    .or_else(|| pics.first())
+                    .and_then(|pic| pic.thumbnail(520).ok());
+                out.send(Update::Art(thumb, pics));
             }
             let result = analysis::analyze(&track, request, &out.cancel, |s| {
                 out.send(Update::Data(Arc::new(s)));
@@ -133,7 +138,10 @@ impl Inspect {
         let mut latest = None;
         for update in updates {
             match update {
-                Update::Art(t, n) => self.cover = Some(Cover::decode(t, n)),
+                Update::Art(t, pics) => {
+                    self.cover = t.map(|img| Cover::decode(img, pics.len()));
+                    self.pictures = pics;
+                }
                 Update::Data(s) => latest = Some(s),
                 Update::Failed(e) => self.error = Some(e),
             }
