@@ -1,5 +1,6 @@
 //! Tear drives the same Rune runtime as the interaction tests. A trial owns
 //! its window and holds background jobs until the model delivers work.
+mod conversion;
 mod covers;
 mod editor;
 mod recovery;
@@ -96,6 +97,7 @@ fn serve() -> std::io::Result<()> {
     );
     tear_host::serve_tests(vec![
         test::<selection::Selection>(),
+        test::<conversion::Conversion>(),
         test::<recovery::Recovery>(),
         test::<covers::Covers>(),
         test::<editor::Editor>(),
@@ -162,10 +164,9 @@ impl Window {
         } else {
             Key::Text(value.into())
         });
-        // Leave the field by clicking the sidebar margin.
-        let ([x, y, ..], _) = self.rt.presented("sidebar").unwrap();
-        self.rt.pointer_down(x + 3., y + 3.);
-        self.rt.pointer_up(x + 3., y + 3.);
+        // Both the workbench and page footers have a plain left margin.
+        self.rt.pointer_down(4., 810.);
+        self.rt.pointer_up(4., 810.);
         self.tick();
         Ok(())
     }

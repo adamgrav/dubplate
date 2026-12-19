@@ -88,7 +88,7 @@ impl Model for Covers {
                         }
                     }
                 }
-                while w.workers.deliver_art() {
+                while w.workers.deliver(crate::jobs::Lane::Artwork) {
                     w.tick();
                 }
                 w.tick();

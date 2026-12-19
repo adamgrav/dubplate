@@ -188,7 +188,7 @@ impl State {
             }
         };
         self.queue.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            crate::jobs::debounce(100);
             if !out.cancel.cancelled() {
                 let event = if let Some(folder) = folder {
                     Event::Ready(
@@ -281,6 +281,13 @@ impl State {
     pub fn poll_queue(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.check_queue();
         let busy = self.queue.busy();
+        // Cancel can win before the worker starts and sends its End event.
+        // Capture intent before drain drops the receiver and cancels its job.
+        let stopping = self
+            .queue
+            .task
+            .as_ref()
+            .is_some_and(|job| job.cancel.cancelled());
         for event in Job::drain(&mut self.queue.task, 32) {
             changed = true;
             match event {
@@ -311,10 +318,12 @@ impl State {
         }
         if self.queue.running && !self.queue.busy() {
             self.end_queue();
-            self.queue.error = Some(
-                "Conversion was interrupted. Check the completed files and retry the others."
-                    .into(),
-            );
+            if !stopping {
+                self.queue.error = Some(
+                    "Conversion was interrupted. Check the completed files and retry the others."
+                        .into(),
+                );
+            }
         }
         if self.queue.auto_compare && self.library.scan.is_none() {
             self.queue.auto_compare = false;

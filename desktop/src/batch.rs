@@ -266,7 +266,7 @@ impl State {
             }
             self.batch.plan = Some(opts.clone());
             self.batch.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
-                std::thread::sleep(std::time::Duration::from_millis(70));
+                crate::jobs::debounce(70);
                 if !out.cancel.cancelled() {
                     out.send(preview(opts, &tracks, &out.cancel));
                 }

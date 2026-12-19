@@ -51,5 +51,15 @@
       "OccupyOldName",
       "Restore"
     ]
+  },
+  {
+    "model": "conversion",
+    "token": "tpbt1_VFBCVAEB03vVAC85B8MEAAYIAAAAAAAHCAAAAAAABwgAAAAAAAABAAAAAKOk0cw",
+    "steps": [
+      "Choose",
+      "Deliver",
+      "Start",
+      "StopBeforeRun"
+    ]
   }
 ]

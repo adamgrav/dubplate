@@ -9,18 +9,21 @@ thread_local! {
 
 pub struct Workers(PhantomData<Rc<()>>);
 
+pub(super) fn active() -> bool {
+    QUEUE.with_borrow(Option::is_some)
+}
+
 impl Workers {
-    // Artwork jobs produce at most one result each and can run synchronously.
-    // Streaming workers must stay parked to avoid blocking on a full pipe.
-    pub fn deliver_art(&self) -> bool {
+    // Only bounded, non-streaming jobs can run synchronously. A cancelled
+    // conversion can close its pipe without invoking the encoder.
+    pub fn deliver(&self, wanted: Lane) -> bool {
         let task = QUEUE.with_borrow_mut(|q| {
             let queue = q.as_mut()?;
-            let i = queue
-                .iter()
-                .position(|(lane, _)| matches!(lane, Lane::Artwork))?;
+            let i = queue.iter().position(|(lane, _)| *lane == wanted)?;
             queue.remove(i)
         });
         if let Some((_, task)) = task {
+            assert!(matches!(wanted, Lane::Artwork | Lane::Preview) || task.cancel.cancelled());
             task.dispatch();
             true
         } else {

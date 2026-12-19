@@ -110,6 +110,14 @@ impl Task {
         (self.wake)();
     }
 }
+pub fn debounce(millis: u64) {
+    #[cfg(test)]
+    if controlled::active() {
+        return;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(millis));
+}
+
 struct Pool {
     work: std::sync::Mutex<std::collections::VecDeque<Task>>,
     ready: std::sync::Condvar,
@@ -155,7 +163,7 @@ impl Pool {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
     Inspect,
     Raster,
