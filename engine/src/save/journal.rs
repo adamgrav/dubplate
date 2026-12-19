@@ -303,11 +303,21 @@ impl Journal {
         let backup = r.temporary.context("No retained original")?;
         let new = r.prepared.context("No installed copy")?;
         storage::local(parent(&r.source)?, true)?;
+        let move_back = r.source != r.destination && r.phase == Phase::Completed;
+        if move_back {
+            ensure!(missing(&r.source)?, "The old name is occupied");
+        }
         self.records[index].phase = Phase::Restoring;
         self.persist(index)?;
-        if r.source != r.destination && r.phase == Phase::Completed {
-            ensure!(missing(&r.source)?, "The old name is occupied");
-            storage::publish(&r.destination, &r.source)?;
+        if move_back {
+            if let Err(error) = storage::publish(&r.destination, &r.source) {
+                // A competing file can appear between preflight and the
+                // no-replace rename. Nothing moved, so there is no unfinished
+                // restore to resume and the original stamps still apply.
+                self.records[index].phase = r.phase;
+                self.persist(index)?;
+                return Err(error);
+            }
             storage::sync_dir(parent(&r.destination)?)?;
         }
         ensure!(

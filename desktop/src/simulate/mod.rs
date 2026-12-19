@@ -2,6 +2,7 @@
 //! its window and holds background jobs until the model delivers work.
 mod covers;
 mod editor;
+mod recovery;
 mod selection;
 mod timeline;
 
@@ -95,6 +96,7 @@ fn serve() -> std::io::Result<()> {
     );
     tear_host::serve_tests(vec![
         test::<selection::Selection>(),
+        test::<recovery::Recovery>(),
         test::<covers::Covers>(),
         test::<editor::Editor>(),
         test::<timeline::Timeline>(),

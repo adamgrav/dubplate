@@ -326,3 +326,28 @@ fn crash_after_restore_swap_rebinds_the_retained_version() -> Result<()> {
     assert_eq!(fs::read(&entry.source)?, original);
     Ok(())
 }
+
+#[test]
+fn occupied_old_name_refuses_restore_without_leaving_an_interruption() -> Result<()> {
+    let s = Session::new()?;
+    let mut item = s.item("01.flac")?;
+    item.patch.name = Some("renamed.flac".into());
+    let report = save::run(
+        s.plan(std::slice::from_ref(&item))?,
+        &s.journal,
+        &s.cancel,
+        |_| {},
+    )?;
+    let mut history = Journal::open(&report.journal)?;
+    let path = &item.track.path;
+    fs::write(path, b"another recording")?;
+    assert!(history.restore(0).is_err());
+    assert_eq!(fs::read(path)?, b"another recording");
+    assert_eq!(history.records[0].phase, Phase::Completed);
+    assert_eq!(save::latest_interruption(&s.journal)?, None);
+    fs::rename(path, s.folder.join("other.flac"))?;
+    history.restore(0)?;
+    assert!(save::storage::matches(path, item.track.stamp));
+    assert_eq!(save::latest_interruption(&s.journal)?, None);
+    Ok(())
+}

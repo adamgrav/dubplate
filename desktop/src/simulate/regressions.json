@@ -42,5 +42,14 @@
       "Review",
       "Deliver"
     ]
+  },
+  {
+    "model": "recovery",
+    "token": "tpbt1_VFBCVAEBBSTqTb1-T08DAAADAAAAAAAGBwAAAAAAAAYAAAAADD4SRQ",
+    "steps": [
+      "Publish",
+      "OccupyOldName",
+      "Restore"
+    ]
   }
 ]

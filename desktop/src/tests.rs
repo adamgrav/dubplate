@@ -533,10 +533,7 @@ fn text_spaces_do_not_trigger_playback() {
     assert_eq!(rt.state.search.text, " ");
 }
 
-#[test]
-#[ignore = "opt-in release measurement with 10,000 synthetic local files"]
-fn measure_library() {
-    let dir = tempfile::tempdir().unwrap();
+pub(crate) fn silent_wav() -> Vec<u8> {
     // A real mono WAV with 480 silent frames. No shared inodes or external library.
     let mut wav = Vec::from(b"RIFF".as_slice());
     wav.extend(996u32.to_le_bytes());
@@ -549,6 +546,14 @@ fn measure_library() {
     wav.extend(b"data");
     wav.extend(960u32.to_le_bytes());
     wav.resize(1004, 0);
+    wav
+}
+
+#[test]
+#[ignore = "opt-in release measurement with 10,000 synthetic local files"]
+fn measure_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = silent_wav();
     for i in 0..10_000 {
         std::fs::write(dir.path().join(format!("Track {i:05}.wav")), &wav).unwrap();
     }
