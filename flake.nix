@@ -9,6 +9,7 @@
       pkgs = import nixpkgs { inherit system; };
     in
     {
+      packages.${system}.media-tools = import ./media-tools.nix { inherit pkgs; };
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           cargo

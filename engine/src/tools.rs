@@ -30,12 +30,12 @@ pub fn binary(name: &str) -> PathBuf {
         && let Some(parent) = exe.parent()
     {
         let embedded = parent.join("../Helpers").join(name);
-        if embedded.is_file() {
+        if parent.ends_with("Contents/MacOS") {
             return embedded;
         }
     }
-    option_env!("DUBPLATE_FFMPEG")
-        .map(|dir| Path::new(dir).join(name))
+    std::env::var_os("DUBPLATE_FFMPEG")
+        .map(|dir| Path::new(&dir).join(name))
         .unwrap_or_else(|| name.into())
 }
 

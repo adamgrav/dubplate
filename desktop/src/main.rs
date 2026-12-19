@@ -11,6 +11,7 @@ mod output;
 mod prefs;
 mod queue;
 mod scope;
+mod self_check;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -402,6 +403,16 @@ fn app() -> App<State> {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--self-check")
+    {
+        if let Err(e) = self_check::check() {
+            eprintln!("Dubplate self-check failed: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     app().run()
 }
 

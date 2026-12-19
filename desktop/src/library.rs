@@ -445,11 +445,22 @@ pub fn samples() -> PathBuf {
         && let Some(p) = exe.parent()
     {
         let dir = p.join("../Resources/samples");
-        if dir.is_dir() {
-            return dir;
+        if p.ends_with("Contents/MacOS") {
+            return dir.canonicalize().unwrap_or(dir);
+        }
+        // Cargo runs unit tests from the package directory. Find fixtures
+        // beside the workspace target without baking a user path into releases.
+        for ancestor in p.ancestors().take(4) {
+            if ancestor.ends_with("target")
+                && let Some(root) = ancestor.parent()
+            {
+                return root.join("samples");
+            }
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples")
+    Path::new("samples")
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from("samples"))
 }
 #[cfg(test)]
 mod tests {
