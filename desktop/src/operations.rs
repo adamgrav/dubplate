@@ -1,0 +1,596 @@
+//! File dialogs and review are snapshots. Edits remain in memory until a
+//! verified direct save returns, including when a batch stops partway through.
+use crate::{
+    State,
+    jobs::{Job, Lane},
+    prefs,
+};
+use anyhow::{Context, Result, bail, ensure};
+use dubplate_engine::{
+    media::{self, Track},
+    save::{self, Item, Journal, Mode, Phase, Plan, Record},
+    tools::Cancel,
+};
+use rune::{FileDialogOptions, Tx};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Library,
+    Review,
+    History,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Group {
+    #[default]
+    Edits,
+    Selection,
+    Folder,
+}
+pub struct Line {
+    pub file: String,
+    pub field: String,
+    pub before: String,
+    pub after: String,
+}
+pub struct Archive {
+    pub files: Vec<PathBuf>,
+    pub which: usize,
+    pub entries: Vec<Record>,
+}
+impl Archive {
+    fn fetch(base: &Path, which: usize, exact: Option<&Path>) -> Result<Self> {
+        let files = save::journals(base)?;
+        let which = if let Some(path) = exact {
+            files
+                .iter()
+                .position(|p| p == path)
+                .context("Journal moved")?
+        } else {
+            which
+        };
+        let entries = if let Some(path) = files.get(which) {
+            Journal::open(path)?.records
+        } else {
+            vec![]
+        };
+        Ok(Self {
+            files,
+            which,
+            entries,
+        })
+    }
+}
+enum Event {
+    Checked(Plan),
+    Progress(String),
+    Archive(Archive),
+    Written {
+        archive: Archive,
+        message: String,
+        reload: Vec<Refresh>,
+        failed: bool,
+    },
+}
+struct Refresh {
+    old: PathBuf,
+    path: PathBuf,
+    track: Result<Track, String>,
+    saved: bool,
+}
+impl Refresh {
+    fn load(old: PathBuf, path: PathBuf, saved: bool) -> Self {
+        let track = media::read(&path, &Cancel::default()).map_err(|e| format!("{e:#}"));
+        Self {
+            old,
+            path,
+            track,
+            saved,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Restore,
+    Clean,
+}
+#[derive(Default)]
+pub struct Operations {
+    pub page: Page,
+    pub direct: bool,
+    pub group: Group,
+    pub output: Option<PathBuf>,
+    pub lines: Vec<Line>,
+    pub count: usize,
+    pub plan: Option<Plan>,
+    pub archive: Option<Archive>,
+    pub confirmation: Option<(Action, Option<usize>)>,
+    pub error: Option<String>,
+    pub message: String,
+    pub writing: bool,
+    pub quit: bool,
+    pub revision: u64,
+    task: Option<Job<Result<Event>>>,
+    pub base: Option<PathBuf>,
+}
+impl Operations {
+    pub fn setup() -> Self {
+        Self {
+            base: prefs::data_dir().map(|d| d.join("Operations")),
+            ..Self::default()
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.task.is_some()
+    }
+    pub fn cancel(&mut self) {
+        if let Some(job) = &self.task {
+            job.cancel.cancel();
+        }
+        self.message = "Stopping after the current file…".into();
+    }
+    fn reset(&mut self) {
+        self.task = None;
+        self.error = None;
+        self.plan = None;
+        self.confirmation = None;
+        self.message.clear();
+    }
+}
+
+fn lines(items: &[Item]) -> Vec<Line> {
+    let mut list = vec![];
+    for item in items {
+        let t = &item.track;
+        let file = t
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let change = &item.patch;
+        let mut add = |field: &str, before: String, after: String| {
+            list.push(Line {
+                file: file.clone(),
+                field: field.to_string(),
+                before,
+                after,
+            })
+        };
+        if let Some(name) = &change.name {
+            add("Filename", file.clone(), name.display().to_string());
+        }
+        for (k, v) in &change.fields {
+            add(
+                k,
+                t.tags
+                    .get(k)
+                    .map(|v| v.join(" · "))
+                    .unwrap_or_else(|| "—".into()),
+                if v.is_empty() {
+                    "Clear".into()
+                } else {
+                    v.join(" · ")
+                },
+            );
+        }
+        for (&kind, pic) in &change.art {
+            let name = match kind {
+                3 => "Front",
+                4 => "Back",
+                5 => "Booklet",
+                _ => "Image",
+            };
+            add(
+                "Artwork",
+                format!("{name} · existing images"),
+                pic.as_ref()
+                    .map(|p| {
+                        format!(
+                            "Replace · {} · {}",
+                            p.mime,
+                            crate::library::bytes(p.data.len() as u64)
+                        )
+                    })
+                    .unwrap_or_else(|| format!("Remove {name}")),
+            );
+        }
+        if change.is_empty() {
+            add("Copy", file.clone(), "No tag changes".into());
+        }
+    }
+    list
+}
+
+impl State {
+    pub fn can_update(&self) -> bool {
+        if self.library.demo {
+            return false;
+        }
+        let samples = crate::library::samples().canonicalize().ok();
+        !self
+            .library
+            .rows
+            .iter()
+            .any(|r| r.edited.is_some() && samples.as_ref().is_some_and(|p| r.path.starts_with(p)))
+    }
+    pub fn show_review(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        self.poll_edits();
+        self.ops.page = Page::Review;
+        let dirty = self.library.rows.iter().any(|r| r.edited.is_some());
+        self.ops.direct = self.can_update() && dirty;
+        self.ops.group = if dirty {
+            Group::Edits
+        } else {
+            Group::Selection
+        };
+        self.check_plan(tx);
+    }
+    pub fn exit_review(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        self.ops.page = Page::Library;
+        self.ops.reset();
+        self.ops.lines.clear();
+        self.ops.archive = None;
+        tx.blur();
+        tx.instant();
+    }
+    pub fn items(&self, group: Group) -> Result<Vec<Item>> {
+        let ids = match group {
+            Group::Edits => self
+                .library
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.edited.is_some() || r.conflict)
+                .map(|(i, _)| i)
+                .collect(),
+            Group::Selection => self.library.chosen(),
+            Group::Folder => (0..self.library.rows.len()).collect(),
+        };
+        ensure!(
+            !ids.is_empty(),
+            "Choose tracks or stage a change before continuing."
+        );
+        ids.into_iter()
+            .map(|i| {
+                let row = &self.library.rows[i];
+                let track = row
+                    .track
+                    .clone()
+                    .with_context(|| format!("Cannot read {}", row.name()))?;
+                let patch = self.editor.history.patch(&track)?;
+                Ok(Item { track, patch })
+            })
+            .collect()
+    }
+    pub fn check_plan(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        self.ops.reset();
+        self.ops.lines.clear();
+        self.ops.count = 0;
+        tx.scroll_to_instant("review-scroll", 0., 0.);
+        tx.blur();
+        tx.instant();
+        self.ops.revision = self.editor.revision;
+        if self.editor.fields.iter().any(|f| f.error.is_some()) {
+            self.ops.error = Some("Correct the invalid tag values before saving.".into());
+            return;
+        }
+        if self.ops.direct {
+            self.ops.group = Group::Edits;
+            if !self.can_update() {
+                self.ops.error = Some("Use copies to keep the demo read-only.".into());
+                return;
+            }
+        }
+        let items = match self.items(self.ops.group) {
+            Ok(v) => v,
+            Err(e) => {
+                self.ops.error = Some(format!("{e:#}"));
+                return;
+            }
+        };
+        self.ops.lines = lines(&items);
+        self.ops.count = items.len();
+        let mode = if self.ops.direct {
+            Mode::Update
+        } else if let Some(folder) = self.ops.output.clone() {
+            Mode::Copies(folder)
+        } else {
+            self.ops.message = "Choose a destination for new files.".into();
+            return;
+        };
+        self.ops.message = "Checking source files, permissions, names and available space…".into();
+        self.ops.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
+            out.send(Plan::build(items, mode, &out.cancel).map(Event::Checked));
+        }));
+    }
+    pub fn choose_copies(&mut self, tx: &mut Tx) {
+        tx.open_folder(
+            FileDialogOptions {
+                title: "Choose a folder for tagged copies".into(),
+                ..Default::default()
+            },
+            |s: &mut State, result, tx| match result {
+                Ok(Some(folder)) => {
+                    s.ops.output = Some(folder);
+                    s.ops.direct = false;
+                    s.check_plan(tx);
+                }
+                Err(e) => s.ops.error = Some(e.to_string()),
+                _ => {}
+            },
+        );
+    }
+    pub fn write_review(&mut self, tx: &mut Tx) {
+        if self.ops.writing || self.ops.page != Page::Review {
+            return;
+        }
+        if self.ops.revision != self.editor.revision {
+            self.check_plan(tx);
+            return;
+        }
+        let Some(plan) = self.ops.plan.take() else {
+            return;
+        };
+        let Some(base) = self.ops.base.clone() else {
+            self.ops.error = Some("Missing local journal directory".into());
+            return;
+        };
+        self.ops.writing = true;
+        self.ops.message = "Preparing verified files…".into();
+        self.ops.task = Some(Job::launch(Lane::Output, &self.wake, move |out| {
+            let update = plan.update;
+            let count = plan.steps.len();
+            let result = (|| -> Result<Event> {
+                let result = save::run(plan, &base, &out.cancel, |r| {
+                    let name = r.source.file_name().unwrap_or_default().to_string_lossy();
+                    if r.phase == Phase::Staging {
+                        out.send(Ok(Event::Progress(format!(
+                            "Verifying {} / {count}   ·   {name}",
+                            r.index + 1
+                        ))));
+                    }
+                })?;
+                let n = result.completed.len();
+                let failed = result.error.is_some();
+                let message = match result.error {
+                    Some(e) => format!("{n} of {count} finished. {e}"),
+                    None if update => format!("Saved {n} tracks. Originals retained for recovery."),
+                    None => format!(
+                        "Exported {n} verified copies. Source files and drafts are unchanged."
+                    ),
+                };
+                let archive = Archive::fetch(&base, 0, Some(&result.journal))?;
+                let reload = if update {
+                    result
+                        .completed
+                        .into_iter()
+                        .map(|(old, path)| Refresh::load(old, path, true))
+                        .collect()
+                } else {
+                    vec![]
+                };
+                Ok(Event::Written {
+                    archive,
+                    message,
+                    reload,
+                    failed,
+                })
+            })();
+            out.finish(result);
+        }));
+        tx.instant();
+    }
+}
+
+impl State {
+    pub fn history_page(&mut self, tx: &mut Tx) {
+        self.load_journal(0, tx)
+    }
+    pub fn load_journal(&mut self, which: usize, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        self.ops.page = Page::History;
+        self.ops.reset();
+        self.ops.archive = None;
+        tx.blur();
+        tx.scroll_to_instant("activity-scroll", 0., 0.);
+        tx.instant();
+        let Some(base) = self.ops.base.clone() else {
+            return;
+        };
+        self.ops.message = "Reading operations…".into();
+        self.ops.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
+            out.send(Archive::fetch(&base, which, None).map(Event::Archive));
+        }));
+    }
+    pub fn confirm_recovery(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        let Some((action, index)) = self.ops.confirmation.take() else {
+            return;
+        };
+        let Some(archive) = &self.ops.archive else {
+            return;
+        };
+        let Some(path) = archive.files.get(archive.which).cloned() else {
+            return;
+        };
+        let Some(base) = self.ops.base.clone() else {
+            return;
+        };
+        self.ops.writing = true;
+        self.ops.error = None;
+        self.ops.message = "Checking file identities…".into();
+        self.ops.task = Some(Job::launch(Lane::Output, &self.wake, move |out| {
+            let result = (|| -> Result<Event> {
+                let mut j = Journal::open(&path)?;
+                let mut count = 0;
+                let mut reload = vec![];
+                let mut failed = None;
+                for i in 0..j.records.len() {
+                    if index.is_some_and(|x| x != i) {
+                        continue;
+                    }
+                    if out.cancel.cancelled() {
+                        failed = Some("Cancelled".to_string());
+                        break;
+                    }
+                    let r = j.records[i].clone();
+                    let result = match action {
+                        Action::Restore if r.can_restore() => j.restore(i),
+                        Action::Clean if r.can_clean() => j.cleanup(i),
+                        _ if index.is_some() => {
+                            bail!("Recovery status changed. Reload the operation.")
+                        }
+                        _ => continue,
+                    };
+                    if let Err(e) = result {
+                        failed = Some(format!("{e:#}"));
+                        break;
+                    }
+                    if action == Action::Restore {
+                        reload.push(Refresh::load(r.destination, r.source, false));
+                    }
+                    count += 1;
+                }
+                drop(j);
+                let archive = Archive::fetch(&base, 0, Some(&path))?;
+                let message = if let Some(error) = &failed {
+                    format!("Stopped after {count} files. {error}")
+                } else if action == Action::Restore {
+                    format!(
+                        "Restored {count} originals. Displaced edits are retained until cleanup."
+                    )
+                } else {
+                    format!("Removed {count} retained files.")
+                };
+                Ok(Event::Written {
+                    archive,
+                    message,
+                    reload,
+                    failed: failed.is_some(),
+                })
+            })();
+            out.finish(result);
+        }));
+        tx.instant();
+    }
+    fn reload_published(&mut self, rows: Vec<Refresh>) {
+        if rows.is_empty() {
+            return;
+        }
+        let mut changed = vec![];
+        for item in rows {
+            if item.saved {
+                self.editor.history.saved(&item.old);
+                changed.push(item.old.clone());
+            }
+            if let Some(i) = self
+                .library
+                .index
+                .remove(&item.old)
+                .or_else(|| self.library.index.remove(&item.path))
+            {
+                let row = &mut self.library.rows[i];
+                row.path = item.path.clone();
+                row.edited = None;
+                row.error = None;
+                row.conflict = false;
+                self.library.index.insert(item.path, i);
+                match item.track {
+                    Ok(t) => row.track = Some(t),
+                    Err(msg) => {
+                        row.track = None;
+                        row.error = Some(msg);
+                    }
+                }
+                row.sync(&self.editor.history);
+            }
+        }
+        self.library.bytes = self
+            .library
+            .rows
+            .iter()
+            .filter_map(|r| r.track.as_ref())
+            .map(|t| t.stamp.size)
+            .sum();
+        self.sync_paths(changed, false);
+        self.library.rebuild();
+        self.inspect = Default::default();
+        self.scope.reference = None;
+        self.scope.range = None;
+        self.editor.bind(&self.library, true);
+        self.refresh();
+    }
+    pub fn poll_ops(&mut self, tx: &mut Tx) -> bool {
+        let busy = self.ops.busy();
+        let mut changed = false;
+        for result in Job::drain(&mut self.ops.task, 32) {
+            changed = true;
+            match result {
+                Err(e) => {
+                    self.ops.writing = false;
+                    self.ops.message.clear();
+                    self.ops.error = Some(format!("{e:#}"));
+                }
+                Ok(Event::Checked(plan)) => {
+                    self.ops.message = format!(
+                        "{} tracks   ·   {} estimated space",
+                        plan.steps.len(),
+                        crate::library::bytes(plan.bytes)
+                    );
+                    self.ops.plan = Some(plan);
+                }
+                Ok(Event::Progress(msg)) => self.ops.message = msg,
+                Ok(Event::Archive(archive)) => {
+                    self.ops.archive = Some(archive);
+                    self.ops.message.clear();
+                }
+                Ok(Event::Written {
+                    archive,
+                    message,
+                    failed,
+                    reload,
+                }) => {
+                    self.ops.writing = false;
+                    self.ops.archive = Some(archive);
+                    self.ops.page = Page::History;
+                    self.ops.lines.clear();
+                    self.ops.message = message.clone();
+                    self.ops.error = failed.then_some(message.clone());
+                    self.status = message;
+                    self.reload_published(reload);
+                    tx.scroll_to_instant("activity-scroll", 0., 0.);
+                }
+            }
+        }
+        if busy && !self.ops.busy() && self.ops.writing {
+            self.ops.writing = false;
+            self.ops.error = Some("Operation stopped. Open History to check the journal.".into());
+        }
+        if self.ops.page == Page::Review
+            && !self.ops.writing
+            && self.editor.revision != self.ops.revision
+        {
+            self.check_plan(tx);
+        }
+        if self.ops.quit && !self.ops.writing {
+            self.ops.quit = false;
+            tx.quit();
+        }
+        changed || busy != self.ops.busy()
+    }
+}

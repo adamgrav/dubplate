@@ -290,3 +290,77 @@ fn batch_number_and_rename() {
     rt.frame(DT);
     assert!(rt.state.editor.history.pending().is_empty());
 }
+
+#[test]
+fn save_review_restores_and_cleans() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap();
+    let source = folder.join("01.flac");
+    std::fs::copy(library::samples().join("01.flac"), &source).unwrap();
+    let original = std::fs::read(&source).unwrap();
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    rt.state.ops.base = Some(folder.join("operations"));
+    rt.frame(DT);
+    rt.drop_files(vec![source.clone()], Some((510., 300.)));
+    wait(&mut rt, |s| {
+        s.library.track().is_some() && s.library.scan.is_none()
+    });
+    rt.click("tag-TITLE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("New title".into())));
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.plan.is_some(), "{:?}", rt.state.ops.error);
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    rt.click("write");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.error.is_none(), "{:?}", rt.state.ops.error);
+    assert!(rt.state.editor.history.pending().is_empty());
+    assert_eq!(rt.state.library.track().unwrap().title(), "New title");
+    rt.click("done");
+    rt.frame(DT);
+    rt.key(KeyEvent {
+        key: Key::Command('h'),
+        mods: rune::Mods::SHIFT,
+    });
+    wait(&mut rt, |s| !s.ops.busy());
+    rt.click("restore-0");
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().title(), "New title");
+    rt.click("confirm");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(rt.state.library.track().unwrap().title(), "Breakwater");
+    rt.click("clean-all");
+    rt.frame(DT);
+    rt.click("confirm");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert_eq!(
+        rt.state.ops.archive.as_ref().unwrap().entries[0].phase,
+        dubplate_engine::save::Phase::Cleaned
+    );
+}
+#[test]
+fn demo_exports_copies_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    rt.state.ops.base = Some(temp.path().join("ops"));
+    loaded(&mut rt);
+    rt.click("review-button");
+    rt.frame(DT);
+    assert!(!rt.state.ops.direct && rt.find("direct").is_none());
+    rt.click("copy-folder");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
+        .unwrap();
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.plan.is_some(), "{:?}", rt.state.ops.error);
+    rt.click("write");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert_eq!(
+        std::fs::read(temp.path().join("01.flac")).unwrap(),
+        std::fs::read(library::samples().join("01.flac")).unwrap()
+    );
+}

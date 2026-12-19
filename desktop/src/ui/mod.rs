@@ -12,6 +12,7 @@ pub const ROW_HEIGHT: f32 = 32.;
 mod batch;
 mod chart;
 mod icons;
+mod operations;
 mod tags;
 use icons::*;
 
@@ -185,12 +186,21 @@ fn toolbar(s: &State, p: Palette) -> El {
                 .help("Batch edit and rename · ⌘J")
                 .on_press(State::batch_open),
         )
+        .child(
+            if s.library.rows.iter().any(|r| r.edited.is_some()) {
+                operations::primary("review-button", "Save…", p)
+            } else {
+                button("review-button", "Save…", p)
+            }
+            .help("Review edits or export copies · ⌘S")
+            .on_press(State::show_review),
+        )
         .child(spacer())
         .child(group)
         .child(spacer())
         .child(
             field("search", "Filter tracks", &s.search, p)
-                .w(175.)
+                .w(143.)
                 .on_edit(|s: &mut State| &mut s.search),
         )
         .child(
@@ -749,6 +759,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Theme::Dark => true,
         Theme::System => cx.system_dark(),
     });
+    match s.ops.page {
+        crate::operations::Page::Review => return operations::review(s, p),
+        crate::operations::Page::History => return operations::activity(s, p),
+        crate::operations::Page::Library => {}
+    }
     let (w, h) = cx.window_size();
     let right = if s.prefs.show_inspector {
         s.prefs.inspector.clamp(236., (w * 0.34).clamp(236., 440.))

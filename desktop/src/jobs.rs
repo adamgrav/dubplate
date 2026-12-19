@@ -21,6 +21,11 @@ pub struct Output<T> {
     wake: Waker,
 }
 impl<T> Output<T> {
+    pub fn finish(&self, event: T) {
+        if self.tx.send(event).is_ok() {
+            (self.wake)();
+        }
+    }
     pub fn send(&self, event: T) -> bool {
         if self.cancel.cancelled() || self.tx.send(event).is_err() {
             return false;

@@ -6,6 +6,7 @@ mod editor;
 mod inspect;
 mod jobs;
 mod library;
+mod operations;
 mod prefs;
 mod scope;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
+    pub ops: operations::Operations,
     pub batch: batch::Batch,
     pub artwork: artwork::Artwork,
     pub editor: editor::Editor,
@@ -43,6 +45,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            ops: operations::Operations::default(),
             batch: batch::Batch::default(),
             artwork: artwork::Artwork::default(),
             editor: editor::Editor::default(),
@@ -64,6 +67,7 @@ impl State {
     fn boot() -> Self {
         Self {
             prefs: Settings::load(),
+            ops: operations::Operations::setup(),
             editor: editor::Editor::load(),
             ephemeral: false,
             ..Self::default()
@@ -75,9 +79,10 @@ impl State {
         }
     }
     fn open(&mut self, paths: Vec<PathBuf>, demo: bool, tx: &mut Tx) {
-        if paths.is_empty() {
+        if paths.is_empty() || self.ops.writing {
             return;
         }
+        self.exit_review(tx);
         self.started = true;
         self.inspect = Inspect::default();
         self.scope.range = None;
@@ -174,7 +179,19 @@ impl State {
         self.inspect.cancel();
     }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.ops.page != operations::Page::Library {
+            if ev.key == Key::Escape {
+                if self.ops.writing {
+                    self.ops.cancel()
+                } else {
+                    self.exit_review(tx);
+                }
+            }
+            return true;
+        }
         match ev.key {
+            Key::Command('s') => self.show_review(tx),
+            Key::Command('h') if ev.mods.shift => self.history_page(tx),
             Key::Command('=') | Key::Command('+') => self.zoom(0.5),
             Key::Command('-') => self.zoom(2.),
             Key::Command('0') => self.reset_scope(),
@@ -271,6 +288,7 @@ impl State {
         changed |= self.poll_scope();
         changed |= self.poll_art();
         changed |= self.poll_batch();
+        changed |= self.poll_ops(tx);
         if changed {
             tx.instant();
         }
@@ -308,8 +326,34 @@ fn app() -> App<State> {
             "mod+shift+e",
             State::export_plot,
         ))
+        .menu_item(menu(
+            "Review Changes…",
+            "review",
+            "mod+s",
+            State::show_review,
+        ))
+        .menu_item(menu(
+            "History & Recovery…",
+            "recovery",
+            "mod+shift+h",
+            State::history_page,
+        ))
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
+        .on_quit_request(|s, _| {
+            if s.ops.writing {
+                s.ops.quit = true;
+                s.ops.cancel();
+                rune::QuitResponse::Defer
+            } else {
+                rune::QuitResponse::Quit
+            }
+        })
         .on_close_request(|s, _| {
+            if s.ops.writing {
+                s.ops.quit = true;
+                s.ops.cancel();
+                return rune::CloseResponse::Defer;
+            }
             s.persist();
             s.editor.save_on_close();
             rune::CloseResponse::Close
