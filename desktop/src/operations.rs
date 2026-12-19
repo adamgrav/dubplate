@@ -23,6 +23,7 @@ pub enum Page {
     History,
     Convert,
     Drafts,
+    Help,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Group {

@@ -14,6 +14,7 @@ pub const ROW_HEIGHT: f32 = 32.;
 mod batch;
 mod chart;
 mod drafts;
+mod help;
 mod icons;
 mod operations;
 mod player;
@@ -267,9 +268,12 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
         .item(PopupItem::new("recursive", "Include subfolders on open").checked(s.prefs.recursive))
         .item(PopupItem::new("resume", "Reopen last folder at launch").checked(s.prefs.resume))
         .item(PopupItem::new("clear", "Clear recent folders"))
-        .item(PopupItem::new("layout", "Reset layout"));
-    tx.popup_menu(menu, "settings", |s: &mut State, pick, _| {
+        .item(PopupItem::new("layout", "Reset layout"))
+        .separator()
+        .item(PopupItem::new("help", "Dubplate Help"));
+    tx.popup_menu(menu, "settings", |s: &mut State, pick, tx| {
         match pick {
+            Some("help") => return s.help(tx),
             Some("system") => s.prefs.theme = Theme::System,
             Some("light") => s.prefs.theme = Theme::Light,
             Some("dark") => s.prefs.theme = Theme::Dark,
@@ -938,6 +942,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::operations::Page::History => return operations::activity(s, p, insets),
         crate::operations::Page::Convert => return queue::view(s, p, insets),
         crate::operations::Page::Drafts => return drafts::view(s, p, insets),
+        crate::operations::Page::Help => return help::view(s, p, insets),
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();

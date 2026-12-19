@@ -784,6 +784,7 @@ fn mac_window_buttons_have_room_on_every_page() {
             Page::History,
             Page::Convert,
             Page::Drafts,
+            Page::Help,
             Page::Library,
         ] {
             rt.frame(DT);
@@ -806,6 +807,9 @@ fn mac_window_buttons_have_room_on_every_page() {
                         key: Key::Command('s'),
                         mods: rune::Mods::SHIFT,
                     });
+                }
+                Page::Help => {
+                    rt.key(KeyEvent::from(Key::Command('/')));
                 }
                 Page::Library => {}
             }
@@ -875,4 +879,20 @@ fn reload_keeps_filter_order_selection_and_marks_external_edits() {
     assert_eq!(rt.state.library.selected.len(), 2);
     assert_eq!(rt.state.editor.conflicts, 1);
     assert_eq!(rt.state.editor.history.pending().len(), 2);
+}
+
+#[test]
+fn guide_preserves_the_working_album() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("track-2");
+    rt.frame(DT);
+    rt.click("settings");
+    rt.resolve_popup(Some("help")).unwrap();
+    rt.frame(DT);
+    assert!(rt.presented("help-scroll").is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert_eq!(rt.state.ops.page, operations::Page::Library);
+    assert_eq!(rt.state.library.active, Some(2));
 }

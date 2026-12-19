@@ -30,6 +30,17 @@ impl State {
             self.status = "No recent folders".into();
         }
     }
+    pub fn help(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        self.poll_edits();
+        self.transport.pause();
+        self.exit_review(tx);
+        self.ops.page = Page::Help;
+        tx.scroll_to_instant("help-scroll", 0., 0.);
+        tx.instant();
+    }
     pub fn drafts_page(&mut self, tx: &mut Tx) {
         if self.ops.writing {
             return;

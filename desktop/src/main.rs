@@ -231,7 +231,10 @@ impl State {
             Key::Command('\\') => self.switch_source(),
             Key::Left if ev.mods.shift => self.seek(self.transport.position - 5.),
             Key::Right if ev.mods.shift => self.seek(self.transport.position + 5.),
-            Key::Command('e') if !ev.mods.shift => self.show_queue(tx),
+            Key::Command('e') if ev.mods.shift => self.export_plot(tx),
+            Key::Command('e') => self.show_queue(tx),
+            Key::Command('d') if ev.mods.shift => self.demo(tx),
+            Key::Command('/') => self.help(tx),
             Key::Command('s') if ev.mods.shift => self.drafts_page(tx),
             Key::Command('s') => self.show_review(tx),
             Key::Command('h') if ev.mods.shift => self.history_page(tx),
@@ -380,7 +383,11 @@ fn app() -> App<State> {
         setup: Some(|s: &mut State, wake| s.wake = wake),
         poll: Some(State::poll),
         on_key: Some(State::key),
-        scenes: &[("album", scene), ("compare", compare_scene)],
+        scenes: &[
+            ("album", scene),
+            ("compare", compare_scene),
+            ("help", help_scene),
+        ],
         ..AppSpec::new("Dubplate", (1280., 820.), State::boot, ui::view)
     };
     let app = App::new(spec)
@@ -429,6 +436,12 @@ fn app() -> App<State> {
             "mod+e",
             State::show_queue,
         ))
+        .menu_item(
+            MenuItem::new("Dubplate Help", State::help)
+                .id("guide")
+                .menu("Help")
+                .key_equivalent("mod+/".parse::<Shortcut>().unwrap()),
+        )
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, _| {
             s.transport.pause();
@@ -526,4 +539,12 @@ fn compare_scene(s: &mut State) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
+}
+
+fn help_scene(s: &mut State) {
+    *s = State {
+        started: true,
+        ..State::default()
+    };
+    s.ops.page = operations::Page::Help;
 }
