@@ -12,3 +12,5 @@ pub mod edit;
 pub mod template;
 
 pub mod drafts;
+
+pub mod tag;

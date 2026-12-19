@@ -272,6 +272,13 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
             }
         }
     }
+    if matches!(
+        file.file_type(),
+        FileType::Flac | FileType::Opus | FileType::Vorbis
+    ) && let Ok(raw) = crate::tag::native_fields(path)
+    {
+        tags = raw;
+    }
     let mut track = Track {
         path: path.into(),
         stamp,

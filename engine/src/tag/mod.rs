@@ -1,0 +1,174 @@
+//! Format-specific edits on a private staging file. Public callers can only
+//! obtain the completed copy after payload, tag and image verification.
+mod comments;
+mod flac;
+mod ogg;
+
+use crate::{
+    art,
+    edit::{self, Patch},
+    media::{self, Tags, Track},
+    tools::{self, Cancel},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
+use tempfile::NamedTempFile;
+
+pub(crate) fn native_fields(path: &Path) -> Result<Tags> {
+    match media::demuxer(path) {
+        Some("flac") => flac::fields(path),
+        Some("ogg") => ogg::fields(path),
+        _ => bail!("No native comment block"),
+    }
+}
+
+fn copy(mut input: impl Read, mut output: impl Write, cancel: &Cancel) -> Result<()> {
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        cancel.check()?;
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buffer[..n])?;
+    }
+    Ok(())
+}
+
+/// Hash only the ordered encoded audio packets, with no tag bytes, headers or
+/// embedded images. A format-aware reader also checks unrelated container data.
+pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
+    let mut cmd = tools::command("ffmpeg");
+    tools::input(&mut cmd, path)?;
+    cmd.args(["-map", "0:a:0", "-c:a", "copy", "-f", "data", "pipe:1"]);
+    tools::stream(&mut cmd, cancel, Duration::from_secs(3600), |mut input| {
+        let mut h = blake3::Hasher::new();
+        let mut data = vec![0; 128 * 1024];
+        let mut total = 0u64;
+        loop {
+            cancel.check()?;
+            let n = input.read(&mut data)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&data[..n]);
+            total += n as u64;
+        }
+        ensure!(total > 0, "No encoded audio packets");
+        Ok(h.finalize())
+    })
+}
+
+pub fn supported(track: &Track) -> bool {
+    matches!(track.codec.as_str(), "FLAC" | "Vorbis" | "Opus")
+}
+pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
+    for (k, v) in &changes.fields {
+        edit::validate(k, v)?;
+    }
+    if let Some(name) = &changes.name {
+        edit::check_relative(name)?;
+        ensure!(
+            name.extension() == track.path.extension(),
+            "Cannot change the extension when tagging"
+        );
+    }
+    if changes.fields.is_empty() && changes.art.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        supported(track),
+        "{} is inspection-only. Choose conversion for a new file.",
+        track.codec
+    );
+    for (&kind, pic) in &changes.art {
+        if let Some(p) = pic {
+            ensure!(
+                kind == p.kind && p.data.len() <= art::MAX_PICTURE_BYTES,
+                "Invalid artwork"
+            );
+            ensure!(
+                matches!(p.mime.as_str(), "image/jpeg" | "image/png"),
+                "Choose JPEG or PNG artwork"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn temporary(directory: &Path, extension: &str) -> Result<NamedTempFile> {
+    ensure!(
+        !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Invalid file extension"
+    );
+    Ok(tempfile::Builder::new()
+        .prefix(".dubplate-")
+        .suffix(&format!(".{extension}"))
+        .tempfile_in(directory)?)
+}
+
+pub fn prepare(
+    track: &Track,
+    changes: &Patch,
+    directory: &Path,
+    cancel: &Cancel,
+) -> Result<NamedTempFile> {
+    cancel.check()?;
+    track.stamp.check(&track.path)?;
+    validate(track, changes)?;
+    let mut input = File::open(&track.path)?;
+    let mut tmp = temporary(directory, &media::extension(&track.path))?;
+    let output = tmp.as_file_mut();
+    if changes.fields.is_empty() && changes.art.is_empty() {
+        copy(&mut input, output, cancel)?;
+    } else {
+        match media::demuxer(&track.path) {
+            Some("flac") => flac::write(&mut input, output, changes, cancel)?,
+            Some("ogg") => ogg::write(&mut input, output, changes, cancel)?,
+            _ => bail!("No safe writer for this audio format"),
+        }
+    }
+    tmp.as_file_mut().flush()?;
+    tmp.as_file().sync_all()?;
+    verify(track, changes, tmp.path(), cancel)?;
+    track.stamp.check(&track.path)?;
+    Ok(tmp)
+}
+fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()> {
+    let probe = media::probe(&t.path, cancel)?;
+    let check = media::probe(path, cancel)?;
+    ensure!(
+        probe.streams.len() == 1 && check.streams.len() == 1,
+        "Multiple audio streams are read-only"
+    );
+    ensure!(
+        probe.audio().codec_name == check.audio().codec_name
+            && probe.rate() == check.rate()
+            && probe.audio().channels == check.audio().channels
+            && probe.depth() == check.depth(),
+        "Audio format changed"
+    );
+    ensure!(
+        payload(&t.path, cancel)? == payload(path, cancel)?,
+        "Encoded audio payload changed"
+    );
+    let reread = media::read(path, cancel).context("Cannot reopen the staged copy")?;
+    let expected = changes.tags(&t.tags);
+    if expected != reread.tags {
+        for k in expected.keys().chain(reread.tags.keys()) {
+            ensure!(
+                expected.get(k) == reread.tags.get(k),
+                "Could not preserve field {k}"
+            );
+        }
+    }
+    let mut expected = changes.pictures(&art::embedded(&t.path)?);
+    let mut images = art::embedded(path)?;
+    expected.sort_by_key(|p| p.kind);
+    images.sort_by_key(|p| p.kind);
+    ensure!(expected == images, "Could not verify embedded artwork");
+    cancel.check()
+}
