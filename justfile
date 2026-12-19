@@ -5,7 +5,7 @@ fixtures:
     bash samples.sh
 
 ensure-fixtures:
-    @if [ ! -s samples/05.flac ] || [ ! -s samples/01.flac ] || [ ! -s samples/02.flac ] || [ fixtures/synth.rs -nt samples/05.flac ] || [ samples.sh -nt samples/05.flac ]; then bash samples.sh; fi
+    @if [ ! -s samples/05.flac ] || [ ! -s samples/01.flac ] || [ ! -s samples/02.flac ] || [ fixtures/cover.rs -nt samples/05.flac ] || [ fixtures/synth.rs -nt samples/05.flac ] || [ samples.sh -nt samples/05.flac ]; then bash samples.sh; fi
 
 run: ensure-fixtures
     cargo run --locked -p dubplate-desktop
@@ -18,7 +18,7 @@ test: ensure-fixtures
 
 lint:
     cargo fmt --all --check
-    rustfmt --edition 2024 --check fixtures/synth.rs
+    rustfmt --edition 2024 --check fixtures/*.rs
     nixfmt --check flake.nix
     cargo clippy --locked --workspace --all-targets -- -D warnings
 

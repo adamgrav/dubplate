@@ -77,3 +77,5 @@ pub fn measure(samples: &[f32], channels: usize, rate: usize) -> Spectrum {
 
 pub mod media;
 pub mod tools;
+
+pub mod art;

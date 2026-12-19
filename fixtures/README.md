@@ -10,3 +10,8 @@ Reserve that directory for fixtures, as regeneration replaces those files.
 - Overfall is deliberately clipped. Use a low listening volume.
 
 No external recordings, samples, or online lookups are needed.
+
+[The cover generator](cover.rs) draws the album's coastal landscape with seeded
+noise, layered silhouettes and a sunset. Each track carries the same embedded
+JPEG. Use the original generators for redistribution instead of checking large
+derived media into the repository.
