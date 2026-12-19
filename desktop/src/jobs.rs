@@ -53,6 +53,20 @@ impl<T: Send + 'static> Job<T> {
         capacity: usize,
         run: impl FnOnce(Output<T>) + Send + 'static,
     ) -> Self {
+        let (job, out) = Self::pipe(wake, capacity);
+        let task = Task {
+            cancel: job.cancel.clone(),
+            work: Box::new(move || run(out)),
+            wake: wake.clone(),
+        };
+        #[cfg(test)]
+        let Some(task) = controlled::enqueue(lane, task) else {
+            return job;
+        };
+        lane.workers().enqueue(task);
+        job
+    }
+    pub fn pipe(wake: &Waker, capacity: usize) -> (Self, Output<T>) {
         let (tx, rx) = mpsc::sync_channel(capacity);
         let cancel = Cancel::default();
         let out = Output {
@@ -60,17 +74,7 @@ impl<T: Send + 'static> Job<T> {
             cancel: cancel.clone(),
             wake: wake.clone(),
         };
-        let task = Task {
-            cancel: cancel.clone(),
-            work: Box::new(move || run(out)),
-            wake: wake.clone(),
-        };
-        #[cfg(test)]
-        let Some(task) = controlled::enqueue(lane, task) else {
-            return Self { rx, cancel };
-        };
-        lane.workers().enqueue(task);
-        Self { rx, cancel }
+        (Self { rx, cancel }, out)
     }
     pub fn drain(slot: &mut Option<Self>, limit: usize) -> Vec<T> {
         let mut out = Vec::new();

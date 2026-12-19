@@ -4,6 +4,7 @@ mod conversion;
 mod covers;
 mod editor;
 mod recovery;
+mod scan;
 mod selection;
 mod timeline;
 
@@ -97,6 +98,7 @@ fn serve() -> std::io::Result<()> {
     );
     tear_host::serve_tests(vec![
         test::<selection::Selection>(),
+        test::<scan::Scan>(),
         test::<conversion::Conversion>(),
         test::<recovery::Recovery>(),
         test::<covers::Covers>(),

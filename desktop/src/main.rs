@@ -214,7 +214,11 @@ impl State {
         self.library.priority = None;
         if self.library.scan.take().is_some() {
             self.library.cancelled = true;
+            if self.library.sort.is_some() {
+                self.library.rebuild();
+            }
             self.library.finish_reload();
+            self.refresh();
             self.status = "Scan cancelled. Reopen to finish reading tags.".into();
         }
         self.scope.cancel();

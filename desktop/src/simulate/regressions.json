@@ -61,5 +61,16 @@
       "Start",
       "StopBeforeRun"
     ]
+  },
+  {
+    "model": "scan",
+    "token": "tpbt1_VFBCVAEBgR62j42RGq8FAAABAAAAAAABCgAAAAAAAAEAAAAAAAcKAAAAAAAJCgAAAAD2_ND0",
+    "steps": [
+      "Paths",
+      "Reload",
+      "Paths",
+      "Tags",
+      "Cancel"
+    ]
   }
 ]
