@@ -113,7 +113,7 @@ impl State {
                 p.parent()
             };
             if let Some(folder) = folder
-                && folder != library::samples()
+                && (paths.len() == 1 || folder != library::samples())
             {
                 self.prefs.remember(folder.into());
             }
