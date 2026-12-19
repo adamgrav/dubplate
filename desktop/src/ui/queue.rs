@@ -120,9 +120,9 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             "Each file is verified before it appears at the destination. You can keep browsing.",
         ))
         .child(line(p));
-    let mut controls = col().w_full().padding(21.).gap(14.);
+    let mut controls = col().key("queue-controls").w_full().padding(21.).gap(14.);
     if !fixed {
-        let mut group = row().w_full().gap(5.).items_center();
+        let mut group = row().key("queue-source").w_full().gap(5.).items_center();
         for (k, name, mode) in [
             ("sel", "Selected", Group::Selection),
             ("folder", "All tracks", Group::Folder),
@@ -147,6 +147,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     }
     controls = controls.child(
         row()
+            .key("queue-format")
             .w_full()
             .gap(12.)
             .child(picker(
@@ -189,6 +190,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     if !fixed {
         controls = controls.child(
             row()
+                .key("queue-name")
                 .w_full()
                 .items_center()
                 .gap(10.)

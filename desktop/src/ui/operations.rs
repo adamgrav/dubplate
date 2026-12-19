@@ -94,7 +94,13 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .child(header(s, p, insets, "Review changes", sub))
         .child(line(p));
     if !ops.writing {
-        let mut controls = row().w_full().items_center().px(25.).h(58.).gap(5.);
+        let mut controls = row()
+            .key("review-controls")
+            .w_full()
+            .items_center()
+            .px(25.)
+            .h(58.)
+            .gap(5.);
         if s.can_update() {
             controls = controls.child(pill("direct", "Update originals", ops.direct, p).on_press(
                 |s: &mut State, tx: &mut Tx| {

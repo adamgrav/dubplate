@@ -99,6 +99,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
     if let Some(message) = &editor.storage_error {
         body = body.child(
             text(message.clone())
+                .key("draft-error")
                 .font(TextStyle::new(12., 500.))
                 .color(p.accent)
                 .w_full()
@@ -284,10 +285,10 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
         );
     }
     let body = match s.editor.tab {
-        Tab::Info => super::info(s, p),
-        Tab::Tags => form(s, p, false),
-        Tab::Raw => form(s, p, true),
-        Tab::Artwork => artwork(s, p, width),
+        Tab::Info => super::info(s, p).key("info-panel"),
+        Tab::Tags => form(s, p, false).key("tag-form"),
+        Tab::Raw => form(s, p, true).key("raw-form"),
+        Tab::Artwork => artwork(s, p, width).key("artwork-panel"),
     };
     col()
         .key("details")
@@ -354,17 +355,20 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
     if let Some(preview) = art.preview()
         && let Some(pic) = pic
     {
-        body = body.child(label(
-            format!(
-                "{} × {} px    ·    {}",
-                preview.width,
-                preview.height,
-                library::bytes(pic.data.len() as u64)
-            ),
-            12.,
-            500.,
-            p.muted,
-        ));
+        body = body.child(
+            label(
+                format!(
+                    "{} × {} px    ·    {}",
+                    preview.width,
+                    preview.height,
+                    library::bytes(pic.data.len() as u64)
+                ),
+                12.,
+                500.,
+                p.muted,
+            )
+            .key("artwork-size"),
+        );
     }
     let count = s.library.selected.len();
     let apply = if count > 1 {
@@ -404,20 +408,30 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
             },
         );
         body = body.child(
-            row().w_full().gap(5.).child(resize).child(
-                button("remove-art", "Remove", p)
-                    .grow(1.)
-                    .on_press(move |s: &mut State| s.set_picture(kind, None)),
-            ),
+            row()
+                .key("artwork-actions")
+                .w_full()
+                .gap(5.)
+                .child(resize)
+                .child(
+                    button("remove-art", "Remove", p)
+                        .grow(1.)
+                        .on_press(move |s: &mut State| s.set_picture(kind, None)),
+                ),
         );
     }
-    body=body.child(text("Changes replace all images of this type on the selected tracks. Other types stay intact.").font(TextStyle::new(11.,440.)).w_full().wrap().color(p.muted));
+    body = body.child(
+        text("Changes replace all images of this type on the selected tracks. Other types stay intact.").key("artwork-policy")
+            .font(TextStyle::new(11.,440.)).w_full().wrap().color(p.muted));
     if !pics.is_empty() {
-        body = body.child(line(p)).child(head("Images on active track", p));
+        body = body
+            .child(line(p).key("artwork-divider"))
+            .child(head("Images on active track", p).key("artwork-list-title"));
         for (i, pic) in pics.into_iter().enumerate() {
             let name = format!("{} · {}", pic.name(), library::bytes(pic.data.len() as u64));
             body = body.child(
                 row()
+                    .key(format!("picture-{i}"))
                     .w_full()
                     .items_center()
                     .child(label(name, 12., 500., p.ink).w(0.).grow(1.).min_w(0.))
