@@ -23,7 +23,10 @@ impl Workers {
             queue.remove(i)
         });
         if let Some((_, task)) = task {
-            assert!(matches!(wanted, Lane::Artwork | Lane::Preview) || task.cancel.cancelled());
+            assert!(
+                matches!(wanted, Lane::Artwork | Lane::Preview | Lane::Storage)
+                    || task.cancel.cancelled()
+            );
             task.dispatch();
             true
         } else {

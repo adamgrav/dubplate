@@ -3,6 +3,7 @@
 mod batch;
 mod conversion;
 mod covers;
+mod drafts;
 mod editor;
 mod inline;
 mod recovery;
@@ -105,6 +106,7 @@ fn serve() -> std::io::Result<()> {
         test::<conversion::Conversion>(),
         test::<recovery::Recovery>(),
         test::<covers::Covers>(),
+        test::<drafts::Drafts>(),
         test::<editor::Editor>(),
         test::<inline::Inline>(),
         test::<timeline::Timeline>(),

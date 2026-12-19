@@ -37,6 +37,7 @@ No global installation is needed.
 | --- | --- |
 | `selection` | Filtering, sort order, range anchors and active rows |
 | `edits` | Mixed album credits, clearing, repeated values and undo |
+| `drafts` | Delayed autosaves, lock conflicts, rapid Quit, retry and restart |
 | `inline` | Consecutive title edits, switching views and a damaged next track |
 | `batch` | Delayed previews, two-disc numbering and filename changes |
 | `timeline` | Unequal A/B durations, zoom, seeking, loops and silent transport |
