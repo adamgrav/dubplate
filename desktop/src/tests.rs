@@ -405,7 +405,12 @@ fn encode_and_compare_from_queue() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
     loaded(&mut rt);
     rt.click("convert-button");
-    rt.frame(DT);
+    wait(&mut rt, |s| !s.queue.busy());
+    assert_eq!(rt.state.queue.tasks().len(), 1);
+    assert_eq!(rt.state.queue.tasks()[0].target.to_str(), Some("01.opus"));
+    assert!(rt.state.queue.plan.is_none());
+    rt.state.start_queue();
+    assert!(!rt.state.queue.running);
     rt.click("destination");
     rt.frame(DT);
     rt.resolve_file_dialog(Some(temp.path().to_path_buf()))

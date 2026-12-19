@@ -1,10 +1,6 @@
 //! Deterministic, read-only states for Rune's capture tools. Scene setup
 //! waits for the real workers so captures never depend on machine speed.
-use crate::{
-    State, TextEdit, batch, editor, library,
-    operations::{Group, Page},
-    scope,
-};
+use crate::{State, TextEdit, batch, editor, library, operations::Page, scope};
 use dubplate_engine::{edit::History, media, template::Template, tools::Cancel};
 use std::time::{Duration, Instant};
 
@@ -149,9 +145,14 @@ fn drafts(s: &mut State) {
 fn convert(s: &mut State) {
     tracks(s);
     s.library.select_all();
-    s.ops.page = Page::Convert;
-    s.queue.group = Group::Selection;
+    let mut tx = rune::Tx::default();
+    s.show_queue(&mut tx);
     s.queue.pattern = TextEdit::new("{albumartist}/{album}/{track:02} - {title}");
+    wait(|| {
+        s.poll_queue(&mut tx);
+        !s.queue.busy()
+    });
+    assert_eq!(s.queue.tasks().len(), 5);
 }
 
 fn history(s: &mut State) {

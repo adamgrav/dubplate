@@ -11,6 +11,7 @@ use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub enum Status {
+    Preview,
     Pending,
     Progress(Progress),
     Complete,
@@ -20,6 +21,7 @@ pub enum Status {
 impl Status {
     pub fn label(&self) -> String {
         match self {
+            Self::Preview => "Preview".into(),
             Self::Pending => "Waiting".to_owned(),
             Self::Progress(Progress::Encoding(f)) => format!("Encoding  {:.0}%", 100. * f),
             Self::Progress(Progress::Checking) => "Checking audio".into(),
@@ -31,6 +33,7 @@ impl Status {
     }
 }
 enum Event {
+    Preview(Result<Vec<convert::Task>, String>),
     Ready(Result<Arc<Plan>, String>),
     Update(usize, Status),
     End,
@@ -41,6 +44,7 @@ pub struct Queue {
     pub pattern: TextEdit,
     pub group: Group,
     pub plan: Option<Arc<Plan>>,
+    preview: Vec<convert::Task>,
     pub statuses: Vec<Status>,
     pub error: Option<String>,
     pub running: bool,
@@ -50,6 +54,9 @@ pub struct Queue {
     checked: Option<(Settings, Group, u64, Option<&'static str>)>,
 }
 impl Queue {
+    pub fn tasks(&self) -> &[convert::Task] {
+        self.plan.as_ref().map_or(&self.preview, |p| &p.tasks)
+    }
     pub fn busy(&self) -> bool {
         self.task.is_some()
     }
@@ -67,6 +74,7 @@ impl Queue {
         self.error = None;
         self.finished = false;
         self.statuses.clear();
+        self.preview.clear();
         self.plan = None;
     }
     pub fn sources(&self) -> std::collections::HashSet<(u64, u64)> {
@@ -108,10 +116,14 @@ impl Queue {
                 self.completed(),
                 count - self.completed() - failed
             )
+        } else if self.busy() && self.folder.is_none() {
+            "Previewing filenames…".into()
         } else if self.busy() {
             "Checking names and disk space…".into()
         } else if self.folder.is_none() {
-            "Choose an output folder to preview filenames.".into()
+            format!(
+                "{count} files   ·   Choose a folder to check available space and existing names."
+            )
         } else {
             format!("{count} files   ·   Originals will stay in place")
         }
@@ -167,9 +179,7 @@ impl State {
         }
         self.queue.reset();
         self.queue.checked = Some(key);
-        let Some(folder) = self.queue.folder.clone() else {
-            return true;
-        };
+        let folder = self.queue.folder.clone();
         let items = match self.items(group) {
             Ok(items) => items,
             Err(e) => {
@@ -180,11 +190,19 @@ impl State {
         self.queue.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
             std::thread::sleep(std::time::Duration::from_millis(100));
             if !out.cancel.cancelled() {
-                out.send(Event::Ready(
-                    Plan::build(items, &folder, settings, &out.cancel)
-                        .map(Arc::new)
-                        .map_err(|e| format!("{e:#}")),
-                ));
+                let event = if let Some(folder) = folder {
+                    Event::Ready(
+                        Plan::build(items, &folder, settings, &out.cancel)
+                            .map(Arc::new)
+                            .map_err(|e| format!("{e:#}")),
+                    )
+                } else {
+                    Event::Preview(
+                        convert::preview(items, &settings, &out.cancel)
+                            .map_err(|e| format!("{e:#}")),
+                    )
+                };
+                out.send(event);
             }
         }));
         true
@@ -266,11 +284,15 @@ impl State {
         for event in Job::drain(&mut self.queue.task, 32) {
             changed = true;
             match event {
+                Event::Preview(Ok(tasks)) => {
+                    self.queue.statuses = vec![Status::Preview; tasks.len()];
+                    self.queue.preview = tasks;
+                }
                 Event::Ready(Ok(plan)) => {
                     self.queue.statuses = vec![Status::Pending; plan.tasks.len()];
                     self.queue.plan = Some(plan);
                 }
-                Event::Ready(Err(e)) => self.queue.error = Some(e),
+                Event::Preview(Err(e)) | Event::Ready(Err(e)) => self.queue.error = Some(e),
                 Event::Update(i, status) => {
                     if let Some(item) = self.queue.statuses.get_mut(i) {
                         *item = status;
@@ -282,7 +304,7 @@ impl State {
         if busy
             && !self.queue.busy()
             && !self.queue.finished
-            && self.queue.plan.is_none()
+            && self.queue.tasks().is_empty()
             && self.queue.error.is_none()
         {
             self.queue.error = Some("The preview stopped. Change a setting to retry.".into());

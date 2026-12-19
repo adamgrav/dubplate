@@ -19,7 +19,7 @@ const fixtures = {
     rename: ["batch-panel", "rename", "stage-batch", "batch-input"],
     review: ["review-scroll", "copy-folder", "write"],
     drafts: ["draft-scroll", "open-draft-0", "discard-draft-0"],
-    convert: ["format", "quality", "pattern", "choose-output"],
+    convert: ["format", "quality", "pattern", "job-0", "destination"],
     history: ["history", "back"],
     help: ["help-scroll", "guide"],
     empty: ["window", "open"],

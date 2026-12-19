@@ -48,7 +48,11 @@ fn all_presets() -> Result<()> {
         let mut settings = Settings::default();
         settings.switch(format);
         settings.template = format!("exports/{format:?}/{{track:02}} - {{title}}");
+        let names = convert::preview(vec![item.clone()], &settings, &cancel)?;
+        assert!(names[0].target.is_relative());
         let plan = Plan::build(vec![item.clone()], root, settings, &cancel)?;
+        assert_eq!(plan.tasks[0].target, plan.root.join(&names[0].target));
+        assert_eq!(plan.tasks[0].skipped, names[0].skipped);
         let result = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {});
         let path = match result {
             Ok(path) => path,

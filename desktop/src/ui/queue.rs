@@ -239,27 +239,27 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .font(TextStyle::new(12., 450.)),
     );
     surface = surface.child(controls).child(line(p));
-    if let Some(plan) = &q.plan {
+    if !q.tasks().is_empty() {
         let list = col()
             .key("queue-list")
             .w_full()
             .growth(rune::GrowthSpec::default())
             .virtual_rows(
-                plan.tasks.len(),
+                q.tasks().len(),
                 60.,
                 |_: &State, i| Cow::Owned(format!("job-{i}")),
                 move |s: &State, i| {
                     let q = &s.queue;
-                    let Some(plan) = &q.plan else { return el() };
-                    let Some(t) = plan.tasks.get(i) else {
+                    let Some(t) = q.tasks().get(i) else {
                         return el();
                     };
                     let Some(status) = q.statuses.get(i) else {
                         return el();
                     };
-                    let name = t
-                        .target
-                        .strip_prefix(&plan.root)
+                    let name = q
+                        .plan
+                        .as_ref()
+                        .and_then(|plan| t.target.strip_prefix(&plan.root).ok())
                         .unwrap_or(&t.target)
                         .display()
                         .to_string();
@@ -354,7 +354,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             if q.busy() {
                 "Planning…"
             } else {
-                "Your output preview will appear here"
+                "Check the settings to preview filenames"
             },
             15.,
             540.,
@@ -381,7 +381,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     } else if q.folder.is_some() {
         button("retry-plan", "Check again", p).on_press(|s: &mut State| s.queue.reset())
     } else {
-        button("choose-output", "Choose folder…", p).on_press(State::choose_target)
+        inactive("start-queue", "Convert", p)
     };
     let msg = q.error.clone().unwrap_or_else(|| q.summary());
     surface.child(line(p)).child(

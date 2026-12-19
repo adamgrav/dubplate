@@ -324,6 +324,61 @@ fn portable(settings: &Settings, t: &Track, key: &str, values: &[String]) -> boo
         _ => true,
     }
 }
+/// Resolve relative output names and the format policy without touching a
+/// destination. Only a successful Plan::build authorizes conversion.
+pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result<Vec<Task>> {
+    ensure!(!items.is_empty(), "Choose tracks to convert");
+    let mut names = HashSet::new();
+    let mut tasks = vec![];
+    let pattern = Template::parse(&settings.template)?;
+    for item in items {
+        cancel.check()?;
+        let t = item.patch.preview(&item.track);
+        let (rate, bits) = settings.resolved(&t)?;
+        let target = pattern.render(&t, settings.format.extension())?;
+        ensure!(
+            names.insert(edit::collision_key(&target)),
+            "Duplicate output name: {}",
+            target.display()
+        );
+        let skipped = t
+            .tags
+            .iter()
+            .filter(|(k, v)| !portable(settings, &t, k, v))
+            .map(|(k, _)| k.clone())
+            .collect();
+        let size = if bits > 0 {
+            (t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64
+        } else {
+            let kbps = if settings.quality <= 10 {
+                320
+            } else {
+                settings.quality
+            };
+            (t.duration * f64::from(kbps) * 150.) as u64
+        }
+        .saturating_add(256 * 1024);
+        tasks.push(Task {
+            item,
+            target,
+            rate,
+            bits,
+            skipped,
+            required: size,
+        });
+    }
+    for task in &tasks {
+        for ancestor in task.target.ancestors().skip(1) {
+            ensure!(
+                !names.contains(&edit::collision_key(ancestor)),
+                "An output is also a folder: {}",
+                ancestor.display()
+            );
+        }
+    }
+    Ok(tasks)
+}
+
 impl Plan {
     pub fn build(
         items: Vec<Item>,
@@ -331,68 +386,23 @@ impl Plan {
         settings: Settings,
         cancel: &Cancel,
     ) -> Result<Self> {
-        ensure!(!items.is_empty(), "Choose tracks to convert");
         let root = fs::canonicalize(root)?;
         storage::writable(&root)?;
         storage::local(&root, false)?;
-        let mut names = HashSet::new();
-        let mut tasks = vec![];
-        let pattern = Template::parse(&settings.template)?;
+        let mut tasks = preview(items, &settings, cancel)?;
         let mut required = 8_000_000u64;
-        for item in items {
+        for task in &mut tasks {
             cancel.check()?;
-            item.track.stamp.check(&item.track.path)?;
-            let t = item.patch.preview(&item.track);
-            let (rate, bits) = settings.resolved(&t)?;
-            let relative = pattern.render(&t, settings.format.extension())?;
-            let target = root.join(relative);
-            ensure!(
-                names.insert(edit::collision_key(&target)),
-                "Duplicate output name: {}",
-                target.display()
-            );
-            let existing = storage::folder(&root, &target, false)?;
+            task.item.track.stamp.check(&task.item.track.path)?;
+            task.target = root.join(&task.target);
+            let existing = storage::folder(&root, &task.target, false)?;
             storage::local(&existing, false)?;
             ensure!(
-                storage::missing(&target)?,
+                storage::missing(&task.target)?,
                 "Already exists: {}",
-                target.display()
+                task.target.display()
             );
-            let skipped = t
-                .tags
-                .iter()
-                .filter(|(k, v)| !portable(&settings, &t, k, v))
-                .map(|(k, _)| k.clone())
-                .collect();
-            let size = if bits > 0 {
-                (t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64
-            } else {
-                let kbps = if settings.quality <= 10 {
-                    320
-                } else {
-                    settings.quality
-                };
-                (t.duration * f64::from(kbps) * 150.) as u64
-            }
-            .saturating_add(256 * 1024);
-            required = required.saturating_add(size);
-            tasks.push(Task {
-                item,
-                target,
-                rate,
-                bits,
-                skipped,
-                required: size,
-            });
-        }
-        for task in &tasks {
-            for ancestor in task.target.ancestors().skip(1) {
-                ensure!(
-                    !names.contains(&edit::collision_key(ancestor)),
-                    "An output is also a folder: {}",
-                    ancestor.display()
-                );
-            }
+            required = required.saturating_add(task.required);
         }
         storage::space(&root, required)?;
         Ok(Self {
