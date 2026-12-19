@@ -103,3 +103,94 @@ fn opus() -> Result<()> {
 fn vorbis() -> Result<()> {
     check_vorbis("ogg", "libvorbis")
 }
+
+fn check_mp3(version: &str) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = encode(
+        dir.path(),
+        "mp3",
+        "libmp3lame",
+        &["-id3v2_version", version, "-write_id3v1", "1"],
+    )?;
+    let bytes = std::fs::read(&path)?;
+    assert_eq!(bytes[3], version.parse::<u8>()?);
+    let cancel = Cancel::default();
+    let t = media::read(&path, &cancel)?;
+    assert_eq!(t.get("X-DUBPLATE-TEST"), "retain me");
+    let mut patch = Patch::default();
+    for (k, v) in [
+        ("TITLE", "Voorjaar Δ"),
+        ("ALBUMARTIST", "Uitvoerenden"),
+        ("COMMENT", "Ellipsis…"),
+        ("TRACKNUMBER", "03"),
+        ("TRACKTOTAL", "12"),
+        ("DISCNUMBER", "1"),
+        ("DISCTOTAL", "2"),
+        ("DATE", "1998"),
+        ("X-LOCAL", "Hidden Δ"),
+    ] {
+        patch.put(&t.tags, k, vec![v.to_owned()])?;
+    }
+    patch.put(&t.tags, "GENRE", vec![])?;
+    if version == "4" {
+        patch.put(&t.tags, "ARTIST", vec!["One".into(), "Tŵo".into()])?;
+    }
+    patch.art.insert(
+        3,
+        Some(Picture::from_file(&samples().join("cover.jpg"), 3)?),
+    );
+    let stage = tag::prepare(&t, &patch, dir.path(), &cancel)?;
+    let updated = media::read(stage.path(), &cancel)?;
+    assert_eq!(updated.get("REPLAYGAIN_TRACK_GAIN"), "-4.23 dB");
+    assert_eq!(updated.get("X-DUBPLATE-TEST"), "retain me");
+    assert_eq!(updated.get("X-LOCAL"), "Hidden Δ");
+    assert_eq!(updated.get("COMMENT"), "Ellipsis…");
+    let check = std::fs::read(stage.path())?;
+    assert_eq!(bytes[3], check[3]);
+    assert_eq!(&bytes[bytes.len() - 128..], &check[check.len() - 128..]);
+    let probe = media::probe(stage.path(), &cancel)?;
+    assert_eq!(probe.format.tags["title"], "Voorjaar Δ");
+    assert_eq!(probe.format.tags["track"], "03/12");
+    assert_eq!(probe.format.tags["album_artist"], "Uitvoerenden");
+    assert_eq!(art::embedded(stage.path())?.len(), 1);
+    let mut partial = Patch::default();
+    partial.put(&updated.tags, "TRACKTOTAL", vec!["15".into()])?;
+    let final_copy = tag::prepare(&updated, &partial, dir.path(), &cancel)?;
+    assert_eq!(
+        media::probe(final_copy.path(), &cancel)?.format.tags["track"],
+        "03/15"
+    );
+    Ok(())
+}
+#[test]
+fn id3v23() -> Result<()> {
+    check_mp3("3")
+}
+#[test]
+fn id3v24() -> Result<()> {
+    check_mp3("4")
+}
+
+#[test]
+fn unknown_private_frame_and_flagged_header() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.mp3");
+    let mut bytes = std::fs::read(samples().join("04.mp3"))?;
+    let frame = b"PRIV\0\0\0\x06\0\0demo\0\x1f";
+    bytes[9] += frame.len() as u8;
+    bytes.splice(10..10, frame.iter().copied());
+    std::fs::write(&path, &bytes)?;
+    let cancel = Cancel::default();
+    let track = media::read(&path, &cancel)?;
+    let mut patch = Patch::default();
+    patch.put(&track.tags, "TITLE", vec!["Changed".into()])?;
+    let copy = tag::prepare(&track, &patch, dir.path(), &cancel)?;
+    let edited = std::fs::read(copy.path())?;
+    assert_eq!(&edited[10..10 + frame.len()], frame);
+    bytes[5] = 0x20;
+    std::fs::write(&path, &bytes)?;
+    let flagged = media::read(&path, &cancel)?;
+    assert!(tag::prepare(&flagged, &patch, dir.path(), &cancel).is_err());
+    assert_eq!(std::fs::read(&path)?, bytes);
+    Ok(())
+}

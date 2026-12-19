@@ -1,0 +1,403 @@
+//! Conservative ID3v2.3/4 splicing. Untouched frames, padding (when space
+//! permits), MPEG headers, audio and trailing tags are carried through verbatim.
+//! Unsupported flags are deliberately rejected before publishing the copy.
+use crate::{
+    edit::Patch,
+    media::{Tags, Track, value},
+    tools::Cancel,
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+const FIELDS: &[(&str, &str)] = &[
+    ("TIT2", "TITLE"),
+    ("TPE1", "ARTIST"),
+    ("TPE2", "ALBUMARTIST"),
+    ("TALB", "ALBUM"),
+    ("TPE3", "CONDUCTOR"),
+    ("TPE4", "REMIXER"),
+    ("TCOM", "COMPOSER"),
+    ("TCON", "GENRE"),
+    ("TCOP", "COPYRIGHT"),
+    ("TCMP", "COMPILATION"),
+    ("TBPM", "BPM"),
+    ("TSRC", "ISRC"),
+    ("TPUB", "PUBLISHER"),
+    ("TENC", "ENCODEDBY"),
+    ("TSSE", "ENCODING"),
+    ("TMED", "MEDIA"),
+    ("TSOA", "ALBUMSORT"),
+    ("TSO2", "ALBUMARTISTSORT"),
+    ("TSOT", "TITLESORT"),
+    ("TSOP", "ARTISTSORT"),
+    ("TIT3", "SUBTITLE"),
+    ("TDRC", "DATE"),
+    ("TDOR", "ORIGINALDATE"),
+    ("TDRL", "RELEASEDATE"),
+    ("TMOO", "MOOD"),
+];
+fn number(bytes: &[u8]) -> Result<usize> {
+    ensure!(
+        bytes.len() == 4 && bytes.iter().all(|b| *b < 128),
+        "Invalid ID3 size"
+    );
+    Ok(bytes.iter().fold(0usize, |acc, &v| acc * 128 + v as usize))
+}
+fn encoded(n: usize) -> Result<[u8; 4]> {
+    ensure!(n < 1 << 28, "ID3 data too large");
+    Ok([
+        ((n >> 21) & 127) as u8,
+        ((n >> 14) & 127) as u8,
+        ((n >> 7) & 127) as u8,
+        (n & 127) as u8,
+    ])
+}
+struct Header {
+    version: u8,
+    size: usize,
+}
+impl Header {
+    fn read(file: &mut File) -> Result<Option<Self>> {
+        let mut bytes = [0; 10];
+        file.read_exact(&mut bytes)?;
+        if &bytes[..3] != b"ID3" {
+            file.rewind()?;
+            return Ok(None);
+        }
+        ensure!(
+            matches!(bytes[3], 3 | 4) && bytes[4] == 0 && bytes[5] == 0,
+            "Extended, flagged or older ID3 tags are read-only"
+        );
+        let size = number(&bytes[6..])?;
+        ensure!(
+            size <= 96 * 1024 * 1024 && size as u64 + 10 < file.metadata()?.len(),
+            "Invalid ID3 tag length"
+        );
+        Ok(Some(Self {
+            version: bytes[3],
+            size,
+        }))
+    }
+    fn visit(
+        &self,
+        f: &mut File,
+        all: bool,
+        mut visit: impl FnMut(&str, [u8; 10], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let mut remaining = self.size;
+        let mut count = 0;
+        while remaining >= 10 {
+            let mut raw = [0; 10];
+            f.read_exact(&mut raw)?;
+            remaining -= 10;
+            if raw[0] == 0 {
+                ensure!(raw == [0; 10], "Malformed ID3 padding");
+                break;
+            }
+            ensure!(
+                raw[..4]
+                    .iter()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                "Unsupported ID3 frame name"
+            );
+            let id = std::str::from_utf8(&raw[..4])?;
+            let n = if self.version == 4 {
+                number(&raw[4..8])?
+            } else {
+                u32::from_be_bytes(raw[4..8].try_into()?) as usize
+            };
+            count += 1;
+            ensure!(
+                n > 0 && n <= remaining && count <= 65536,
+                "Malformed ID3 frame"
+            );
+            remaining -= n;
+            if all || id.starts_with('T') || id == "COMM" {
+                let mut bytes = vec![0; n];
+                f.read_exact(&mut bytes)?;
+                visit(id, raw, &bytes)?;
+            } else {
+                f.seek(SeekFrom::Current(n as i64))?;
+            }
+        }
+        if remaining > 0 {
+            if all {
+                let mut padding = vec![0; remaining];
+                f.read_exact(&mut padding)?;
+                ensure!(padding.iter().all(|b| *b == 0), "Nonempty ID3 padding");
+            } else {
+                f.seek(SeekFrom::Current(remaining as i64))?;
+            }
+        }
+        Ok(())
+    }
+}
+fn decode(encoding: u8, bytes: &[u8]) -> Result<String> {
+    Ok(match encoding {
+        0 => bytes.iter().copied().map(char::from).collect(),
+        1 | 2 => {
+            let little = encoding == 1 && bytes.starts_with(&[255, 254]);
+            let (words, extra) = bytes.as_chunks::<2>();
+            ensure!(extra.is_empty(), "Truncated UTF-16 text");
+            let chars = words.iter().map(|b| {
+                if little {
+                    u16::from_le_bytes(*b)
+                } else {
+                    u16::from_be_bytes(*b)
+                }
+            });
+            char::decode_utf16(chars)
+                .collect::<std::result::Result<String, _>>()?
+                .replace('\u{feff}', "")
+        }
+        3 => std::str::from_utf8(bytes)?.to_owned(),
+        _ => bail!("Unknown ID3 text encoding"),
+    })
+}
+fn text(id: &str, data: &[u8]) -> Result<Option<(String, Vec<String>)>> {
+    if !id.starts_with('T') && id != "COMM" {
+        return Ok(None);
+    }
+    let start = if id == "COMM" { 4 } else { 1 };
+    let text = decode(data[0], data.get(start..).context("Truncated ID3 text")?)?;
+    let (key, values) = if id == "TXXX" || id == "COMM" {
+        let (desc, v) = text.split_once('\0').context("Missing ID3 description")?;
+        if id == "COMM" {
+            if !desc.is_empty() {
+                return Ok(None);
+            }
+            ("COMMENT".into(), v)
+        } else {
+            (desc.to_ascii_uppercase(), v)
+        }
+    } else {
+        let key = match id {
+            "TRCK" => "TRACKNUMBER",
+            "TPOS" => "DISCNUMBER",
+            "TYER" => "DATE",
+            "TORY" => "ORIGINALDATE",
+            _ => {
+                if let Some((_, k)) = FIELDS.iter().find(|f| f.0 == id) {
+                    *k
+                } else {
+                    return Ok(None);
+                }
+            }
+        };
+        (key.to_owned(), text.as_str())
+    };
+    Ok(Some((
+        key,
+        values
+            .trim_end_matches('\0')
+            .split('\0')
+            .map(str::to_owned)
+            .collect(),
+    )))
+}
+
+pub(crate) fn fields(path: &Path, tags: &mut Tags) -> Result<u8> {
+    let mut f = File::open(path)?;
+    let h = Header::read(&mut f)?.context("No ID3v2")?;
+    let mut values = Tags::new();
+    h.visit(&mut f, false, |id, raw, data| {
+        if raw[9] != 0 {
+            return Ok(());
+        }
+        if let Some((k, v)) = text(id, data)? {
+            if matches!(id, "TPOS" | "TRCK") {
+                let pair = v[0].split_once('/');
+                let n = pair.map_or(v[0].as_str(), |v| v.0);
+                if let Some((_, total)) = pair {
+                    values.insert(
+                        if id == "TPOS" {
+                            "DISCTOTAL"
+                        } else {
+                            "TRACKTOTAL"
+                        }
+                        .into(),
+                        vec![total.into()],
+                    );
+                }
+                values.insert(k, vec![n.into()]);
+            } else if !k.is_empty() {
+                values.entry(k).or_default().extend(v);
+            }
+        }
+        Ok(())
+    })?;
+    if h.version == 3
+        && tags
+            .get("DATE")
+            .is_some_and(|v| v.first().is_some_and(|s| s.len() > 4))
+    {
+        values.remove("DATE");
+    }
+    tags.extend(values);
+    Ok(h.version)
+}
+
+fn utf(bytes: &mut Vec<u8>, s: &str, version: u8) {
+    if version == 3 {
+        bytes.extend([255, 254]);
+        for word in s.encode_utf16() {
+            bytes.extend(word.to_le_bytes());
+        }
+    } else {
+        bytes.extend(s.as_bytes());
+    }
+}
+fn frame(out: &mut Vec<u8>, version: u8, id: &str, bytes: &[u8]) -> Result<()> {
+    out.extend(id.as_bytes());
+    out.extend(if version == 3 {
+        u32::try_from(bytes.len())?.to_be_bytes()
+    } else {
+        encoded(bytes.len())?
+    });
+    out.extend([0, 0]);
+    out.extend(bytes);
+    Ok(())
+}
+fn text_frame(out: &mut Vec<u8>, version: u8, key: &str, v: &[String]) -> Result<()> {
+    if v.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        version == 4 || v.len() == 1,
+        "Repeated {key} values require ID3v2.4"
+    );
+    let id = match key {
+        "TRACKNUMBER" => "TRCK",
+        "DISCNUMBER" => "TPOS",
+        "COMMENT" => "COMM",
+        "DATE" | "ORIGINALDATE" if version == 3 => {
+            ensure!(v[0].len() == 4, "Use a four-digit year for ID3v2.3");
+            if key == "DATE" { "TYER" } else { "TORY" }
+        }
+        _ => FIELDS
+            .iter()
+            .find(|f| f.1 == key)
+            .map(|p| p.0)
+            .unwrap_or("TXXX"),
+    };
+    let mut data = vec![if version == 3 { 1 } else { 3 }];
+    if matches!(id, "COMM" | "TXXX") {
+        if id == "COMM" {
+            data.extend(b"eng");
+            utf(&mut data, "", version);
+        } else {
+            utf(&mut data, key, version);
+        }
+        data.push(0);
+        if version == 3 {
+            data.push(0);
+        }
+    }
+    utf(&mut data, &v.join("\0"), version);
+    frame(out, version, id, &data)
+}
+
+pub(super) fn write(
+    input: &mut File,
+    output: &mut File,
+    t: &Track,
+    patch: &Patch,
+    cancel: &Cancel,
+) -> Result<()> {
+    let header = Header::read(input)?;
+    let version = header.as_ref().map_or(4, |h| h.version);
+    let mut new = patch.fields.clone();
+    let effective = patch.tags(&t.tags);
+    for (number, total) in [("TRACKNUMBER", "TRACKTOTAL"), ("DISCNUMBER", "DISCTOTAL")] {
+        if new.contains_key(number) || new.contains_key(total) {
+            let mut n = value(&effective, number).to_owned();
+            let count = value(&effective, total);
+            if !count.is_empty() {
+                ensure!(!n.is_empty(), "Set {number} as well as {total} for ID3");
+                n.push('/');
+                n.push_str(count);
+            }
+            new.insert(number.into(), if n.is_empty() { vec![] } else { vec![n] });
+            new.remove(total);
+        }
+    }
+    let mut out = Vec::new();
+    let mut removed_comments = 0;
+    if let Some(h) = &header {
+        h.visit(input, true, |id, raw, data| {
+            cancel.check()?;
+
+            let relevant =
+                id.starts_with('T') || id == "COMM" || id == "APIC" && !patch.art.is_empty();
+            if relevant {
+                ensure!(
+                    raw[9] == 0,
+                    "Compressed or flagged ID3 frame {id} is read-only"
+                );
+            }
+            let remove = if id == "APIC" && !patch.art.is_empty() {
+                let pos = data[1..]
+                    .iter()
+                    .position(|b| *b == 0)
+                    .context("Malformed APIC MIME")?
+                    + 2;
+                patch
+                    .art
+                    .contains_key(data.get(pos).context("Missing APIC type")?)
+            } else if matches!(id, "TDAT" | "TIME") && new.contains_key("DATE") {
+                true
+            } else if let Some((key, _)) = text(id, data)? {
+                let target = new.contains_key(&key);
+                if target && id == "COMM" {
+                    removed_comments += 1;
+                    ensure!(
+                        removed_comments <= 1,
+                        "Several language-specific comments exist"
+                    );
+                }
+
+                target
+            } else {
+                false
+            };
+            if remove {
+                ensure!(raw[8] == 0, "Protected ID3 frame {id} is read-only");
+            } else {
+                out.extend(raw);
+                out.extend(data);
+            }
+            Ok(())
+        })?;
+    }
+    for (k, v) in &new {
+        text_frame(&mut out, version, k, v)?;
+    }
+    for pic in patch.art.values().flatten() {
+        let mut bytes = vec![if version == 3 { 1 } else { 3 }];
+        bytes.extend(pic.mime.as_bytes());
+        bytes.extend([0, pic.kind]);
+        utf(&mut bytes, &pic.description, version);
+        bytes.push(0);
+        if version == 3 {
+            bytes.push(0);
+        }
+        bytes.extend(&*pic.data);
+        frame(&mut out, version, "APIC", &bytes)?;
+    }
+    ensure!(out.len() <= 96 * 1024 * 1024, "ID3 metadata exceeds 96 MiB");
+    let prior = header.map_or(0, |h| h.size);
+    let size = if out.len() <= prior {
+        prior
+    } else {
+        out.len() + 1024
+    };
+    out.resize(size, 0);
+    output.write_all(b"ID3")?;
+    output.write_all(&[version, 0, 0])?;
+    output.write_all(&encoded(size)?)?;
+    output.write_all(&out)?;
+    super::copy(input, output, cancel)?;
+    Ok(())
+}

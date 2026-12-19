@@ -2,7 +2,9 @@
 //! obtain the completed copy after payload, tag and image verification.
 mod comments;
 mod flac;
+mod id3;
 mod ogg;
+pub(crate) use id3::fields as id3_fields;
 
 use crate::{
     art,
@@ -63,7 +65,7 @@ pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
 }
 
 pub fn supported(track: &Track) -> bool {
-    matches!(track.codec.as_str(), "FLAC" | "Vorbis" | "Opus")
+    matches!(track.codec.as_str(), "FLAC" | "Vorbis" | "Opus" | "MP3")
 }
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
@@ -127,6 +129,7 @@ pub fn prepare(
     } else {
         match media::demuxer(&track.path) {
             Some("flac") => flac::write(&mut input, output, changes, cancel)?,
+            Some("mp3") => id3::write(&mut input, output, track, changes, cancel)?,
             Some("ogg") => ogg::write(&mut input, output, changes, cancel)?,
             _ => bail!("No safe writer for this audio format"),
         }

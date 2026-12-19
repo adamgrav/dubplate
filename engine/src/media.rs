@@ -279,6 +279,15 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
     {
         tags = raw;
     }
+    if file.file_type() == FileType::Mpeg
+        && let Ok(version) = crate::tag::id3_fields(path, &mut tags)
+    {
+        for ty in &mut types {
+            if ty == "Id3v2" {
+                *ty = format!("ID3v2.{version}");
+            }
+        }
+    }
     let mut track = Track {
         path: path.into(),
         stamp,
