@@ -683,13 +683,15 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                         p.muted
                     };
                     let title = item.cell(col);
-                    let text = label(
-                        title,
-                        if col == elastic { 13. } else { 12. },
-                        if col == elastic { 550. } else { 450. },
-                        ink,
-                    )
-                    .pr(6.);
+                    let text = |title: String| {
+                        label(
+                            title,
+                            if col == elastic { 13. } else { 12. },
+                            if col == elastic { 550. } else { 450. },
+                            ink,
+                        )
+                        .pr(6.)
+                    };
                     let node = if let Some(tag) = col.tag() {
                         if active
                             && s.editor.inline.as_deref() == Some(tag)
@@ -697,18 +699,25 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                         {
                             tags::input(s, p, index, true)
                         } else {
+                            let value = if title.is_empty() { "Empty" } else { &title };
+                            let field = if col == Column::Number {
+                                "Track"
+                            } else {
+                                col.label()
+                            };
                             row()
                                 .h_full()
                                 .items_center()
                                 .key(format!("cell-{i}-{tag}"))
+                                .label(format!("{field} · {value}"))
                                 .on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx))
                                 .on_double_press(move |s: &mut State, tx: &mut Tx| {
                                     s.inline(i, tag, tx)
                                 })
-                                .child(text.w_full())
+                                .child(text(title).w_full())
                         }
                     } else {
-                        text
+                        text(title)
                     };
                     r = r.child(node.w(col_width));
                 }

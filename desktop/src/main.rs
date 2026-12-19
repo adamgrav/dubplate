@@ -10,6 +10,8 @@ mod operations;
 mod output;
 mod prefs;
 mod queue;
+#[cfg(feature = "snapshots")]
+mod scenes;
 mod scope;
 mod self_check;
 mod session;
@@ -392,11 +394,8 @@ fn app() -> App<State> {
         setup: Some(|s: &mut State, wake| s.wake = wake),
         poll: Some(State::poll),
         on_key: Some(State::key),
-        scenes: &[
-            ("album", scene),
-            ("compare", compare_scene),
-            ("help", help_scene),
-        ],
+        #[cfg(feature = "snapshots")]
+        scenes: scenes::ALL,
         ..AppSpec::new("Dubplate", (1280., 820.), State::boot, ui::view)
     };
     let app = App::new(spec)
@@ -505,57 +504,4 @@ fn main() {
         return;
     }
     app().run()
-}
-
-fn scene(s: &mut State) {
-    *s = State {
-        started: true,
-        ..State::default()
-    };
-    s.library.demo = true;
-    let cancel = dubplate_engine::tools::Cancel::default();
-    let mut paths = Vec::new();
-    dubplate_engine::media::discover(&[library::samples()], false, &cancel, |entry| {
-        if let Ok(p) = entry {
-            paths.push(p)
-        }
-    });
-    for (i, p) in paths.into_iter().enumerate() {
-        s.library.push(p.clone());
-        s.library.loaded(
-            i,
-            dubplate_engine::media::read(&p, &cancel).map_err(|e| e.to_string()),
-        );
-    }
-    s.refresh();
-    while s.inspect.busy() {
-        s.poll_scope();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-}
-
-fn compare_scene(s: &mut State) {
-    scene(s);
-    s.prefs.theme = prefs::Theme::Light;
-    s.chart_only = true;
-    if let Some(track) = s.library.track().cloned() {
-        s.scope.reference = Some(scope::Reference {
-            track,
-            view: std::mem::take(&mut s.inspect),
-        });
-        s.library.select(1, false, false);
-        s.refresh();
-        while s.inspect.busy() || s.scope.busy() {
-            s.poll_scope();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-}
-
-fn help_scene(s: &mut State) {
-    *s = State {
-        started: true,
-        ..State::default()
-    };
-    s.ops.page = operations::Page::Help;
 }

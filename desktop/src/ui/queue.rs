@@ -107,8 +107,18 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let preset = &s.prefs.encoding;
     let fmt = preset.format;
     let fixed = q.running || q.finished;
-    let mut surface=col().key("convert").w_full().h_full().fill(p.paper)
-        .child(header(s,p,insets,"Convert audio","Each file is encoded and decoded for verification before it appears at the destination. You can keep browsing during conversion."))
+    let mut surface = col()
+        .key("convert")
+        .w_full()
+        .h_full()
+        .fill(p.paper)
+        .child(header(
+            s,
+            p,
+            insets,
+            "Convert audio",
+            "Each file is verified before it appears at the destination. You can keep browsing.",
+        ))
         .child(line(p));
     let mut controls = col().w_full().padding(21.).gap(14.);
     if !fixed {

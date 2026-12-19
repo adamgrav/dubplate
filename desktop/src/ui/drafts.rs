@@ -3,9 +3,21 @@ use super::*;
 
 pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let count = s.ops.draft_paths.len();
-    let mut bar=header(s,p,insets,"Unsaved drafts","Drafts stay on this Mac until saved or discarded. Opening a draft checks the original file again.")
-        .child(symbol("draft-undo","Undo · ⌘Z",&UNDO,p).on_press(|s:&mut State,tx:&mut Tx|s.draft_history(false,tx)))
-        .child(symbol("draft-redo","Redo · ⇧⌘Z",&REDO,p).on_press(|s:&mut State,tx:&mut Tx|s.draft_history(true,tx)));
+    let mut bar = header(
+        s,
+        p,
+        insets,
+        "Unsaved drafts",
+        "Drafts stay on this Mac. Opening one rechecks the original file.",
+    )
+    .child(
+        symbol("draft-undo", "Undo · ⌘Z", &UNDO, p)
+            .on_press(|s: &mut State, tx: &mut Tx| s.draft_history(false, tx)),
+    )
+    .child(
+        symbol("draft-redo", "Redo · ⇧⌘Z", &REDO, p)
+            .on_press(|s: &mut State, tx: &mut Tx| s.draft_history(true, tx)),
+    );
     if count > 0 {
         bar =
             bar.child(primary("all-drafts", "Open all", p).on_press(

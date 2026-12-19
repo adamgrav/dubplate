@@ -1,0 +1,165 @@
+//! Deterministic, read-only states for Rune's capture tools. Scene setup
+//! waits for the real workers so captures never depend on machine speed.
+use crate::{
+    State, TextEdit, batch, editor, library,
+    operations::{Group, Page},
+    scope,
+};
+use dubplate_engine::{edit::History, media, template::Template, tools::Cancel};
+use std::time::{Duration, Instant};
+
+type Scene = (&'static str, fn(&mut State));
+pub const ALL: &[Scene] = &[
+    ("album", album),
+    ("compare", compare),
+    ("table", table),
+    ("artwork", artwork),
+    ("rename", rename),
+    ("review", review),
+    ("drafts", drafts),
+    ("convert", convert),
+    ("history", history),
+    ("help", help),
+    ("empty", empty),
+];
+
+fn empty(s: &mut State) {
+    *s = State {
+        started: true,
+        ..State::default()
+    };
+}
+
+fn wait(mut ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < Duration::from_secs(30), "scene timed out");
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+fn tracks(s: &mut State) {
+    empty(s);
+    s.library.demo = true;
+    let cancel = Cancel::default();
+    let mut paths = Vec::new();
+    media::discover(&[library::samples()], false, &cancel, |entry| {
+        paths.push(entry.unwrap())
+    });
+    assert_eq!(paths.len(), 5, "generate the sample album first");
+    for (i, p) in paths.into_iter().enumerate() {
+        let t = media::read(&p, &cancel).unwrap();
+        s.library.push(p);
+        s.library.loaded(i, Ok(t));
+    }
+}
+
+fn settle(s: &mut State) {
+    s.refresh();
+    wait(|| {
+        s.poll_scope();
+        s.poll_art();
+        s.poll_batch();
+        !s.inspect.busy() && !s.scope.busy() && !s.artwork.busy() && !s.batch.busy()
+    });
+    assert!(s.inspect.error.is_none() && s.batch.error.is_none());
+}
+
+fn album(s: &mut State) {
+    tracks(s);
+    settle(s);
+}
+
+fn compare(s: &mut State) {
+    album(s);
+    s.chart_only = true;
+    s.scope.reference = Some(scope::Reference {
+        track: s.library.track().unwrap().clone(),
+        view: std::mem::take(&mut s.inspect),
+    });
+    s.library.select(1, false, false);
+    settle(s);
+}
+
+fn artwork(s: &mut State) {
+    tracks(s);
+    s.editor.tab = editor::Tab::Artwork;
+    settle(s);
+}
+
+fn table(s: &mut State) {
+    tracks(s);
+    s.table_only = true;
+    s.library.select_all();
+    s.prefs.columns.extend([
+        library::Column::AlbumArtist,
+        library::Column::Date,
+        library::Column::Genre,
+    ]);
+    settle(s);
+}
+
+fn rename(s: &mut State) {
+    tracks(s);
+    s.library.select_all();
+    s.batch.active = true;
+    s.batch.choose(batch::Mode::Rename);
+    settle(s);
+}
+
+fn edited(s: &mut State) {
+    tracks(s);
+    s.library.select_all();
+    let template = Template::parse("{track:02} - {title}").unwrap();
+    s.apply_group(&s.library.chosen(), |_, t, patch| {
+        patch.put(&t.tags, "ALBUM", vec!["Tidal Studies (Deluxe)".into()])?;
+        patch.rename(&t.path, template.render(t, &media::extension(&t.path))?)
+    })
+    .unwrap();
+}
+
+fn review(s: &mut State) {
+    edited(s);
+    let mut tx = rune::Tx::default();
+    s.show_review(&mut tx);
+    wait(|| {
+        s.poll_ops(&mut tx);
+        !s.ops.busy()
+    });
+    assert_eq!(s.ops.lines.len(), 10);
+}
+
+fn drafts(s: &mut State) {
+    edited(s);
+    let drafts = s
+        .editor
+        .history
+        .pending()
+        .iter()
+        .map(|(path, entry)| {
+            let display = std::path::Path::new("Tidal Studies").join(path.file_name().unwrap());
+            (display, entry.clone())
+        })
+        .collect();
+    s.editor.history = History::restore(drafts);
+    s.ops.page = Page::Drafts;
+    s.refresh_drafts();
+}
+
+fn convert(s: &mut State) {
+    tracks(s);
+    s.library.select_all();
+    s.ops.page = Page::Convert;
+    s.queue.group = Group::Selection;
+    s.queue.pattern = TextEdit::new("{albumartist}/{album}/{track:02} - {title}");
+}
+
+fn history(s: &mut State) {
+    empty(s);
+    s.ops.page = Page::History;
+}
+
+fn help(s: &mut State) {
+    empty(s);
+    s.ops.page = Page::Help;
+}

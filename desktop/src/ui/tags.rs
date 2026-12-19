@@ -17,11 +17,20 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
     } else {
         format!("tag-{}", f.key)
     };
-    let title = if f.mixed { "Mixed · unchanged" } else { "" };
+    let title = if !f.mixed {
+        ""
+    } else if inline || matches!(n, 4..=9 | 12 | 13) {
+        "Mixed"
+    } else {
+        "Mixed · unchanged"
+    };
     let mut input = field(&key, title, &f.text, p)
         .label(&f.label)
         .focusable(true)
         .on_edit_opt(move |s: &mut State| s.editor.fields.get_mut(n).map(|field| &mut field.text));
+    if f.mixed {
+        input = input.help("Different values. Leave blank to keep each track’s value.");
+    }
     if f.error.is_some() {
         input = input.border(1., p.accent);
     }

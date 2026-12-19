@@ -25,6 +25,7 @@ lint:
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
     node --check scripts/simulate.cjs
+    node --check scripts/ui-gallery.cjs
     node --check scripts/notices.cjs
     /usr/bin/plutil -lint scripts/Info.plist
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -74,3 +75,7 @@ simulate-replay model token: ensure-fixtures
 
 simulate-regressions: ensure-fixtures
     @node scripts/simulate.cjs --regressions
+
+ui-gallery: ensure-fixtures
+    cargo build --locked -p dubplate-desktop --features snapshots
+    @node scripts/ui-gallery.cjs
