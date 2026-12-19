@@ -11,3 +11,5 @@ pub mod save;
 pub mod tag;
 pub mod template;
 pub mod tools;
+
+pub mod convert;

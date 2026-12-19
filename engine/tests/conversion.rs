@@ -1,0 +1,114 @@
+use anyhow::{Context, Result};
+use dubplate_engine::{
+    art,
+    convert::{self, FORMATS, Format, Plan, Settings},
+    edit::Patch,
+    media,
+    save::Item,
+    tools::{self, Cancel},
+};
+use std::path::Path;
+fn item(root: &Path) -> Result<Item> {
+    let out = root.join("source.flac");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
+    let mut cmd = tools::command("ffmpeg");
+    tools::input(&mut cmd, &source)?;
+    cmd.args([
+        "-t",
+        "2",
+        "-map",
+        "0",
+        "-c:a",
+        "flac",
+        "-sample_fmt",
+        "s16",
+        "-c:v",
+        "copy",
+        "-disposition:v",
+        "attached_pic",
+        "-metadata",
+        "REPLAYGAIN_TRACK_GAIN=-5.0 dB",
+    ])
+    .arg(&out);
+    tools::output(&mut cmd, &Cancel::default(), 1024)?;
+    let track = media::read(&out, &Cancel::default())?;
+    let mut patch = Patch::default();
+    patch.put(&track.tags, "TITLE", vec!["Converted ∆".into()])?;
+    patch.put(&track.tags, "ARTIST", vec!["Artist".into(), "Other".into()])?;
+    Ok(Item { track, patch })
+}
+#[test]
+fn all_presets() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let item = item(root)?;
+    let cancel = Cancel::default();
+    let mut errors = vec![];
+    for &format in FORMATS {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.template = format!("exports/{format:?}/{{track:02}} - {{title}}");
+        let plan = Plan::build(vec![item.clone()], root, settings, &cancel)?;
+        let result = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {});
+        let path = match result {
+            Ok(path) => path,
+            Err(e) => {
+                errors.push(format!("{format:?}: {e:#}"));
+                continue;
+            }
+        };
+        let out =
+            media::read(&path, &cancel).with_context(|| format!("{format:?} could not reopen"))?;
+        if format.tags() {
+            assert_eq!(out.get("TITLE"), "Converted ∆", "{format:?}");
+            assert_eq!(out.tags["ARTIST"], ["Artist", "Other"]);
+            assert!(!out.tags.contains_key("REPLAYGAIN_TRACK_GAIN"));
+            assert_eq!(art::embedded(&path)?.len(), 1, "{format:?}");
+        }
+        assert!(convert::convert(&plan, &plan.tasks[0], &cancel, |_| {}).is_err());
+        item.track.stamp.check(&item.track.path)?;
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+    Ok(())
+}
+#[test]
+fn cancellation_and_resampling() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let item = item(root)?;
+    let token = Cancel::default();
+    let mut settings = Settings::default();
+    settings.switch(Format::Flac);
+    settings.quality = 24;
+    settings.rate = 96000;
+    settings.template = "new/{filename}".into();
+    let plan = Plan::build(vec![item.clone()], root, settings, &token)?;
+    let out = convert::convert(&plan, &plan.tasks[0], &token, |_| {})?;
+    let track = media::read(&out, &token)?;
+    assert_eq!((track.bits, track.rate), (24, 96000));
+    let mut opts = Settings::default();
+    opts.switch(Format::Wav);
+    opts.rate = 44100;
+    opts.quality = 16;
+    let down = Plan::build(
+        vec![Item {
+            track,
+            patch: Patch::default(),
+        }],
+        root,
+        opts,
+        &token,
+    )?;
+    let wav = convert::convert(&down, &down.tasks[0], &token, |_| {})?;
+    let probe = media::probe(&wav, &token)?;
+    assert_eq!((probe.depth(), probe.rate()), (16, 44100));
+    let opus = Plan::build(vec![item], root, Settings::default(), &token)?;
+    assert!(convert::convert(&opus, &opus.tasks[0], &token, |_| token.cancel()).is_err());
+    assert!(!opus.tasks[0].target.exists());
+    assert!(
+        std::fs::read_dir(root)?
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".dubplate-"))
+    );
+    Ok(())
+}
