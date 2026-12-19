@@ -22,10 +22,11 @@ lint:
     nixfmt --check flake.nix media-tools.nix media-notices.nix
     bash -n scripts/release.sh
     bash -n samples.sh
+    node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
     node --check scripts/notices.cjs
     /usr/bin/plutil -lint scripts/Info.plist
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 check: lint test build
 
