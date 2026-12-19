@@ -200,6 +200,7 @@ dependencies = [
  "rune",
  "serde",
  "serde_json",
+ "tear-host",
  "tempfile",
 ]
 
@@ -222,6 +223,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "tear-pbt",
  "tempfile",
  "unicode-normalization",
  "walkdir",
@@ -1452,6 +1454,55 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tear-host"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=943babb17c85230fad141a27c7b2ba7de0822684#943babb17c85230fad141a27c7b2ba7de0822684"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tear-protocol",
+]
+
+[[package]]
+name = "tear-pbt"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=943babb17c85230fad141a27c7b2ba7de0822684#943babb17c85230fad141a27c7b2ba7de0822684"
+dependencies = [
+ "serde_json",
+ "tear-pbt-core",
+ "tear-pbt-macros",
+]
+
+[[package]]
+name = "tear-pbt-core"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=943babb17c85230fad141a27c7b2ba7de0822684#943babb17c85230fad141a27c7b2ba7de0822684"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tear-pbt-macros"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=943babb17c85230fad141a27c7b2ba7de0822684#943babb17c85230fad141a27c7b2ba7de0822684"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "tear-protocol"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=943babb17c85230fad141a27c7b2ba7de0822684#943babb17c85230fad141a27c7b2ba7de0822684"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

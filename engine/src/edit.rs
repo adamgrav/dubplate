@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use regex::RegexBuilder;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -200,7 +200,7 @@ pub struct History {
     pending: Drafts,
     undo: VecDeque<Diff>,
     redo: Vec<Diff>,
-    merge: Option<String>,
+    merge: Option<(String, Vec<PathBuf>)>,
 }
 impl History {
     pub fn restore(drafts: Drafts) -> Self {
@@ -239,11 +239,17 @@ impl History {
         mut update: impl FnMut(usize, &Track, &mut Patch) -> Result<()>,
     ) -> Result<Vec<PathBuf>> {
         let mut changes = Vec::new();
+        // Keep the full selection. A keystroke can already match some
+        // tracks, so the set of rows that actually changed can vary.
+        let mut group = merge.map(|key| (key.to_owned(), Vec::new()));
         for (i, t) in tracks.into_iter().enumerate() {
             ensure!(
                 t.path.to_str().is_some(),
                 "Editing requires a Unicode file path"
             );
+            if let Some((_, paths)) = &mut group {
+                paths.push(t.path.clone());
+            }
             let mut patch = self.patch(t)?;
             update(i, t, &mut patch)?;
             let entry = (!patch.is_empty()).then_some(Entry {
@@ -254,7 +260,7 @@ impl History {
                 changes.push((t.path.clone(), entry));
             }
         }
-        Ok(self.apply(changes, merge))
+        Ok(self.apply(changes, group))
     }
     pub fn discard(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
         let diff = files
@@ -286,25 +292,29 @@ impl History {
             })
             .collect()
     }
-    fn apply(&mut self, mut diff: Diff, merge: Option<&str>) -> Vec<PathBuf> {
+    fn apply(&mut self, mut diff: Diff, merge: Option<(String, Vec<PathBuf>)>) -> Vec<PathBuf> {
         if diff.is_empty() {
             return vec![];
         }
         let paths = self.swap(&mut diff);
-        let same = merge.is_some()
-            && self.merge.as_deref() == merge
-            && self
-                .undo
-                .back()
-                .is_some_and(|prior| prior.iter().map(|v| &v.0).eq(paths.iter()));
-        if !same {
+        if merge.is_some() && self.merge == merge {
+            let prior = self.undo.back_mut().expect("active typing group");
+            let seen: HashSet<_> = prior.iter().map(|(path, _)| path).collect();
+            diff.retain(|(path, _)| !seen.contains(path));
+            prior.extend(diff);
+            prior.retain(|(path, before)| before.as_ref() != self.pending.get(path));
+            if prior.is_empty() {
+                self.undo.pop_back();
+                self.boundary();
+            }
+        } else {
             self.undo.push_back(diff);
             if self.undo.len() > 100 {
                 self.undo.pop_front();
             }
+            self.merge = merge;
         }
         self.redo.clear();
-        self.merge = merge.map(str::to_owned);
         paths
     }
     pub fn undo(&mut self) -> Vec<PathBuf> {
@@ -381,9 +391,11 @@ pub fn table_cell(tags: &Tags, key: &str) -> Result<String> {
     let Some(values) = tags.get(key) else {
         return Ok(String::new());
     };
+    validate(key, values)?;
     let cell = values.join("; ");
     ensure!(
-        !cell.contains(['\n', '\r', '\t'])
+        !cell.is_empty()
+            && !cell.contains(['\n', '\r', '\t'])
             && !cell.trim_start().starts_with(['=', '+', '-', '@', '"'])
             && field_values(key, &cell) == *values,
         "Cannot copy {key} as plain tabular text. Copy it from the inspector instead."

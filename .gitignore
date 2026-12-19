@@ -4,3 +4,4 @@
 /icons/App.iconset/
 *.log
 .DS_Store
+.tear-failures/
