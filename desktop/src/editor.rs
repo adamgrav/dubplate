@@ -1,0 +1,383 @@
+//! Selection-aware input bindings. One undo group per field edit or batch action.
+use crate::{
+    State,
+    jobs::{Job, Lane},
+    library::Library,
+    prefs,
+};
+use anyhow::{Context, Result, ensure};
+use dubplate_engine::{
+    drafts,
+    edit::{self, History, Patch},
+    media::{Tags, Track},
+    tools::Cancel,
+};
+use rune::{TextEdit, Tx};
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pub const BASIC: &[(&str, &str)] = &[
+    ("TITLE", "Title"),
+    ("ARTIST", "Artist"),
+    ("ALBUM", "Album"),
+    ("ALBUMARTIST", "Album artist"),
+    ("TRACKNUMBER", "Track"),
+    ("TRACKTOTAL", "Tracks"),
+    ("DISCNUMBER", "Disc"),
+    ("DISCTOTAL", "Discs"),
+    ("DATE", "Date"),
+    ("GENRE", "Genre"),
+    ("COMPOSER", "Composer"),
+    ("COMMENT", "Comment"),
+    ("COMPILATION", "Compilation"),
+    ("BPM", "BPM"),
+    ("ALBUMSORT", "Album sort"),
+    ("ALBUMARTISTSORT", "Album artist sort"),
+    ("TITLESORT", "Title sort"),
+    ("ARTISTSORT", "Artist sort"),
+    ("ISRC", "ISRC"),
+    ("LABEL", "Label"),
+    ("CATALOGNUMBER", "Catalog number"),
+    ("COPYRIGHT", "Copyright"),
+];
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Tags,
+    Raw,
+    Info,
+    Artwork,
+}
+
+pub struct Field {
+    pub key: String,
+    pub label: String,
+    pub text: TextEdit,
+    pub last: String,
+    pub mixed: bool,
+    pub error: Option<String>,
+    pub dirty: bool,
+}
+
+#[derive(Default)]
+pub struct Editor {
+    pub history: History,
+    pub fields: Vec<Field>,
+    pub tab: Tab,
+    pub inline: Option<String>,
+    pub custom_key: TextEdit,
+    pub custom_value: TextEdit,
+    pub open_more: bool,
+    pub conflicts: usize,
+    pub load_error: Option<String>,
+    bound: BTreeSet<usize>,
+    initial: Vec<Option<Tags>>,
+    autosave: Option<Job<Result<(), String>>>,
+    lock: Arc<Mutex<()>>,
+    modified: bool,
+}
+impl Editor {
+    pub fn load() -> Self {
+        let mut editor = Self::default();
+        if let Some(base) = prefs::data_dir() {
+            match drafts::load(&base) {
+                Ok(records) => editor.history = History::restore(records),
+                Err(e) => editor.load_error = Some(format!("Cannot open drafts: {e:#}")),
+            }
+        }
+        editor
+    }
+    pub fn save_on_close(&self) {
+        if !self.modified || self.load_error.is_some() {
+            return;
+        }
+        if let Some(job) = &self.autosave {
+            job.cancel.cancel();
+        }
+        if let Some(base) = prefs::data_dir() {
+            let _guard = self.lock.lock().expect("draft lock");
+            if let Err(e) = drafts::save(&base, self.history.pending(), &Cancel::default()) {
+                eprintln!("Could not store drafts: {e:#}");
+            }
+        }
+    }
+    pub fn field(&self, key: &str) -> Option<usize> {
+        self.fields.iter().position(|f| f.key == key)
+    }
+    pub fn bind(&mut self, lib: &Library, force: bool) {
+        if !force && self.bound == lib.selected && self.initial.len() == lib.selected.len() {
+            return;
+        }
+        self.bound = lib.selected.clone();
+        self.history.boundary();
+        self.fields.clear();
+        self.initial.clear();
+        self.conflicts = 0;
+        self.inline = None;
+        self.custom_key = TextEdit::new("");
+        self.custom_value = TextEdit::new("");
+        let rows: Vec<_> = self.bound.iter().map(|&i| &lib.rows[i]).collect();
+        if rows.is_empty() || rows.iter().any(|r| r.track.is_none()) {
+            return;
+        }
+        self.conflicts = rows.iter().filter(|r| r.conflict).count();
+        let mut keys: Vec<(String, String)> = BASIC
+            .iter()
+            .map(|(k, l)| (k.to_string(), l.to_string()))
+            .collect();
+        let mut extra = BTreeSet::new();
+        let mut edited = HashSet::new();
+        for row in &rows {
+            let original = row.track.as_ref().unwrap();
+            let patch = self
+                .history
+                .pending()
+                .get(&row.path)
+                .filter(|e| e.stamp == original.stamp);
+            self.initial.push(patch.map(|e| e.patch.fields.clone()));
+            if let Some(e) = patch {
+                edited.extend(e.patch.fields.keys().cloned());
+            }
+            extra.extend(original.tags.keys().cloned());
+        }
+        extra.extend(edited.iter().cloned());
+        for key in extra {
+            if !BASIC.iter().any(|(k, _)| *k == key) {
+                keys.push((key.clone(), key));
+            }
+        }
+        for (key, label) in keys {
+            let first = rows[0].shown().unwrap().tags.get(&key);
+            let mixed = rows
+                .iter()
+                .skip(1)
+                .any(|r| r.shown().unwrap().tags.get(&key) != first);
+            let value = if mixed {
+                String::new()
+            } else {
+                first.map(|v| v.join("; ")).unwrap_or_default()
+            };
+            self.fields.push(Field {
+                dirty: edited.contains(&key),
+                key,
+                label,
+                text: TextEdit::new(&value),
+                mixed,
+                last: value,
+                error: None,
+            });
+        }
+    }
+}
+
+impl State {
+    fn schedule_drafts(&mut self) {
+        if self.ephemeral || self.editor.load_error.is_some() {
+            return;
+        }
+        let Some(base) = prefs::data_dir() else {
+            return;
+        };
+        let lock = self.editor.lock.clone();
+        let snapshot = self.editor.history.pending().clone();
+        self.editor.modified = true;
+        self.editor.autosave = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
+            std::thread::sleep(std::time::Duration::from_millis(140));
+            let _guard = lock.lock().expect("draft lock");
+            if !out.cancel.cancelled() {
+                out.send(drafts::save(&base, &snapshot, &out.cancel).map_err(|e| format!("{e:#}")));
+            }
+        }));
+    }
+    pub fn sync_paths(&mut self, paths: Vec<PathBuf>, rebind: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        for path in paths {
+            if let Some(&i) = self.library.index.get(&path) {
+                self.library.rows[i].sync(&self.editor.history);
+            }
+        }
+        if rebind {
+            self.editor.bind(&self.library, true);
+        }
+        self.schedule_drafts();
+    }
+    pub fn history(&mut self, redo: bool, tx: &mut Tx) {
+        let paths = if redo {
+            self.editor.history.redo()
+        } else {
+            self.editor.history.undo()
+        };
+        self.sync_paths(paths, true);
+        tx.blur();
+        tx.instant();
+    }
+    pub fn discard(&mut self, tx: &mut Tx) {
+        let paths = self.editor.history.discard(
+            self.library
+                .selected
+                .iter()
+                .map(|&i| self.library.rows[i].path.clone()),
+        );
+        self.sync_paths(paths, true);
+        tx.blur();
+        tx.instant();
+    }
+    pub fn apply_group(
+        &mut self,
+        ids: &[usize],
+        change: impl FnMut(usize, &Track, &mut Patch) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(!ids.is_empty(), "Choose tracks to edit");
+        let tracks = ids
+            .iter()
+            .map(|&i| {
+                self.library.rows[i]
+                    .track
+                    .as_ref()
+                    .context("Wait for all tags to load")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let paths = self.editor.history.edit(tracks, None, change)?;
+        self.sync_paths(paths, true);
+        Ok(())
+    }
+    pub fn set_field(&mut self, key: &str, values: Vec<String>) {
+        let ids = self.library.selected.iter().copied().collect::<Vec<_>>();
+        if let Err(e) = self.apply_group(&ids, |_, t, p| p.put(&t.tags, key, values.clone())) {
+            self.status = e.to_string();
+        }
+    }
+    pub fn add_custom(&mut self) {
+        let key = self.editor.custom_key.text.trim().to_ascii_uppercase();
+        let values = edit::split(&self.editor.custom_value.text);
+        if key.is_empty() || values.is_empty() {
+            self.status = "Enter a field name and value".into();
+            return;
+        }
+        self.set_field(&key, values);
+    }
+    fn update_input(&mut self, index: usize) {
+        let e = &mut self.editor;
+        let f = &mut e.fields[index];
+        f.last = f.text.text.clone();
+        let key = &f.key;
+        let values = if matches!(
+            key.as_str(),
+            "ARTIST"
+                | "ALBUMARTIST"
+                | "COMPOSER"
+                | "GENRE"
+                | "PERFORMER"
+                | "ARTISTS"
+                | "ALBUMARTISTS"
+        ) {
+            edit::split(&f.last)
+        } else if f.last.is_empty() {
+            vec![]
+        } else {
+            vec![f.last.clone()]
+        };
+        let tracks = e
+            .bound
+            .iter()
+            .filter_map(|&i| self.library.rows[i].track.as_ref());
+        let result = e.history.edit(tracks, Some(key), |n, t, p| {
+            if f.mixed && values.is_empty() {
+                match e.initial[n].as_ref().and_then(|tags| tags.get(key)) {
+                    Some(v) => {
+                        p.fields.insert(key.clone(), v.clone());
+                    }
+                    None => {
+                        p.fields.remove(key);
+                    }
+                }
+                Ok(())
+            } else {
+                p.put(&t.tags, key, values.clone())
+            }
+        });
+        match result {
+            Ok(paths) => {
+                f.error = None;
+                f.dirty = e.bound.iter().any(|&i| {
+                    e.history
+                        .pending()
+                        .get(&self.library.rows[i].path)
+                        .is_some_and(|entry| entry.patch.fields.contains_key(key))
+                });
+                self.sync_paths(paths, false);
+            }
+            Err(error) => f.error = Some(error.to_string()),
+        }
+    }
+    pub fn poll_edits(&mut self) -> bool {
+        let mut changed = false;
+        for result in Job::drain(&mut self.editor.autosave, 10) {
+            if let Err(error) = result {
+                self.status = format!("Draft not saved: {error}");
+                changed = true;
+            }
+        }
+        for i in 0..self.editor.fields.len() {
+            let field = &self.editor.fields[i];
+            if field.last != field.text.text {
+                self.update_input(i);
+                changed = true;
+            }
+        }
+        changed
+    }
+    pub fn inline(&mut self, i: usize, key: &str, tx: &mut Tx) {
+        self.library.select(i, false, false);
+        self.refresh();
+        if self.editor.field(key).is_some() {
+            self.editor.inline = Some(key.to_string());
+            tx.focus_when_shown("inline", true);
+            tx.select_all_text("inline");
+            tx.instant();
+        }
+    }
+    pub fn next_inline(&mut self, tx: &mut Tx) {
+        self.poll_edits();
+        if self.editor.fields.iter().any(|f| f.error.is_some()) {
+            return;
+        }
+        let field = self.editor.inline.take();
+        let old = self.library.active;
+        self.step(1, false, tx);
+        if old != self.library.active && field.is_some() {
+            self.editor.inline = field;
+            tx.focus_when_shown("inline", true);
+            tx.select_all_text("inline");
+        } else {
+            tx.blur();
+        }
+    }
+    pub fn paste_table(&mut self, tsv: &str) {
+        let keys = self
+            .prefs
+            .columns
+            .iter()
+            .filter_map(|k| k.tag().map(str::to_string))
+            .collect::<Vec<_>>();
+        let count = tsv.lines().next().unwrap_or("").split('\t').count();
+        let ids = self.library.chosen();
+        let result =
+            edit::table(tsv, &keys[..count.min(keys.len())], ids.len()).and_then(|values| {
+                self.apply_group(&ids, |n, t, p| {
+                    for (k, v) in &values[n] {
+                        p.put(&t.tags, k, v.clone())?;
+                    }
+                    Ok(())
+                })
+            });
+        self.status = match result {
+            Ok(()) => format!("Pasted {} rows", ids.len()),
+            Err(e) => e.to_string(),
+        };
+    }
+}

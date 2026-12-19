@@ -11,6 +11,7 @@ use std::borrow::Cow;
 pub const ROW_HEIGHT: f32 = 32.;
 mod chart;
 mod icons;
+mod tags;
 use icons::*;
 
 #[derive(Clone, Copy)]
@@ -462,8 +463,18 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     .fill(bg)
                     .hover(if selected { bg } else { p.hover })
                     .help(item.path.display().to_string())
-                    .label(item.name())
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx));
+                    .label(item.name());
+                if !active || s.editor.inline.is_none() {
+                    r = r.on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx));
+                }
+                if item.edited.is_some() || item.conflict {
+                    r = r.child(
+                        el().size(6., 6.)
+                            .radius(3.)
+                            .absolute(8., 13.)
+                            .fill(p.accent),
+                    );
+                }
                 if active {
                     r = r.child(
                         el().w(3.)
@@ -491,7 +502,27 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                         ink,
                     )
                     .pr(6.);
-                    r = r.child(cell(text, col, col == elastic));
+                    let node = if let Some(tag) = col.tag() {
+                        if active
+                            && s.editor.inline.as_deref() == Some(tag)
+                            && let Some(index) = s.editor.field(tag)
+                        {
+                            tags::input(s, p, index, true)
+                        } else {
+                            row()
+                                .h_full()
+                                .items_center()
+                                .key(format!("cell-{i}-{tag}"))
+                                .on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx))
+                                .on_double_press(move |s: &mut State, tx: &mut Tx| {
+                                    s.inline(i, tag, tx)
+                                })
+                                .child(text.w_full())
+                        }
+                    } else {
+                        text
+                    };
+                    r = r.child(cell(node, col, col == elastic));
                 }
                 r
             },
@@ -527,7 +558,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
         .child(line(p))
         .child(content)
 }
-fn inspector(s: &State, p: Palette, width: f32) -> El {
+fn info(s: &State, p: Palette) -> El {
     let mut body = col().w_full().padding(16.).gap(12.).child(
         row()
             .w_full()
@@ -598,13 +629,7 @@ fn inspector(s: &State, p: Palette, width: f32) -> El {
     } else {
         body = body.child(label("Select a track", 13., 480., p.muted));
     }
-    col()
-        .key("inspector")
-        .w(width)
-        .h_full()
-        .fill(p.panel)
-        .scroll(ScrollSpec::default())
-        .child(body)
+    body
 }
 
 fn splitter(p: Palette, left: bool) -> El {
@@ -664,6 +689,10 @@ fn status(s: &State, p: Palette) -> El {
             600.,
             p.ink,
         ));
+    }
+    let pending = s.editor.history.pending().len();
+    if pending > 0 {
+        bar = bar.child(label(format!("{pending} drafts"), 11.5, 650., p.accent));
     }
     if l.failed > 0 {
         bar = bar.child(label(format!("{} skipped", l.failed), 11.5, 600., p.accent));
@@ -756,7 +785,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     body = body.child(center);
     if right > 0. {
-        body = body.child(splitter(p, false)).child(inspector(s, p, right));
+        body = body
+            .child(splitter(p, false))
+            .child(tags::view(s, p, right));
     }
     col()
         .key("window")
@@ -768,6 +799,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(body)
         .child(line(p))
         .child(status(s, p))
+        .on_paste(|s: &mut State, tsv, tx| {
+            s.paste_table(tsv);
+            tx.instant();
+        })
         .on_drop_hover_within(|s: &mut State, over, _| s.drag_over = over)
         .on_drop_files(|s: &mut State, files, tx| s.open(files.to_vec(), false, tx))
 }

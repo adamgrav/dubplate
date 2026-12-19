@@ -14,6 +14,12 @@ pub enum Column {
     Title,
     Artist,
     Album,
+    AlbumArtist,
+    Disc,
+    Genre,
+    Date,
+    Composer,
+    Comment,
     Format,
     Rate,
     Bits,
@@ -27,6 +33,12 @@ pub const COLUMNS: &[Column] = &[
     Column::Title,
     Column::Artist,
     Column::Album,
+    Column::AlbumArtist,
+    Column::Disc,
+    Column::Genre,
+    Column::Date,
+    Column::Composer,
+    Column::Comment,
     Column::Format,
     Column::Rate,
     Column::Bits,
@@ -35,12 +47,33 @@ pub const COLUMNS: &[Column] = &[
     Column::Size,
 ];
 impl Column {
+    pub fn tag(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Number => "TRACKNUMBER",
+            Self::Disc => "DISCNUMBER",
+            Self::Title => "TITLE",
+            Self::Artist => "ARTIST",
+            Self::Album => "ALBUM",
+            Self::AlbumArtist => "ALBUMARTIST",
+            Self::Genre => "GENRE",
+            Self::Date => "DATE",
+            Self::Composer => "COMPOSER",
+            Self::Comment => "COMMENT",
+            _ => return None,
+        })
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Number => "#",
             Self::Title => "Title",
             Self::Artist => "Artist",
             Self::Album => "Album",
+            Self::AlbumArtist => "Album artist",
+            Self::Disc => "Disc",
+            Self::Genre => "Genre",
+            Self::Date => "Date",
+            Self::Composer => "Composer",
+            Self::Comment => "Comment",
             Self::Format => "Codec",
             Self::Rate => "Rate",
             Self::Bits => "Depth",
@@ -52,7 +85,8 @@ impl Column {
     }
     pub fn width(self) -> f32 {
         match self {
-            Self::Number => 38.,
+            Self::Number | Self::Disc => 38.,
+            Self::Date => 78.,
             Self::Format => 68.,
             Self::Bits => 58.,
             Self::Rate | Self::Size | Self::Bitrate => 78.,
@@ -84,8 +118,26 @@ pub struct Row {
     pub path: PathBuf,
     pub track: Option<Track>,
     pub error: Option<String>,
+    pub edited: Option<Track>,
+    pub conflict: bool,
 }
 impl Row {
+    pub fn shown(&self) -> Option<&Track> {
+        self.edited.as_ref().or(self.track.as_ref())
+    }
+    pub fn sync(&mut self, history: &dubplate_engine::edit::History) {
+        self.conflict = false;
+        self.edited = None;
+        if let Some(t) = &self.track
+            && let Some(entry) = history.pending().get(&self.path)
+        {
+            if entry.stamp == t.stamp {
+                self.edited = Some(entry.patch.preview(t));
+            } else {
+                self.conflict = true;
+            }
+        }
+    }
     pub fn name(&self) -> String {
         self.path
             .file_name()
@@ -94,7 +146,7 @@ impl Row {
             .into_owned()
     }
     pub fn cell(&self, col: Column) -> String {
-        let Some(t) = &self.track else {
+        let Some(t) = self.shown() else {
             return match col {
                 Column::File | Column::Title => self.name(),
                 Column::Format if self.error.is_some() => "Error".to_owned(),
@@ -108,6 +160,16 @@ impl Row {
                 .tags
                 .get("ARTIST")
                 .map(|v| v.join(" · "))
+                .unwrap_or_default(),
+            Column::AlbumArtist
+            | Column::Disc
+            | Column::Genre
+            | Column::Date
+            | Column::Composer
+            | Column::Comment => t
+                .tags
+                .get(col.tag().unwrap())
+                .map(|vs| vs.join(" · "))
                 .unwrap_or_default(),
             Column::Album => t.get("ALBUM").into(),
             Column::Format => t.codec.clone(),
@@ -175,6 +237,7 @@ fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
 
 #[derive(Default)]
 pub struct Library {
+    pub index: std::collections::HashMap<PathBuf, usize>,
     pub rows: Vec<Row>,
     pub order: Vec<usize>,
     pub active: Option<usize>,
@@ -204,7 +267,10 @@ impl Library {
     }
     pub fn push(&mut self, path: PathBuf) {
         let i = self.rows.len();
+        self.index.insert(path.clone(), i);
         self.rows.push(Row {
+            edited: None,
+            conflict: false,
             path,
             track: None,
             error: None,
@@ -241,7 +307,7 @@ impl Library {
         self.active.and_then(|i| self.rows.get(i))
     }
     pub fn track(&self) -> Option<&Track> {
-        self.current()?.track.as_ref()
+        self.current()?.shown()
     }
     pub fn select(&mut self, i: usize, range: bool, toggle: bool) {
         if i >= self.rows.len() {
@@ -267,6 +333,13 @@ impl Library {
             self.active = Some(i);
             self.selected.insert(i);
         }
+    }
+    pub fn chosen(&self) -> Vec<usize> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|i| self.selected.contains(i))
+            .collect()
     }
     pub fn select_all(&mut self) {
         self.selected = self.order.iter().copied().collect();
@@ -307,15 +380,24 @@ impl Library {
             let rows = &self.rows;
             if matches!(
                 col,
-                Column::File | Column::Title | Column::Artist | Column::Album | Column::Format
+                Column::File
+                    | Column::Title
+                    | Column::Artist
+                    | Column::Album
+                    | Column::Format
+                    | Column::AlbumArtist
+                    | Column::Genre
+                    | Column::Date
+                    | Column::Composer
+                    | Column::Comment
             ) {
                 self.order
                     .sort_by_cached_key(|&i| rows[i].cell(col).to_lowercase());
             } else {
                 self.order.sort_by_key(|&i| {
-                    rows[i].track.as_ref().map(|t| match col {
-                        Column::Number => t
-                            .get("TRACKNUMBER")
+                    rows[i].shown().map(|t| match col {
+                        Column::Number | Column::Disc => t
+                            .get(col.tag().unwrap())
                             .split('/')
                             .next()
                             .unwrap_or_default()

@@ -1,5 +1,6 @@
 //! Dubplate native desktop.
 #![forbid(unsafe_code)]
+mod editor;
 mod inspect;
 mod jobs;
 mod library;
@@ -20,6 +21,7 @@ use std::path::PathBuf;
 
 pub struct State {
     pub library: Library,
+    pub editor: editor::Editor,
     pub prefs: Settings,
     pub inspect: Inspect,
     pub scope: Scope,
@@ -37,6 +39,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            editor: editor::Editor::default(),
             prefs: Settings::default(),
             inspect: Inspect::default(),
             scope: Scope::default(),
@@ -55,6 +58,7 @@ impl State {
     fn boot() -> Self {
         Self {
             prefs: Settings::load(),
+            editor: editor::Editor::load(),
             ephemeral: false,
             ..Self::default()
         }
@@ -84,6 +88,7 @@ impl State {
                 self.prefs.remember(folder.into());
             }
         }
+        self.editor.bind(&Library::default(), true);
         self.library
             .open(paths, self.prefs.recursive, demo, &self.wake);
         tx.scroll_to_instant("viewport", 0., 0.);
@@ -118,6 +123,7 @@ impl State {
         self.align();
     }
     fn refresh(&mut self) {
+        self.editor.bind(&self.library, false);
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
             if self.scope.reference.is_none() {
                 self.scope.range = None;
@@ -133,6 +139,7 @@ impl State {
         }
     }
     fn select(&mut self, i: usize, tx: &mut Tx) {
+        self.editor.inline = None;
         self.library.select(i, tx.mods().shift, tx.mods().cmd);
         self.refresh();
         tx.instant();
@@ -168,7 +175,16 @@ impl State {
             Key::Right if self.scope.range.is_some() => self.pan(1.),
             Key::Command('o') => self.choose(tx),
             Key::Command('f') => tx.focus("search", true),
-            Key::Command('a') => self.library.select_all(),
+            Key::Command('a') => {
+                self.library.select_all();
+                self.refresh();
+            }
+            Key::Command('z') => self.history(ev.mods.shift, tx),
+            Key::Enter | Key::Function(2) if self.editor.inline.is_none() => {
+                if let Some(i) = self.library.active {
+                    self.inline(i, "TITLE", tx);
+                }
+            }
             Key::Command('1') => {
                 self.chart_only = false;
                 self.table_only = false;
@@ -186,7 +202,9 @@ impl State {
             Key::Home => self.step(isize::MIN, ev.mods.shift, tx),
             Key::End => self.step(isize::MAX, ev.mods.shift, tx),
             Key::Escape => {
-                if !self.library.query.is_empty() {
+                if self.editor.inline.take().is_some() {
+                    tx.blur();
+                } else if !self.library.query.is_empty() {
                     self.search = TextEdit::new("");
                 } else {
                     self.cancel()
@@ -211,6 +229,7 @@ impl State {
                     Found::Tracks(batch) => {
                         for (index, track) in batch {
                             self.library.loaded(index, track);
+                            self.library.rows[index].sync(&self.editor.history);
                         }
                     }
                     Found::Error(message) => {
@@ -235,6 +254,7 @@ impl State {
         if changed {
             self.refresh();
         }
+        changed |= self.poll_edits();
         changed |= self.poll_scope();
         if changed {
             tx.instant();
@@ -276,9 +296,13 @@ fn app() -> App<State> {
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_close_request(|s, _| {
             s.persist();
+            s.editor.save_on_close();
             rune::CloseResponse::Close
         })
-        .on_quit(|s, _| s.persist());
+        .on_quit(|s, _| {
+            s.persist();
+            s.editor.save_on_close();
+        });
     let handle = app.handle();
     app.on_ready(move |_| {
         handle.update(|s, tx| {

@@ -137,3 +137,82 @@ fn compare_zoom_axis_and_export() {
     wait(&mut rt, |s| !s.scope.busy());
     assert!(path.exists(), "{}", rt.state.status);
 }
+
+#[test]
+fn edit_mixed_artist_and_keyboard_undo() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.selected.len(), 5);
+    assert!(rt.state.editor.fields[0].mixed);
+    rt.click("tag-ALBUMARTIST");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("Various Artists".into())));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.editor.history.pending().len(), 5);
+    for row in &rt.state.library.rows {
+        let t = row.shown().unwrap();
+        assert_eq!(t.get("ALBUMARTIST"), "Various Artists");
+        assert_eq!(t.get("ARTIST"), "North Pier");
+        assert_eq!(t.title(), row.track.as_ref().unwrap().title());
+    }
+    rt.click("undo");
+    rt.frame(DT);
+    assert!(rt.state.editor.history.pending().is_empty());
+    rt.click("redo");
+    rt.frame(DT);
+    assert_eq!(rt.state.editor.history.pending().len(), 5);
+    rt.click("track-1");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Function(2)));
+    rt.frame(DT);
+    assert!(rt.find("inline").is_some());
+
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.selected.len(), 1);
+    assert!(rt.state.editor.fields[0].text.focused);
+    rt.click("inline");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("Reprise".into())));
+    rt.frame(DT);
+    rt.frame(DT);
+
+    assert_eq!(rt.state.library.track().unwrap().title(), "Reprise");
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.active, Some(2));
+}
+
+#[test]
+fn spreadsheet_paste_and_validation() {
+    let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods::SHIFT,
+    });
+    rt.frame(DT);
+    rt.paste("1\tMissing row");
+    rt.frame(DT);
+    assert!(rt.state.editor.history.pending().is_empty());
+    rt.paste("17\tCoda\tGuest; North Pier\n18\t\t-");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.rows[0].shown().unwrap().tags["ARTIST"],
+        ["Guest", "North Pier"]
+    );
+    let second = rt.state.library.rows[1].shown().unwrap();
+    assert_eq!(second.title(), "Breakwater (12 kHz)");
+    assert!(second.get("ARTIST").is_empty());
+    rt.click("tag-DATE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("2026-02-29".into())));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.state.editor.fields[8].error.is_some());
+    assert_eq!(rt.state.library.track().unwrap().get("DATE"), "2026");
+}
