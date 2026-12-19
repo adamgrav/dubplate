@@ -19,10 +19,11 @@ test: ensure-fixtures
 lint:
     cargo fmt --all --check
     rustfmt --edition 2024 --check fixtures/*.rs
-    nixfmt --check flake.nix media-tools.nix
+    nixfmt --check flake.nix media-tools.nix media-notices.nix
     bash -n scripts/release.sh
     bash -n samples.sh
     node --check scripts/bundle.cjs
+    node --check scripts/notices.cjs
     /usr/bin/plutil -lint scripts/Info.plist
     cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -35,7 +36,7 @@ release: ensure-fixtures
     bash scripts/release.sh
 
 bundle: release
-    node scripts/bundle.cjs "$(nix build --no-link --print-out-paths .#media-tools)"
+    node scripts/bundle.cjs "$(nix build --no-link --print-out-paths .#media-tools)" "$(nix build --no-link --print-out-paths .#media-notices)"
 
 self-check: ensure-fixtures
     cargo run --locked -p dubplate-desktop -- --self-check

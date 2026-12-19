@@ -6,8 +6,8 @@ const { execFileSync: exec } = require("node:child_process");
 const { join, basename } = path;
 process.chdir(join(__dirname, ".."));
 const output = path.resolve("target/Dubplate.app");
-const media = process.argv[2];
-if (!media || !path.isAbsolute(media)) throw Error("Run just bundle");
+const [media, codecs] = process.argv.slice(2);
+if (![media, codecs].every(dir => dir && path.isAbsolute(dir))) throw Error("Run just bundle");
 const stage = fs.mkdtempSync(path.resolve("target/bundle-"));
 const app = join(stage, "Dubplate.app");
 const contents = join(app, "Contents");
@@ -54,6 +54,7 @@ function relocate(src, dest, lib = false) {
       throw Error("Unexpected dependency " + dep);
     }
   }
+  if (tool("lipo", "-archs", dest).trim() !== "arm64") throw Error("Unexpected architecture " + dest);
   const min = tool("otool", "-l", dest).match(/\bminos ([0-9.]+)/);
   if (!min || parseFloat(min[1]) > 14) throw Error("Unsupported deployment target for " + dest);
   sign(dest);
@@ -84,9 +85,7 @@ try {
   for (const f of ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"]) {
     fs.copyFileSync(join("samples", f), join(resources, "samples", f));
   }
-  for (const f of ["COPYING.LGPLv2.1", "LICENSE.md"]) {
-    fs.copyFileSync(join(media, "share/dubplate", f), join(resources, "Notices", "FFmpeg-" + f));
-  }
+  require("./notices.cjs")(join(resources, "Notices"), media, codecs);
   relocate("target/release/dubplate-desktop", binary);
   for (const f of ["ffmpeg", "ffprobe"]) {
     relocate(join(media, "bin", f), join(contents, "Helpers", f));
