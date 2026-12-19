@@ -238,8 +238,13 @@ fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
     }
 }
 
+pub struct Selection {
+    active: Option<PathBuf>,
+    paths: BTreeSet<PathBuf>,
+}
 #[derive(Default)]
 pub struct Library {
+    pub restore: Option<Selection>,
     pub index: std::collections::HashMap<PathBuf, usize>,
     pub rows: Vec<Row>,
     pub order: Vec<usize>,
@@ -271,6 +276,36 @@ impl Library {
             ..Self::default()
         };
     }
+    pub fn selection(&self) -> Selection {
+        Selection {
+            active: self.current().map(|r| r.path.clone()),
+            paths: self
+                .selected
+                .iter()
+                .map(|&i| self.rows[i].path.clone())
+                .collect(),
+        }
+    }
+    pub fn finish_reload(&mut self) -> Option<usize> {
+        let selection = self.restore.take()?;
+        let mut ids = BTreeSet::new();
+        for &i in &self.order {
+            if selection.paths.contains(&self.rows[i].path) {
+                ids.insert(i);
+            }
+        }
+        let active = selection
+            .active
+            .and_then(|path| self.index.get(&path).copied())
+            .filter(|i| ids.contains(i))
+            .or_else(|| self.order.iter().copied().find(|i| ids.contains(i)))
+            .or_else(|| self.order.first().copied());
+        self.active = active;
+        self.anchor = active;
+        self.selected = ids;
+        self.selected.insert(active?);
+        self.order.iter().position(|&i| Some(i) == active)
+    }
     pub fn push(&mut self, path: PathBuf) {
         let i = self.rows.len();
         self.index.insert(path.clone(), i);
@@ -290,7 +325,7 @@ impl Library {
             return;
         }
         self.order.push(i);
-        if self.active.is_none() {
+        if self.active.is_none() && self.restore.is_none() {
             self.select(i, false, false);
         }
     }
@@ -339,6 +374,7 @@ impl Library {
         if i >= self.rows.len() {
             return;
         }
+        self.restore = None;
         if !toggle {
             self.selected.clear();
         }
@@ -370,6 +406,7 @@ impl Library {
             .collect()
     }
     pub fn select_all(&mut self) {
+        self.restore = None;
         self.selected = self.order.iter().copied().collect();
         if self.active.is_none() {
             self.active = self.order.first().copied();

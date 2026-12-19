@@ -93,6 +93,7 @@ impl State {
         if paths.is_empty() || self.ops.writing {
             return;
         }
+        self.poll_edits();
         self.transport = Default::default();
         self.exit_review(tx);
         self.queue.auto_compare = false;
@@ -119,6 +120,19 @@ impl State {
             .open(paths, self.prefs.recursive, demo, &self.wake);
         tx.scroll_to_instant("viewport", 0., 0.);
         tx.instant();
+    }
+    fn reload(&mut self, tx: &mut Tx) {
+        if self.ops.writing || self.library.roots.is_empty() {
+            return;
+        }
+        let selection = self.library.selection();
+        let query = self.search.text.clone();
+        let sort = self.library.sort;
+        self.open(self.library.roots.clone(), self.library.demo, tx);
+        self.library.restore = Some(selection);
+        self.library.sort = sort;
+        self.library.query = query.clone();
+        self.search = TextEdit::new(&query);
     }
     fn choose(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
@@ -190,6 +204,7 @@ impl State {
         self.library.priority = None;
         if self.library.scan.take().is_some() {
             self.library.cancelled = true;
+            self.library.finish_reload();
             self.status = "Scan cancelled. Reopen to finish reading tags.".into();
         }
         self.scope.cancel();
@@ -230,6 +245,7 @@ impl State {
             Key::Escape if self.batch.active => self.batch_open(tx),
             Key::Command('o') if ev.mods.shift => self.reopen(tx),
             Key::Command('o') => self.choose(tx),
+            Key::Command('r') => self.reload(tx),
             Key::Command('f') => tx.focus("search", true),
             Key::Command('a') => {
                 self.library.select_all();
@@ -319,9 +335,15 @@ impl State {
             {
                 self.library.rebuild();
             }
+            if self.library.scan.is_none()
+                && let Some(n) = self.library.finish_reload()
+            {
+                tx.scroll_to_instant("viewport", 0., n.saturating_sub(1) as f32 * ui::ROW_HEIGHT);
+            }
             changed = true;
         }
         if self.search.text != self.library.query {
+            self.library.restore = None;
             self.library.query = self.search.text.clone();
             self.library.rebuild();
             tx.scroll_to_instant("viewport", 0., 0.);
@@ -369,6 +391,7 @@ fn app() -> App<State> {
             "mod+o",
             State::choose,
         ))
+        .menu_item(menu("Reload Files", "reload", "mod+r", State::reload))
         .menu_item(menu(
             "Reopen Last Folder",
             "reopen",

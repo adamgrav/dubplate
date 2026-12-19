@@ -667,6 +667,11 @@ impl State {
                 self.editor.history.saved(&item.old);
                 changed.push(item.old.clone());
             }
+            for root in &mut self.library.roots {
+                if *root == item.old {
+                    root.clone_from(&item.path);
+                }
+            }
             if let Some(i) = self
                 .library
                 .index

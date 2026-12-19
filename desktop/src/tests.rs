@@ -838,3 +838,41 @@ fn mac_window_buttons_have_room_on_every_page() {
         }
     }
 }
+
+#[test]
+fn reload_keeps_filter_order_selection_and_marks_external_edits() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime((1200., 760.), Env::new(false, 1.));
+    rt.frame(DT);
+    for f in ["01.flac", "02.flac", "03.m4a"] {
+        std::fs::copy(library::samples().join(f), d.path().join(f)).unwrap();
+    }
+    rt.drop_files(vec![d.path().into()], Some((400., 300.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 3 && s.library.scan.is_none()
+    });
+    rt.state.search = TextEdit::new("Breakwater");
+    rt.frame(DT);
+    rt.click("sort-Title");
+    rt.frame(DT);
+    rt.click("track-1");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.selected.len(), 2);
+    rt.state
+        .set_field("ALBUMARTIST", vec!["Staged ensemble".into()]);
+    let before = rt.state.library.current().unwrap().path.clone();
+    std::fs::copy(library::samples().join("02.flac"), d.path().join("02.flac")).unwrap();
+    std::fs::copy(library::samples().join("04.mp3"), d.path().join("04.mp3")).unwrap();
+    rt.key(KeyEvent::from(Key::Command('r')));
+    wait(&mut rt, |s| {
+        s.library.loaded == 4 && s.library.scan.is_none()
+    });
+    assert_eq!(rt.state.library.sort, Some((library::Column::Title, false)));
+    assert_eq!(rt.state.library.current().unwrap().path, before);
+    assert_eq!(rt.state.library.query, "Breakwater");
+    assert_eq!(rt.state.library.selected.len(), 2);
+    assert_eq!(rt.state.editor.conflicts, 1);
+    assert_eq!(rt.state.editor.history.pending().len(), 2);
+}
