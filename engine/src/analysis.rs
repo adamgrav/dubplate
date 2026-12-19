@@ -112,7 +112,13 @@ struct Accumulator {
     // The overlap is interleaved by channel and starts with half a window of silence.
     buffer: Vec<f32>,
     filled: usize,
-    bins: Vec<f32>,
+    // FFT centers arrive in time order. Only the current time column can
+    // receive later maxima. Keep those powers at full precision and encode
+    // finished columns directly into the display's compact representation.
+    powers: Vec<f32>,
+    column_start: usize,
+    column_end: usize,
+    bins: Vec<u8>,
     wave: Vec<f32>,
     peak: f32,
     hits: u64,
@@ -166,7 +172,10 @@ impl Accumulator {
             data: vec![Complex32::default(); n],
             buffer: vec![0.; n * channels],
             filled: n / 2,
-            bins: vec![0.; COLUMNS * (n / 2)],
+            powers: vec![0.; n / 2],
+            column_start: 0,
+            column_end: 0,
+            bins: vec![0; COLUMNS * (n / 2)],
             wave: vec![0.; COLUMNS],
             peak: 0.,
             hits: 0,
@@ -232,6 +241,12 @@ impl Accumulator {
         } else {
             self.column(center + n / 2).max(x + 1)
         };
+        if x != self.column_start {
+            self.encode_column();
+            self.powers.fill(0.);
+            self.column_start = x;
+        }
+        self.column_end = end;
         let channels = if self.request.channel == Channel::Max {
             self.channels
         } else {
@@ -251,8 +266,8 @@ impl Accumulator {
             }
             self.fft
                 .process_with_scratch(&mut self.data, &mut self.scratch);
-            let col = &mut self.bins[x * rows..(x + 1) * rows];
-            for (i, v) in self.data[..n / 2].iter().enumerate() {
+            let col = &mut self.powers;
+            for (i, v) in self.data[..rows].iter().enumerate() {
                 let power = v.norm_sqr();
                 self.total += power as f64;
                 if i * self.rate as usize >= 16000 * n {
@@ -261,23 +276,31 @@ impl Accumulator {
                 col[i] = col[i].max(if i == 0 { power * 0.25 } else { power });
             }
         }
-        for j in x + 1..end {
-            self.bins.copy_within(x * rows..(x + 1) * rows, j * rows);
+    }
+    fn encode_column(&mut self) {
+        let start = self.column_start;
+        if self.column_end <= start {
+            return;
+        }
+        let rows = self.powers.len();
+        let scale = (self.request.fft as f32 / 4.).powi(2);
+        let column = &mut self.bins[start * rows..(start + 1) * rows];
+        for (byte, &power) in column.iter_mut().zip(&self.powers) {
+            *byte = if power <= 0. {
+                0
+            } else {
+                ((10. * (power / scale).log10() + 150.) / 0.625).round() as u8
+            };
+        }
+        for j in start + 1..self.column_end {
+            self.bins
+                .copy_within(start * rows..(start + 1) * rows, j * rows);
         }
     }
-    fn snapshot(&self, complete: bool) -> Spectrum {
-        let scale = (self.request.fft as f32 / 4.).powi(2);
-        let bins = self
-            .bins
-            .iter()
-            .map(|&power| {
-                if power <= 0. {
-                    0
-                } else {
-                    ((10. * (power / scale).log10() + 150.) / 0.625).round() as u8
-                }
-            })
-            .collect::<Vec<_>>();
+    fn snapshot(&mut self, complete: bool) -> Spectrum {
+        // A progress report may arrive midway through a column. Never clear
+        // its powers until the next column begins.
+        self.encode_column();
         let mut lufs = None;
         let mut lra = None;
         let mut true_peak_db = None;
@@ -309,7 +332,7 @@ impl Accumulator {
             lra,
             true_peak_db,
             complete,
-            bins: bins.into(),
+            bins: Arc::from(self.bins.as_slice()),
             wave: self.wave.clone().into(),
             short: complete
                 && self.request.length.is_none()
@@ -406,6 +429,34 @@ pub fn analyze(
 mod tests {
     use super::*;
     use std::{f32::consts::TAU, path::Path};
+    #[test]
+    fn progress_inside_a_time_column_retains_early_maxima() {
+        // Each column spans three FFT hops. Only the first hop contains
+        // signal. On the third transform it has left the overlap buffer.
+        let rate = 48000;
+        let fft = 512;
+        let frames = COLUMNS * 3 * fft / 2;
+        let seconds = frames as f64 / rate as f64;
+        let request = Request {
+            fft,
+            length: Some(seconds),
+            ..Default::default()
+        };
+        let mut a = Accumulator::new(rate, 1, seconds, request).unwrap();
+        let signal = tone(rate, fft as f64 / (2. * rate as f64), 3000., 0.9);
+        a.feed(&signal).unwrap();
+        let early = a.snapshot(false);
+        let peak = early.level(0., 3000.).unwrap();
+        assert!(peak > -12.);
+        a.feed(&vec![0.; fft]).unwrap();
+        let middle = a.snapshot(false);
+        assert!(middle.level(0., 3000.).unwrap() >= peak);
+        a.feed(&vec![0.; fft * 2]).unwrap();
+        let last = a.finish().unwrap();
+        assert_eq!(last.level(0., 3000.), middle.level(0., 3000.));
+        assert_eq!(last.level(0.02, 3000.), Some(-150.));
+        assert_eq!(early.level(0.02, 3000.), None);
+    }
     fn tone(rate: u32, seconds: f64, freq: f32, amplitude: f32) -> Vec<f32> {
         (0..(rate as f64 * seconds) as usize)
             .map(|i| (TAU * freq * i as f32 / rate as f32).sin() * amplitude)
