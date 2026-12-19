@@ -35,7 +35,19 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
         input = input.border(1., p.accent);
     }
     if inline {
-        input = input.h(27.).py(5.).on_submit(State::next_inline);
+        let active = s.library.active;
+        input = input
+            .h(27.)
+            .py(5.)
+            .on_submit(State::next_inline)
+            .on_focus_change(move |s: &mut State, focused, tx: &mut Tx| {
+                // Return can already have opened the next row by the time
+                // the old cell reports losing focus.
+                if !focused && s.library.active == active && s.editor.inline.take().is_some() {
+                    s.poll_edits();
+                    tx.instant();
+                }
+            });
     }
     input
 }

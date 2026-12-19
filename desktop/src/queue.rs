@@ -331,7 +331,7 @@ impl State {
                 self.library.select(0, false, false);
                 self.refresh();
                 self.compare(tx);
-                self.chart_only = true;
+                self.switch_layout(crate::Layout::Spectrum, tx);
             } else {
                 self.status = "Could not open both comparison tracks".into();
             }

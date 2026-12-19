@@ -382,12 +382,26 @@ impl State {
     pub fn inline(&mut self, i: usize, key: &str, tx: &mut Tx) {
         self.library.select(i, false, false);
         self.refresh();
-        if self.editor.field(key).is_some() {
-            self.editor.inline = Some(key.to_string());
-            tx.focus_when_shown("inline", true);
-            tx.select_all_text("inline");
-            tx.instant();
-        }
+        self.focus_inline(key, tx);
+    }
+    fn focus_inline(&mut self, key: &str, tx: &mut Tx) {
+        let Some(index) = self
+            .editor
+            .field(key)
+            .filter(|_| self.editor.conflicts == 0)
+        else {
+            self.editor.inline = None;
+            tx.blur();
+            return;
+        };
+        // A text input owns its selection. Select the model even when the
+        // next row reuses the same focus key as the previous one.
+        let text = &mut self.editor.fields[index].text;
+        text.set_selection(0, text.text.len());
+        self.editor.inline = Some(key.to_owned());
+        tx.focus_when_shown("inline", true);
+        tx.scroll_into_view("inline");
+        tx.instant();
     }
     pub fn next_inline(&mut self, tx: &mut Tx) {
         self.poll_edits();
@@ -397,10 +411,10 @@ impl State {
         let field = self.editor.inline.take();
         let old = self.library.active;
         self.step(1, false, tx);
-        if old != self.library.active && field.is_some() {
-            self.editor.inline = field;
-            tx.focus_when_shown("inline", true);
-            tx.select_all_text("inline");
+        if old != self.library.active
+            && let Some(key) = field
+        {
+            self.focus_inline(&key, tx);
         } else {
             tx.blur();
         }

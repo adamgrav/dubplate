@@ -4,6 +4,7 @@ mod batch;
 mod conversion;
 mod covers;
 mod editor;
+mod inline;
 mod recovery;
 mod scan;
 mod selection;
@@ -105,6 +106,7 @@ fn serve() -> std::io::Result<()> {
         test::<recovery::Recovery>(),
         test::<covers::Covers>(),
         test::<editor::Editor>(),
+        test::<inline::Inline>(),
         test::<timeline::Timeline>(),
     ])
 }

@@ -59,10 +59,10 @@ fn browse_and_drop() {
     assert!(plot.spectrum.level(15., 18000.).unwrap() < -70.);
     rt.click("chart-mode");
     rt.frame(DT);
-    assert!(rt.state.chart_only);
+    assert!(rt.state.layout == Layout::Spectrum);
     rt.key(KeyEvent::from(Key::Command('3')));
     rt.frame(DT);
-    assert!(rt.state.table_only);
+    assert!(rt.state.layout == Layout::Table);
     rt.drop_files(vec![library::samples()], Some((500., 300.)));
     loaded(&mut rt);
     assert!(!rt.state.library.demo);
@@ -1321,4 +1321,36 @@ fn quitting_with_an_incoming_cover_finishes_the_draft() {
         .as_ref()
         .unwrap();
     assert_eq!(cover.data.as_ref(), std::fs::read(pic).unwrap());
+}
+
+#[test]
+fn leaving_an_inline_edit_restores_the_inspector_and_another_keyboard_edit() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    for (n, title) in ["First", "Second", "Third"].into_iter().enumerate() {
+        rt.key(KeyEvent::from(Key::Function(2)));
+        rt.frame(DT);
+        rt.frame(DT);
+        assert!(rt.find("inline").is_some(), "F2 on pass {n}");
+        rt.key(KeyEvent::from(Key::Text(title.into())));
+        rt.frame(DT);
+        match n {
+            0 => {
+                rt.pointer_down(4., 810.);
+                rt.pointer_up(4., 810.);
+            }
+            1 => {
+                rt.key(KeyEvent::from(Key::Escape));
+            }
+            _ => {
+                rt.key(KeyEvent::from(Key::Command('2')));
+            }
+        }
+        rt.frame(DT);
+        rt.frame(DT);
+        assert_eq!(rt.state.library.track().unwrap().title(), title);
+        assert!(rt.state.editor.inline.is_none(), "stuck on pass {n}");
+        assert!(rt.find("tag-TITLE").is_some());
+    }
+    assert!(rt.state.layout == Layout::Spectrum);
 }

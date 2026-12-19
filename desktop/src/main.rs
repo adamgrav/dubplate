@@ -33,6 +33,14 @@ use rune::{
 use scope::Scope;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layout {
+    #[default]
+    Split,
+    Spectrum,
+    Table,
+}
+
 pub struct State {
     pub library: Library,
     pub queue: queue::Queue,
@@ -48,8 +56,7 @@ pub struct State {
     pub status: String,
     pub wake: Waker,
     pub drag_over: bool,
-    pub chart_only: bool,
-    pub table_only: bool,
+    pub layout: Layout,
 
     pub started: bool,
     pub ephemeral: bool,
@@ -71,8 +78,7 @@ impl Default for State {
             status: String::new(),
             wake: std::sync::Arc::new(|| {}),
             drag_over: false,
-            chart_only: false,
-            table_only: false,
+            layout: Layout::Split,
             started: false,
             ephemeral: true,
         }
@@ -256,6 +262,15 @@ impl State {
         self.scope.cancel();
         self.inspect.cancel();
     }
+    fn switch_layout(&mut self, layout: Layout, tx: &mut Tx) {
+        self.poll_edits();
+        self.editor.inline = None;
+        self.batch.active = false;
+        self.batch.invalidate();
+        self.layout = layout;
+        tx.blur();
+        tx.instant();
+    }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.ops.page == operations::Page::Drafts && ev.key == Key::Command('z') {
             self.draft_history(ev.mods.shift, tx);
@@ -304,8 +319,8 @@ impl State {
             Key::Command('z') => self.history(ev.mods.shift, tx),
             Key::Enter | Key::Function(2) if self.editor.inline.is_none() => {
                 if let Some(i) = self.library.active {
-                    if self.chart_only {
-                        self.chart_only = false;
+                    if self.layout == Layout::Spectrum {
+                        self.layout = Layout::Split;
                     }
                     let first = self.prefs.columns.iter().find_map(|c| c.tag());
                     let key = if self.prefs.columns.contains(&library::Column::Title) {
@@ -315,7 +330,6 @@ impl State {
                     };
                     if let Some(key) = key {
                         self.inline(i, key, tx);
-                        tx.scroll_into_view("inline");
                     } else {
                         self.prefs.show_inspector = true;
                         self.editor.tab = editor::Tab::Tags;
@@ -323,21 +337,9 @@ impl State {
                     }
                 }
             }
-            Key::Command('1') => {
-                self.batch.active = false;
-                self.chart_only = false;
-                self.table_only = false;
-            }
-            Key::Command('2') => {
-                self.batch.active = false;
-                self.chart_only = true;
-                self.table_only = false;
-            }
-            Key::Command('3') => {
-                self.batch.active = false;
-                self.chart_only = false;
-                self.table_only = true;
-            }
+            Key::Command('1') => self.switch_layout(Layout::Split, tx),
+            Key::Command('2') => self.switch_layout(Layout::Spectrum, tx),
+            Key::Command('3') => self.switch_layout(Layout::Table, tx),
             Key::Up => self.step(-1, ev.mods.shift, tx),
             Key::Down => self.step(1, ev.mods.shift, tx),
             Key::Home => self.step(isize::MIN, ev.mods.shift, tx),

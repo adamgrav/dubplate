@@ -1,5 +1,5 @@
 use crate::{
-    State,
+    Layout, State,
     library::{self, COLUMNS, Column},
     prefs::Theme,
 };
@@ -158,39 +158,28 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
     if width - insets.leading - insets.trailing >= 988. {
         identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
     }
-    let group = row()
+    let mut group = row()
         .padding(3.)
         .gap(2.)
         .radius(8.)
         .fill(p.panel)
-        .border(1., p.line)
-        .child(
-            pill("split", "Split", !s.chart_only && !s.table_only, p)
-                .help("Table and spectrum · ⌘1")
-                .on_press(|s: &mut State| {
-                    s.batch.active = false;
-                    s.chart_only = false;
-                    s.table_only = false;
-                }),
-        )
-        .child(
-            pill("chart-mode", "Spectrum", s.chart_only, p)
-                .help("Spectrum only · ⌘2")
-                .on_press(|s: &mut State| {
-                    s.batch.active = false;
-                    s.chart_only = true;
-                    s.table_only = false;
-                }),
-        )
-        .child(
-            pill("list-mode", "Table", s.table_only, p)
-                .help("Table only · ⌘3")
-                .on_press(|s: &mut State| {
-                    s.batch.active = false;
-                    s.table_only = true;
-                    s.chart_only = false;
-                }),
+        .border(1., p.line);
+    for (mode, key, title, hint) in [
+        (Layout::Split, "split", "Split", "Table and spectrum · ⌘1"),
+        (
+            Layout::Spectrum,
+            "chart-mode",
+            "Spectrum",
+            "Spectrum only · ⌘2",
+        ),
+        (Layout::Table, "list-mode", "Table", "Table only · ⌘3"),
+    ] {
+        group = group.child(
+            pill(key, title, s.layout == mode, p)
+                .help(hint)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.switch_layout(mode, tx)),
         );
+    }
     row()
         .key("toolbar")
         .w_full()
@@ -289,8 +278,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
                 s.prefs.show_inspector = true;
                 s.prefs.columns = d.columns;
                 s.prefs.widths.clear();
-                s.table_only = false;
-                s.chart_only = false;
+                s.switch_layout(Layout::Split, tx);
             }
             _ => return,
         }
@@ -1033,9 +1021,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         body = body.child(sidebar(s, p, left)).child(splitter(p, true));
     }
     let mut center = col().h_full().w(0.).grow(1.).min_w(0.);
-    if !s.chart_only {
+    if s.layout != Layout::Spectrum {
         let rows = table(s, p, width);
-        if s.table_only {
+        if s.layout == Layout::Table {
             center = center.child(rows.grow(1.))
         } else {
             center = center
@@ -1059,13 +1047,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.batch.active {
         center = center.child(batch::view(s, p));
-    } else if !s.table_only {
+    } else if s.layout != Layout::Table {
         center = center.child(chart::view(
             s,
             p,
             width,
             h - 145.
-                - if s.chart_only {
+                - if s.layout == Layout::Spectrum {
                     0.
                 } else {
                     s.prefs.list_height.clamp(102., (h - 460.).max(102.)) + 6.

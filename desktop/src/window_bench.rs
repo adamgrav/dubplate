@@ -41,7 +41,7 @@ pub fn run(start: Instant) {
             let Some(template) = s.library.track().cloned() else {
                 return;
             };
-            s.table_only = true;
+            s.layout = crate::Layout::Table;
             for i in s.library.rows.len()..10_000 {
                 let mut t = template.clone();
                 let title = format!("Test recording {i:05}");

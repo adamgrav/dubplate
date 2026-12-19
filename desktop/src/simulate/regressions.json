@@ -72,5 +72,21 @@
       "Tags",
       "Cancel"
     ]
+  },
+  {
+    "model": "inline",
+    "token": "tpbt1_VFBCVAEBajZm0dp5dkkCAAQGAAAAAAABBAAAAADe0zI2",
+    "steps": [
+      "Begin",
+      "Type"
+    ]
+  },
+  {
+    "model": "inline",
+    "token": "tpbt1_VFBCVAEBajZm0dp5dkkCAAQGAAAAAAAABAAAAAAx41kv",
+    "steps": [
+      "Begin",
+      "Preview"
+    ]
   }
 ]

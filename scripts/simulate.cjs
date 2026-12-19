@@ -59,7 +59,7 @@ function isolated(exe, fn) {
 
 const assert = require("node:assert/strict");
 const {parseArgs} = require("node:util");
-const models = ["batch", "scan", "conversion", "recovery", "covers", "selection", "edits", "timeline"];
+const models = ["batch", "scan", "conversion", "recovery", "covers", "selection", "edits", "inline", "timeline"];
 const {values, positionals} = parseArgs({ allowPositionals: true, options: {
     seeds: {type: "string", default: "41"},
     runs: {type: "string", default: "10"},

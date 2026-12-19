@@ -109,7 +109,9 @@ impl State {
             };
             self.step(by, false, tx);
         }
-        self.table_only = false;
+        if self.layout == crate::Layout::Table || self.batch.active {
+            self.switch_layout(crate::Layout::Split, tx);
+        }
         self.align();
         tx.instant();
     }

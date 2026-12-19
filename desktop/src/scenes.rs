@@ -69,7 +69,7 @@ fn album(s: &mut State) {
 
 fn compare(s: &mut State) {
     album(s);
-    s.chart_only = true;
+    s.layout = crate::Layout::Spectrum;
     s.scope.reference = Some(scope::Reference {
         track: s.library.track().unwrap().clone(),
         view: std::mem::take(&mut s.inspect),
@@ -86,7 +86,7 @@ fn artwork(s: &mut State) {
 
 fn table(s: &mut State) {
     tracks(s);
-    s.table_only = true;
+    s.layout = crate::Layout::Table;
     s.library.select_all();
     s.prefs.columns.extend([
         library::Column::AlbumArtist,

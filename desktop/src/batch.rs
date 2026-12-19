@@ -228,8 +228,7 @@ impl State {
     pub fn batch_open(&mut self, tx: &mut Tx) {
         self.batch.active = !self.batch.active;
         self.batch.invalidate();
-        self.table_only = false;
-        self.chart_only = false;
+        self.layout = crate::Layout::Split;
         self.editor.inline = None;
         tx.blur();
         tx.instant();
