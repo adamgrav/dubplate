@@ -86,10 +86,8 @@ fn panel(
     compact: bool,
 ) -> El {
     let key = if reference { "graph-a" } else { "graph" };
-    let name = if reference {
-        format!("A    {}", t.title())
-    } else if s.scope.reference.is_some() {
-        format!("B    {}", t.title())
+    let name = if s.scope.reference.is_some() {
+        s.scope.caption(t, reference)
     } else {
         "Spectrogram".into()
     };
@@ -285,6 +283,7 @@ fn panel(
                 .items_center()
                 .child(
                     label(name, 12., 560., Color::WHITE)
+                        .help(t.path.display().to_string())
                         .w(0.)
                         .min_w(0.)
                         .grow(1.),

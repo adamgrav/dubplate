@@ -354,7 +354,18 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let next = if q.running {
         button("stop-convert", "Stop queue", p).on_press(|s: &mut State| s.queue.stop())
     } else if q.finished {
-        button("again", "New conversion", p).on_press(|s: &mut State| s.queue.reset())
+        let mut actions = row()
+            .gap(10.)
+            .items_center()
+            .child(button("again", "New conversion", p).on_press(|s: &mut State| s.queue.reset()));
+        if q.completed() < q.statuses.len() {
+            actions = actions.child(
+                primary("retry-queue", "Retry unfinished", p)
+                    .help("Reuse the original settings and skip verified files")
+                    .on_press(State::retry_queue),
+            );
+        }
+        actions
     } else if q.plan.is_some() {
         primary("start-queue", "Convert", p).on_press(State::start_queue)
     } else if q.folder.is_some() {

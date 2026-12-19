@@ -193,13 +193,42 @@ impl State {
         if self.queue.running || self.queue.finished || self.check_queue() {
             return;
         }
+        self.run_pending();
+    }
+    pub fn retry_queue(&mut self) {
+        if self.ops.writing || self.queue.running || !self.queue.finished {
+            return;
+        }
+        for status in &mut self.queue.statuses {
+            if matches!(status, Status::Error(_) | Status::Cancelled) {
+                *status = Status::Pending;
+            }
+        }
+        self.run_pending();
+    }
+    fn run_pending(&mut self) {
         let Some(plan) = self.queue.plan.clone() else {
             return;
         };
+        // Reuse the reviewed sources, drafts and destinations even if the
+        // user browsed elsewhere. convert() rechecks each source and target.
+        let pending: Vec<_> = self
+            .queue
+            .statuses
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| matches!(s, Status::Pending).then_some(i))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
         self.prefs.encoding = plan.settings.clone();
+        self.queue.error = None;
+        self.queue.finished = false;
         self.queue.running = true;
         self.queue.task = Some(Job::launch(Lane::Conversion, &self.wake, move |out| {
-            for (i, task) in plan.tasks.iter().enumerate() {
+            for i in pending {
+                let task = &plan.tasks[i];
                 if out.cancel.cancelled() {
                     break;
                 }
@@ -226,8 +255,9 @@ impl State {
         let Some(t) = self.queue.plan.as_ref().and_then(|p| p.tasks.get(index)) else {
             return;
         };
-        let files = vec![t.item.track.path.clone(), t.target.clone()];
-        self.open(files, false, tx);
+        let pair = (t.item.track.path.clone(), t.target.clone());
+        self.open(vec![pair.0.clone(), pair.1.clone()], false, tx);
+        self.scope.conversion = Some(pair);
         self.queue.auto_compare = true;
     }
     pub fn poll_queue(&mut self, tx: &mut Tx) -> bool {
@@ -267,6 +297,8 @@ impl State {
         if self.queue.auto_compare && self.library.scan.is_none() {
             self.queue.auto_compare = false;
             if self.library.loaded == 2 && self.library.failed == 0 {
+                self.library.select(0, false, false);
+                self.refresh();
                 self.compare(tx);
                 self.chart_only = true;
             } else {

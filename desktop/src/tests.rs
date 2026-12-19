@@ -444,6 +444,18 @@ fn encode_and_compare_from_queue() {
         "FLAC"
     );
     assert_eq!(rt.state.library.track().unwrap().codec, "Opus");
+    assert!(
+        rt.state
+            .scope
+            .caption(&rt.state.scope.reference.as_ref().unwrap().track, true)
+            .contains("Source · FLAC")
+    );
+    assert!(
+        rt.state
+            .scope
+            .caption(rt.state.library.track().unwrap(), false)
+            .contains("Converted · Opus")
+    );
 }
 
 #[test]
@@ -991,4 +1003,49 @@ fn rapid_inspector_input_survives_a_row_change_before_the_next_frame() {
     let track = rt.state.library.track().unwrap();
     assert_eq!(track.get("ARTIST"), "A New Artist");
     assert_eq!(track.get("ALBUM"), "");
+}
+
+#[test]
+fn retry_queue_keeps_verified_files_and_rechecks_late_collisions() {
+    use dubplate_engine::media::Stamp;
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods::SHIFT,
+    });
+    rt.frame(DT);
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.click("destination");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
+        .unwrap();
+    wait(&mut rt, |s| s.queue.plan.is_some());
+    let first = temp.path().join("01.opus");
+    let second = temp.path().join("02.opus");
+    std::fs::write(&second, b"other file").unwrap();
+    rt.click("start-queue");
+    wait(&mut rt, |s| s.queue.finished);
+    assert_eq!(
+        rt.state.queue.completed(),
+        1,
+        "{:?}",
+        rt.state.queue.statuses
+    );
+    let stamp = Stamp::read(&first).unwrap();
+    assert_eq!(std::fs::read(&second).unwrap(), b"other file");
+    std::fs::rename(&second, temp.path().join("other.txt")).unwrap();
+    rt.click("retry-queue");
+    wait(&mut rt, |s| s.queue.finished);
+    assert_eq!(
+        rt.state.queue.completed(),
+        2,
+        "{:?}",
+        rt.state.queue.statuses
+    );
+    assert!(rt.presented("retry-queue").is_none());
+    stamp.check(&first).unwrap();
+    assert!(second.metadata().unwrap().len() > 1024);
 }

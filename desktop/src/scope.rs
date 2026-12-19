@@ -21,6 +21,7 @@ pub struct Reference {
 #[derive(Default)]
 pub struct Scope {
     pub reference: Option<Reference>,
+    pub conversion: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// Absolute start and duration (seconds). None requests the entire track.
     pub range: Option<(f64, f64)>,
     pub drag: Option<(f32, f32)>,
@@ -28,6 +29,22 @@ pub struct Scope {
     pub export: Option<Job<String>>,
 }
 impl Scope {
+    pub fn caption(&self, track: &Track, reference: bool) -> String {
+        if self.reference.is_none() {
+            return track.title().into();
+        }
+        let side = if reference { "A" } else { "B" };
+        let role = match &self.conversion {
+            Some((original, _)) if original == &track.path => "Source · ",
+            Some((_, output)) if output == &track.path => "Converted · ",
+            _ => "",
+        };
+        if !role.is_empty() {
+            format!("{side}    {role}{}    {}", track.codec, track.title())
+        } else {
+            format!("{side}    {}", track.title())
+        }
+    }
     pub fn request(&self, p: &Settings) -> Request {
         Request {
             fft: p.fft,
@@ -202,14 +219,18 @@ impl State {
         let Some(track) = self.library.track() else {
             return;
         };
-        let mut add = |track: &Track, inspect: &Inspect| {
+        let mut add = |track: &Track, inspect: &Inspect, reference: bool| {
             if let Some(p) = &inspect.plot
                 && !inspect.busy()
                 && inspect.error.is_none()
                 && p.spectrum.complete
             {
                 panels.push(Panel {
-                    title: format!("{}   ·   {}", track.title(), track.format()),
+                    title: format!(
+                        "{}   ·   {}",
+                        self.scope.caption(track, reference),
+                        track.format()
+                    ),
                     data: p.spectrum.clone(),
                     axis: p.axis,
                 });
@@ -222,8 +243,8 @@ impl State {
             .scope
             .reference
             .as_ref()
-            .is_some_and(|r| !add(&r.track, &r.view))
-            || !add(track, &self.inspect)
+            .is_some_and(|r| !add(&r.track, &r.view, true))
+            || !add(track, &self.inspect, false)
         {
             self.status = "Wait for analysis to finish before exporting".into();
             return;

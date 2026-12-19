@@ -97,6 +97,7 @@ impl State {
         self.transport = Default::default();
         self.exit_review(tx);
         self.queue.auto_compare = false;
+        self.scope.conversion = None;
         self.started = true;
         self.inspect = Inspect::default();
         self.scope.range = None;
@@ -111,7 +112,9 @@ impl State {
             } else {
                 p.parent()
             };
-            if let Some(folder) = folder {
+            if let Some(folder) = folder
+                && folder != library::samples()
+            {
                 self.prefs.remember(folder.into());
             }
         }
