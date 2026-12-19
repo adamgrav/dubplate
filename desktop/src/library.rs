@@ -249,6 +249,7 @@ pub struct Library {
     pub roots: Vec<PathBuf>,
     pub demo: bool,
     pub scan: Option<Job<Found>>,
+    pub cancelled: bool,
     pub priority: Option<Job<Found>>,
     requested: Option<usize>,
     pub sort: Option<(Column, bool)>,

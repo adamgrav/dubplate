@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use dubplate_engine::{
+    art::{self, Picture},
     media::{self, Track},
     save::{self, Item, Journal, Mode, Phase, Plan, Record},
     tools::Cancel,
@@ -65,6 +66,7 @@ impl Archive {
     }
 }
 enum Event {
+    Lines(Vec<Line>),
     Checked(Plan),
     Progress(String),
     Archive(Archive),
@@ -111,6 +113,8 @@ pub struct Operations {
     pub error: Option<String>,
     pub message: String,
     pub writing: bool,
+    waiting_scan: bool,
+    waiting_queue: bool,
     pub quit: bool,
     pub revision: u64,
     pub draft_paths: Vec<PathBuf>,
@@ -136,6 +140,8 @@ impl Operations {
         self.message = "Stopping after the current file…".into();
     }
     fn reset(&mut self) {
+        self.waiting_scan = false;
+        self.waiting_queue = false;
         self.task = None;
         self.error = None;
         self.plan = None;
@@ -144,9 +150,25 @@ impl Operations {
     }
 }
 
-fn lines(items: &[Item]) -> Vec<Line> {
+fn describe(p: &Picture) -> String {
+    let dimensions = p
+        .dimensions()
+        .map(|(w, h)| format!("{w} × {h} · "))
+        .unwrap_or_default();
+    let mime = p
+        .mime
+        .strip_prefix("image/")
+        .unwrap_or(&p.mime)
+        .to_ascii_uppercase();
+    format!(
+        "{dimensions}{mime} · {}",
+        crate::library::bytes(p.data.len() as u64)
+    )
+}
+fn lines(items: &[Item], cancel: &Cancel) -> Result<Vec<Line>> {
     let mut list = vec![];
     for item in items {
+        cancel.check()?;
         let t = &item.track;
         let file = t
             .path
@@ -180,6 +202,12 @@ fn lines(items: &[Item]) -> Vec<Line> {
                 },
             );
         }
+        let embedded = if change.art.is_empty() {
+            vec![]
+        } else {
+            t.stamp.check(&t.path)?;
+            art::embedded(&t.path).with_context(|| format!("Cannot inspect artwork in {file}"))?
+        };
         for (&kind, pic) in &change.art {
             let name = match kind {
                 3 => "Front",
@@ -187,25 +215,29 @@ fn lines(items: &[Item]) -> Vec<Line> {
                 5 => "Booklet",
                 _ => "Image",
             };
+            let images = embedded
+                .iter()
+                .filter(|p| p.kind == kind)
+                .map(describe)
+                .collect::<Vec<_>>();
+            let before = if images.is_empty() {
+                "—".to_owned()
+            } else {
+                images.join(" / ")
+            };
             add(
-                "Artwork",
-                format!("{name} · existing images"),
+                &format!("{name} artwork"),
+                before,
                 pic.as_ref()
-                    .map(|p| {
-                        format!(
-                            "Replace · {} · {}",
-                            p.mime,
-                            crate::library::bytes(p.data.len() as u64)
-                        )
-                    })
-                    .unwrap_or_else(|| format!("Remove {name}")),
+                    .map(describe)
+                    .unwrap_or_else(|| "Remove".into()),
             );
         }
         if change.is_empty() {
             add("Copy", file.clone(), "No tag changes".into());
         }
     }
-    list
+    Ok(list)
 }
 
 impl State {
@@ -248,11 +280,31 @@ impl State {
         tx.blur();
         tx.instant();
     }
+    pub fn needs_scan(&self, group: Group) -> bool {
+        self.library.scan.is_some()
+            && (group != Group::Selection
+                || self
+                    .library
+                    .selected
+                    .iter()
+                    .any(|&i| self.library.rows[i].track.is_none()))
+    }
     pub fn items(&self, group: Group) -> Result<Vec<Item>> {
         ensure!(
             !self.editor.fields.iter().any(|f| f.error.is_some()),
             "Correct invalid tag values before continuing."
         );
+        ensure!(!self.needs_scan(group), "Waiting for the folder scan…");
+        if group == Group::Folder {
+            ensure!(
+                !self.library.cancelled,
+                "Reopen the folder to complete its scan, or choose individual tracks."
+            );
+            ensure!(
+                self.library.failed == 0,
+                "Some files could not be read. Select the readable tracks to continue."
+            );
+        }
         let ids = match group {
             Group::Edits => self
                 .library
@@ -303,6 +355,11 @@ impl State {
                 return;
             }
         }
+        if self.needs_scan(self.ops.group) {
+            self.ops.waiting_scan = true;
+            self.ops.message = "Waiting for the folder scan…".into();
+            return;
+        }
         let items = match self.items(self.ops.group) {
             Ok(v) => v,
             Err(e) => {
@@ -310,19 +367,38 @@ impl State {
                 return;
             }
         };
-        self.ops.lines = lines(&items);
         self.ops.count = items.len();
+        let reading = self.queue.sources();
         let mode = if self.ops.direct {
-            Mode::Update
-        } else if let Some(folder) = self.ops.output.clone() {
-            Mode::Copies(folder)
+            if items
+                .iter()
+                .any(|i| reading.contains(&(i.track.stamp.device, i.track.stamp.inode)))
+            {
+                self.ops.waiting_queue = true;
+                self.ops.message =
+                    "Waiting for conversion to finish reading these originals…".into();
+                None
+            } else {
+                Some(Mode::Update)
+            }
         } else {
-            self.ops.message = "Choose a destination for new files.".into();
-            return;
+            self.ops.output.clone().map(Mode::Copies)
         };
-        self.ops.message = "Checking source files, permissions, names and available space…".into();
+        if mode.is_some() {
+            self.ops.message =
+                "Checking metadata, source files, permissions, names and available space…".into();
+        } else if !self.ops.waiting_queue {
+            self.ops.message = "Choose a destination for new files.".into();
+        }
         self.ops.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
-            out.send(Plan::build(items, mode, &out.cancel).map(Event::Checked));
+            let review = lines(&items, &out.cancel).map(Event::Lines);
+            let ok = review.is_ok();
+            if out.send(review)
+                && ok
+                && let Some(mode) = mode
+            {
+                out.send(Plan::build(items, mode, &out.cancel).map(Event::Checked));
+            }
         }));
     }
     pub fn choose_copies(&mut self, tx: &mut Tx) {
@@ -437,6 +513,20 @@ impl State {
         let Some(archive) = &self.ops.archive else {
             return;
         };
+        let reading = self.queue.sources();
+        if action == Action::Restore
+            && archive.entries.iter().any(|r| {
+                index.is_none_or(|i| i == r.index)
+                    && r.can_restore()
+                    && r.installed
+                        .or(r.prepared)
+                        .is_some_and(|stamp| reading.contains(&(stamp.device, stamp.inode)))
+            })
+        {
+            self.ops.error =
+                Some("An active conversion uses these tracks. Restore after it finishes.".into());
+            return;
+        }
         let Some(path) = archive.files.get(archive.which).cloned() else {
             return;
         };
@@ -558,6 +648,7 @@ impl State {
                     self.ops.message.clear();
                     self.ops.error = Some(format!("{e:#}"));
                 }
+                Ok(Event::Lines(rows)) => self.ops.lines = rows,
                 Ok(Event::Checked(plan)) => {
                     self.ops.message = format!(
                         "{} tracks   ·   {} estimated space",
@@ -603,9 +694,12 @@ impl State {
         }
         if self.ops.page == Page::Review
             && !self.ops.writing
-            && self.editor.revision != self.ops.revision
+            && (self.editor.revision != self.ops.revision
+                || self.ops.waiting_scan && !self.needs_scan(self.ops.group)
+                || self.ops.waiting_queue && !self.queue.running)
         {
             self.check_plan(tx);
+            changed = true;
         }
         if self.ops.quit && !self.ops.writing && !self.queue.running {
             self.ops.quit = false;

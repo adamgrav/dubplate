@@ -250,6 +250,17 @@ fn artwork_add_export_resize_and_undo() {
     rt.key(KeyEvent::from(Key::Command('z')));
     wait(&mut rt, |s| !s.artwork.busy());
     assert_eq!(rt.state.pictures().len(), 2);
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    let row = rt
+        .state
+        .ops
+        .lines
+        .iter()
+        .find(|line| line.field == "Back artwork")
+        .unwrap();
+    assert_eq!(row.before, "—");
+    assert!(row.after.starts_with("320 × 320 · JPEG ·"));
 }
 
 #[test]
@@ -380,6 +391,13 @@ fn encode_and_compare_from_queue() {
     assert!(rt.state.queue.plan.is_some(), "{:?}", rt.state.queue.error);
     rt.click("start-queue");
     rt.frame(DT);
+    let stamp = rt.state.library.track().unwrap().stamp;
+    assert!(
+        rt.state
+            .queue
+            .sources()
+            .contains(&(stamp.device, stamp.inode))
+    );
     rt.click("back");
     rt.frame(DT);
     wait(&mut rt, |s| s.queue.finished);
@@ -389,6 +407,7 @@ fn encode_and_compare_from_queue() {
         "{:?}",
         rt.state.queue.statuses
     );
+    assert!(rt.state.queue.sources().is_empty());
     assert!(temp.path().join("01.opus").is_file());
     rt.click("convert-button");
     rt.frame(DT);
@@ -690,4 +709,19 @@ fn invalid_date_does_not_commit_a_valid_prefix_on_navigation() {
         rt.state.library.rows[0].shown().unwrap().get("DATE"),
         "2025-01-03"
     );
+}
+
+#[test]
+fn folder_export_does_not_silently_save_a_partial_scan() {
+    use operations::Group;
+    let mut rt = app().headless_runtime_with_on_ready((1120., 720.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.library.cancelled = true;
+    assert!(rt.state.items(Group::Folder).is_err());
+    assert_eq!(rt.state.items(Group::Selection).unwrap().len(), 1);
+    rt.state.library.cancelled = false;
+    rt.state.library.failed = 1;
+    assert!(rt.state.items(Group::Folder).is_err());
+    rt.state.library.failed = 0;
+    assert_eq!(rt.state.items(Group::Folder).unwrap().len(), 5);
 }

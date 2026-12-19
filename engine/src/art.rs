@@ -34,6 +34,11 @@ impl Picture {
         picture.thumbnail(16)?;
         Ok(picture)
     }
+    pub fn dimensions(&self) -> Result<(u32, u32)> {
+        Ok(ImageReader::new(Cursor::new(&self.data[..]))
+            .with_guessed_format()?
+            .into_dimensions()?)
+    }
     pub fn name(&self) -> &'static str {
         match self.kind {
             3 => "Front",

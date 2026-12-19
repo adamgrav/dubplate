@@ -189,6 +189,7 @@ impl State {
     fn cancel(&mut self) {
         self.library.priority = None;
         if self.library.scan.take().is_some() {
+            self.library.cancelled = true;
             self.status = "Scan cancelled. Reopen to finish reading tags.".into();
         }
         self.scope.cancel();

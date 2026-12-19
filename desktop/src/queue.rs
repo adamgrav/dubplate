@@ -47,7 +47,7 @@ pub struct Queue {
     pub finished: bool,
     pub auto_compare: bool,
     task: Option<Job<Event>>,
-    checked: Option<(Settings, Group, u64)>,
+    checked: Option<(Settings, Group, u64, bool)>,
 }
 impl Queue {
     pub fn busy(&self) -> bool {
@@ -68,6 +68,18 @@ impl Queue {
         self.finished = false;
         self.statuses.clear();
         self.plan = None;
+    }
+    pub fn sources(&self) -> std::collections::HashSet<(u64, u64)> {
+        if !self.running {
+            return Default::default();
+        }
+        self.plan
+            .iter()
+            .flat_map(|p| &p.tasks)
+            .zip(&self.statuses)
+            .filter(|(_, status)| matches!(status, Status::Pending | Status::Progress(_)))
+            .map(|(task, _)| (task.item.track.stamp.device, task.item.track.stamp.inode))
+            .collect()
     }
     pub fn completed(&self) -> usize {
         self.statuses
@@ -143,7 +155,12 @@ impl State {
         let mut settings = self.prefs.encoding.clone();
         settings.template = self.queue.pattern.text.clone();
         let group = self.queue.group;
-        let key = (settings.clone(), group, self.editor.revision);
+        let key = (
+            settings.clone(),
+            group,
+            self.editor.revision,
+            self.needs_scan(group),
+        );
         if self.queue.checked.as_ref() == Some(&key) {
             return false;
         }
@@ -231,8 +248,20 @@ impl State {
                 Event::End => self.end_queue(),
             }
         }
+        if busy
+            && !self.queue.busy()
+            && !self.queue.finished
+            && self.queue.plan.is_none()
+            && self.queue.error.is_none()
+        {
+            self.queue.error = Some("The preview stopped. Change a setting to retry.".into());
+        }
         if self.queue.running && !self.queue.busy() {
             self.end_queue();
+            self.queue.error = Some(
+                "Conversion was interrupted. Check the completed files and retry the others."
+                    .into(),
+            );
         }
         if self.queue.auto_compare && self.library.scan.is_none() {
             self.queue.auto_compare = false;
