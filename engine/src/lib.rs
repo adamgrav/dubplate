@@ -13,3 +13,5 @@ pub mod template;
 pub mod tools;
 
 pub mod convert;
+
+pub mod playback;

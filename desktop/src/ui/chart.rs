@@ -168,6 +168,15 @@ fn panel(
         })
         .on_drag(State::chart_drag);
     let graph_width = (width - if compact { 98. } else { 106. }).max(1.);
+    let at = (s.transport.position - spectrum.request.start) / axis.length;
+    if s.transport.position > 0. && (0.0..1.0).contains(&at) {
+        graph = graph.child(
+            el().absolute(at as f32 * graph_width, 0.)
+                .w(1.5)
+                .h_full()
+                .fill(c(0xffbb60)),
+        );
+    }
     if let Some((x, w)) = s.scope.drag {
         graph = graph.child(
             el().absolute(x * graph_width, 0.)
@@ -324,9 +333,6 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         return surface;
     };
     let spectrum = &plot.spectrum;
-    if !linked && !compact {
-        surface = surface.child(el().key("waveform").w_full().h(34.).pixels(&plot.wave));
-    }
     let db = |v: Option<f64>, unit: &str| {
         v.map(|d| {
             if d.is_finite() {

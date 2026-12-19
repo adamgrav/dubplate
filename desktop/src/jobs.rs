@@ -21,6 +21,11 @@ pub struct Output<T> {
     wake: Waker,
 }
 impl<T> Output<T> {
+    pub fn try_send(&self, event: T) {
+        if self.tx.try_send(event).is_ok() {
+            (self.wake)();
+        }
+    }
     pub fn finish(&self, event: T) {
         if self.tx.send(event).is_ok() {
             (self.wake)();
@@ -120,11 +125,13 @@ pub enum Lane {
     Artwork,
     Preview,
     Conversion,
+    Playback,
 }
 impl Lane {
     fn workers(self) -> &'static Pool {
         use std::sync::{Arc, OnceLock};
         static INTERACTIVE: OnceLock<Arc<Pool>> = OnceLock::new();
+        static PLAYBACK: OnceLock<Arc<Pool>> = OnceLock::new();
         static CONVERSION: OnceLock<Arc<Pool>> = OnceLock::new();
         static PREVIEW: OnceLock<Arc<Pool>> = OnceLock::new();
         static ARTWORK: OnceLock<Arc<Pool>> = OnceLock::new();
@@ -133,6 +140,7 @@ impl Lane {
         static SCAN: OnceLock<Arc<Pool>> = OnceLock::new();
         match self {
             Self::Inspect => INTERACTIVE.get_or_init(|| Pool::new(2)),
+            Self::Playback => PLAYBACK.get_or_init(|| Pool::new(1)),
             Self::Conversion => CONVERSION.get_or_init(|| Pool::new(1)),
             Self::Preview => PREVIEW.get_or_init(|| Pool::new(1)),
             Self::Artwork => ARTWORK.get_or_init(|| Pool::new(1)),

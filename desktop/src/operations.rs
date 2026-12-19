@@ -221,6 +221,7 @@ impl State {
             return;
         }
         self.poll_edits();
+        self.transport.pause();
         self.ops.page = Page::Review;
         let dirty = self.library.rows.iter().any(|r| r.edited.is_some());
         self.ops.direct = self.can_update() && dirty;
@@ -402,6 +403,7 @@ impl State {
         if self.ops.writing {
             return;
         }
+        self.transport.pause();
         self.ops.page = Page::History;
         self.ops.reset();
         self.ops.archive = None;

@@ -403,3 +403,78 @@ fn encode_and_compare_from_queue() {
     );
     assert_eq!(rt.state.library.track().unwrap().codec, "Opus");
 }
+
+#[test]
+fn silent_transport_link_loop_pause_and_output_loss() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    assert!(!rt.state.transport.playing());
+    rt.click("compare");
+    wait(&mut rt, |s| !s.inspect.busy() && !s.scope.busy());
+    rt.click("match");
+    rt.frame(DT);
+    assert!(rt.state.transport.matched);
+    assert!(rt.state.match_gain().unwrap() <= 1.);
+    let [x, y, w, h] = rt.presented("waveform").unwrap().0;
+    let y = y + h / 2.;
+    rt.pointer_down(x + w * 0.25, y);
+    rt.pointer_move(x + w * 0.26, y);
+    rt.pointer_up(x + w * 0.26, y);
+    rt.frame(DT);
+    let (lo, hi) = rt.state.transport.repeat.unwrap();
+    assert!(
+        (lo - 9.6).abs() < 0.05 && (hi - 9.984).abs() < 0.05,
+        "{lo}–{hi}"
+    );
+    rt.key(KeyEvent::from(Key::Text(" ".into())));
+    wait(&mut rt, |s| s.transport.position > lo + 0.18);
+    assert!(rt.state.transport.playing());
+    wait(&mut rt, |s| s.transport.position < lo + 0.12);
+    let at = rt.state.transport.position;
+    rt.click("listen-A");
+    rt.frame(DT);
+    assert!(rt.state.transport.reference);
+    assert!((rt.state.transport.position - at).abs() < 0.1);
+    wait(&mut rt, |s| s.transport.position > lo + 0.16);
+    rt.click("play");
+    rt.frame(DT);
+    assert!(!rt.state.transport.playing());
+    let pos = rt.state.transport.position;
+    assert!((lo..=hi).contains(&pos));
+    rt.click("loop");
+    rt.frame(DT);
+    assert!(rt.state.transport.repeat.is_none());
+    rt.click("play");
+    wait(&mut rt, |s| s.transport.position > pos);
+    rt.state
+        .transport
+        .disconnected
+        .store(true, std::sync::atomic::Ordering::Release);
+    wait(&mut rt, |s| !s.transport.playing());
+    assert!(rt.state.status.contains("Output changed"));
+    rt.state
+        .transport
+        .disconnected
+        .store(false, std::sync::atomic::Ordering::Release);
+    rt.frame(DT);
+    assert!(!rt.state.transport.playing());
+    rt.click("play");
+    rt.frame(DT);
+    assert!(rt.state.transport.playing());
+    rt.click("track-2");
+    rt.frame(DT);
+    assert!(!rt.state.transport.playing());
+    assert_eq!(rt.state.transport.position, 0.);
+}
+
+#[test]
+fn text_spaces_do_not_trigger_playback() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent::from(Key::Command('f')));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Text(" ".into())));
+    rt.frame(DT);
+    assert!(!rt.state.transport.playing());
+    assert_eq!(rt.state.search.text, " ");
+}

@@ -14,6 +14,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "7485ddec9e7be042b1c86
   "accessibility", "embedded-fonts", "metal-backend", "native-file-dialog",
   "partial-damage", "retained-paint", "text-edit", "icons", "virtual-list", "macos-standard-menus"
 ] }
+coreaudio-rs = "0.14.2"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["AudioUnitProperties"] }
+rtrb = { version = "0.4.1", default-features = false }
 
 [features]
 snapshots = ["rune/tooling", "rune/png"]

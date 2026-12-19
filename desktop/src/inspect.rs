@@ -69,6 +69,16 @@ pub struct Inspect {
     task: Option<Job<Update>>,
 }
 impl Inspect {
+    pub fn overview(&self) -> Option<&Plot> {
+        self.overview.as_ref().or_else(|| {
+            self.plot
+                .as_ref()
+                .filter(|p| p.spectrum.complete && p.spectrum.request.length.is_none())
+        })
+    }
+    pub fn wave_plot(&self) -> Option<&Plot> {
+        self.overview().or(self.plot.as_ref())
+    }
     pub fn busy(&self) -> bool {
         self.task.is_some()
     }

@@ -58,6 +58,7 @@ impl State {
             .map_or(d, |r| r.track.duration.max(d))
     }
     pub fn compare(&mut self, tx: &mut Tx) {
+        self.transport = Default::default();
         if self.scope.reference.take().is_some() {
             if self
                 .scope
@@ -189,6 +190,8 @@ impl State {
                 self.focus_range(start + len * x as f64, len * width as f64);
             } else if d.clicks >= 2 {
                 self.reset_scope()
+            } else {
+                self.seek(start + len * x as f64);
             }
         } else {
             self.scope.drag = Some((x, width));

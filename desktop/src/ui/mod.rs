@@ -13,6 +13,7 @@ mod batch;
 mod chart;
 mod icons;
 mod operations;
+mod player;
 mod queue;
 mod tags;
 use icons::*;
@@ -805,7 +806,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             center = center.child(rows.grow(1.))
         } else {
             center = center
-                .child(rows.h(s.prefs.list_height.clamp(102., (h - 420.).max(102.))))
+                .child(rows.h(s.prefs.list_height.clamp(102., (h - 460.).max(102.))))
                 .child(
                     el().key("table-split")
                         .w_full()
@@ -816,9 +817,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .child(line(p))
                         .on_drag(move |s: &mut State, d: &mut Drag, _| {
                             if d.phase == Phase::Down {
-                                d.data = s.prefs.list_height.min(h - 420.);
+                                d.data = s.prefs.list_height.min(h - 460.);
                             }
-                            s.prefs.list_height = (d.data + d.dy).clamp(102., (h - 420.).max(102.));
+                            s.prefs.list_height = (d.data + d.dy).clamp(102., (h - 460.).max(102.));
                         }),
                 );
         }
@@ -830,11 +831,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             s,
             p,
             width,
-            h - 93.
+            h - 145.
                 - if s.chart_only {
                     0.
                 } else {
-                    s.prefs.list_height.clamp(102., (h - 420.).max(102.)) + 6.
+                    s.prefs.list_height.clamp(102., (h - 460.).max(102.)) + 6.
                 },
         ));
     }
@@ -852,6 +853,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(toolbar(s, p))
         .child(line(p))
         .child(body)
+        .child(line(p))
+        .child(player::view(s, p, w))
         .child(line(p))
         .child(status(s, p))
         .on_paste(|s: &mut State, tsv, tx| {

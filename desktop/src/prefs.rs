@@ -17,6 +17,7 @@ pub enum Theme {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    pub volume: f32,
     pub encoding: dubplate_engine::convert::Settings,
     pub sidebar: f32,
     pub inspector: f32,
@@ -34,6 +35,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            volume: 0.6,
             encoding: Default::default(),
             sidebar: 212.,
             inspector: 264.,
@@ -91,6 +93,7 @@ impl Settings {
         if !dubplate_engine::analysis::FFT_SIZES.contains(&settings.fft) {
             settings.fft = 2048;
         }
+        settings.volume = settings.volume.clamp(0., 1.);
         settings
     }
     pub fn save(&self) {

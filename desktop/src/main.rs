@@ -7,11 +7,13 @@ mod inspect;
 mod jobs;
 mod library;
 mod operations;
+mod output;
 mod prefs;
 mod queue;
 mod scope;
 #[cfg(test)]
 mod tests;
+mod transport;
 mod ui;
 use inspect::Inspect;
 use jobs::Job;
@@ -33,6 +35,7 @@ pub struct State {
     pub prefs: Settings,
     pub inspect: Inspect,
     pub scope: Scope,
+    pub transport: transport::Transport,
     pub search: TextEdit,
     pub status: String,
     pub wake: Waker,
@@ -55,6 +58,7 @@ impl Default for State {
             prefs: Settings::default(),
             inspect: Inspect::default(),
             scope: Scope::default(),
+            transport: Default::default(),
             search: TextEdit::new(""),
             status: String::new(),
             wake: std::sync::Arc::new(|| {}),
@@ -85,6 +89,7 @@ impl State {
         if paths.is_empty() || self.ops.writing {
             return;
         }
+        self.transport = Default::default();
         self.exit_review(tx);
         self.queue.auto_compare = false;
         self.started = true;
@@ -142,6 +147,7 @@ impl State {
     fn refresh(&mut self) {
         self.editor.bind(&self.library, false);
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
+            self.transport = Default::default();
             if self.scope.reference.is_none() {
                 self.scope.range = None;
             }
@@ -194,6 +200,11 @@ impl State {
             return true;
         }
         match ev.key {
+            Key::Text(ref t) if t == " " => self.play_pause(tx),
+            Key::Command('l') => self.toggle_loop(),
+            Key::Command('\\') => self.switch_source(),
+            Key::Left if ev.mods.shift => self.seek(self.transport.position - 5.),
+            Key::Right if ev.mods.shift => self.seek(self.transport.position + 5.),
             Key::Command('e') if !ev.mods.shift => self.show_queue(tx),
             Key::Command('s') => self.show_review(tx),
             Key::Command('h') if ev.mods.shift => self.history_page(tx),
@@ -289,6 +300,7 @@ impl State {
         if changed {
             self.refresh();
         }
+        changed |= self.poll_transport();
         changed |= self.poll_edits();
         changed |= self.poll_scope();
         changed |= self.poll_art();
@@ -352,6 +364,7 @@ fn app() -> App<State> {
         ))
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, _| {
+            s.transport.pause();
             if s.ops.writing || s.queue.running {
                 s.queue.stop();
                 s.ops.quit = true;
@@ -362,6 +375,7 @@ fn app() -> App<State> {
             }
         })
         .on_close_request(|s, _| {
+            s.transport.pause();
             if s.ops.writing || s.queue.running {
                 s.queue.stop();
                 s.ops.quit = true;
@@ -373,6 +387,7 @@ fn app() -> App<State> {
             rune::CloseResponse::Close
         })
         .on_quit(|s, _| {
+            s.transport.pause();
             s.persist();
             s.editor.save_on_close();
         });
