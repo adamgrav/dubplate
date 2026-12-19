@@ -131,3 +131,66 @@ fn truncated_flac_does_not_pass_for_a_complete_spectrum() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn raw_aac_uses_the_packet_timeline_even_after_a_quiet_intro() -> Result<()> {
+    use dubplate_engine::{
+        convert::{self, Format, Plan, Settings},
+        edit::Patch,
+        save::Item,
+    };
+    let folder = tempfile::tempdir()?;
+    let root = folder.path();
+    let token = Cancel::default();
+    let path = root.join("Intro.wav");
+    wave(&path, 44100, 16., |t| {
+        if t < 11. {
+            0.
+        } else if t < 15. {
+            (TAU * 900. * t).sin()
+        } else {
+            (TAU * 3300. * t).sin()
+        }
+    })?;
+    let encode = |path: &Path, settings| -> Result<_> {
+        let item = Item {
+            track: media::read(path, &token)?,
+            patch: Patch::default(),
+        };
+        let plan = Plan::build(vec![item], root, settings, &token)?;
+        convert::convert(&plan, &plan.tasks[0], &token, |_| {})
+    };
+    let mut settings = Settings::default();
+    settings.switch(Format::Adts);
+    settings.quality = 128;
+    let aac = encode(&path, settings)?;
+    let track = media::read(&aac, &token)?;
+    let s = analysis::analyze(&track, Request::default(), &token, |_| {})?;
+    // The encoder adds whole frames of priming and padding. Compare the
+    // file's time axis directly to the decoded sample count.
+    assert!((16.0..16.06).contains(&s.measured));
+    assert!(
+        (s.measured - track.duration).abs() < 1. / 44100.,
+        "decoded {} s but indexed {} s",
+        s.measured,
+        track.duration
+    );
+    assert!(!s.short);
+    let tail = analysis::analyze(
+        &track,
+        Request {
+            start: 15.2,
+            length: Some(0.55),
+            ..Request::default()
+        },
+        &token,
+        |_| {},
+    )?;
+    assert!((strongest(&tail, 15.5) - 3300.).abs() < 50.);
+    let opus = encode(&aac, Settings::default())?;
+    let reopened = media::read(&opus, &token)?;
+    let output = analysis::analyze(&reopened, Request::default(), &token, |_| {})?;
+    assert!((s.measured - output.measured).abs() < 0.001);
+    assert!((strongest(&output, 15.5) - 3300.).abs() < 50.);
+    Ok(())
+}

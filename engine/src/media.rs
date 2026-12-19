@@ -250,11 +250,58 @@ pub fn probe(path: &Path, cancel: &Cancel) -> Result<ProbeInfo> {
     Ok(info)
 }
 
+// Raw AAC has no duration header. A bitrate estimate can be far off for a
+// variable-rate recording. Sum packet ticks in the demuxer's time base, then
+// convert once so rounding errors do not accumulate on long tracks.
+fn adts_timeline(track: &mut Track, cancel: &Cancel) -> Result<()> {
+    use std::{io::BufRead, time::Duration};
+
+    let mut cmd = tools::command("ffprobe");
+    tools::input(&mut cmd, &track.path)?;
+    cmd.args([
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "packet=duration:stream=time_base,sample_rate,channels",
+        "-of",
+        "default=noprint_wrappers=1",
+    ]);
+    tools::stream(&mut cmd, cancel, Duration::from_secs(300), |mut input| {
+        let mut line = String::new();
+        let mut ticks = 0u64;
+        let mut base = None;
+        loop {
+            cancel.check()?;
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                break;
+            }
+            match line.trim_end().split_once('=') {
+                Some(("duration", v)) => {
+                    let n = v.parse::<u64>().context("Missing AAC packet duration")?;
+                    ensure!(n > 0, "Empty AAC packet");
+                    ticks = ticks.checked_add(n).context("AAC duration overflow")?;
+                }
+                Some(("time_base", v)) => {
+                    let (a, b) = v.split_once('/').context("Missing AAC time base")?;
+                    base = Some(f64::from(a.parse::<u32>()?) / f64::from(b.parse::<u32>()?));
+                }
+                Some(("sample_rate", v)) => track.rate = v.parse()?,
+                Some(("channels", v)) => track.channels = v.parse()?,
+                _ => {}
+            }
+        }
+        track.duration = ticks as f64 * base.context("Missing AAC time base")?;
+        track.kbps = (track.stamp.size as f64 * 8. / (track.duration * 1000.)).round() as u32;
+        Ok(())
+    })
+}
+
 pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
     cancel.check()?;
-    ensure!(demuxer(path).is_some(), "Unsupported file extension");
+    let adts = demuxer(path).context("Unsupported file extension")? == "aac";
     let stamp = Stamp::read(path)?;
-    let track = match read_tags(path, stamp, cancel) {
+    let mut track = match read_tags(path, stamp, cancel, adts) {
         Ok(track) => track,
         Err(e) => {
             cancel.check()?;
@@ -262,6 +309,13 @@ pub fn read(path: &Path, cancel: &Cancel) -> Result<Track> {
                 .with_context(|| format!("Cannot read metadata ({e}) or probe audio"))?
         }
     };
+    if adts {
+        adts_timeline(&mut track, cancel)?;
+    }
+    ensure!(
+        (1000..=768000).contains(&track.rate) && (1..=64).contains(&track.channels),
+        "Invalid audio properties"
+    );
     ensure!(
         track.duration.is_finite() && track.duration > 0.,
         "Cannot determine track duration"
@@ -341,8 +395,10 @@ fn update_from_probe(track: &mut Track, detail: &ProbeInfo) {
         / 1000;
 }
 
-fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel) -> Result<Track> {
-    let options = ParseOptions::new().read_cover_art(false);
+fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel, adts: bool) -> Result<Track> {
+    let options = ParseOptions::new()
+        .read_cover_art(false)
+        .read_properties(!adts);
     let probe_file = Probe::open(path)?.options(options).guess_file_type()?;
     // Keep folder scans in process. Converting to TaggedFile erases the
     // distinction between AAC and ALAC, so retain it before conversion.
@@ -423,17 +479,16 @@ fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel) -> Result<Track> {
     if matches!(track.codec.as_str(), "AAC" | "MP3" | "Vorbis" | "Opus") {
         track.bits = 0;
     }
+    if adts {
+        return Ok(track);
+    }
     if file.file_type() == FileType::Mp4 && mp4_codec.is_none()
         || track.duration <= 0.
-        || track.rate == 0
-        || track.channels == 0
+        || !(1000..=768000).contains(&track.rate)
+        || !(1..=64).contains(&track.channels)
     {
         update_from_probe(&mut track, &probe(path, cancel)?);
     }
-    ensure!(
-        (1000..=768000).contains(&track.rate) && (1..=64).contains(&track.channels),
-        "Invalid audio properties"
-    );
     Ok(track)
 }
 
