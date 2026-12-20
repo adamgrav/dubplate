@@ -146,6 +146,15 @@ impl Row {
             .to_string_lossy()
             .into_owned()
     }
+    fn lowercase_cell(&self, col: Column) -> String {
+        let mut value = self.cell(col);
+        if value.is_ascii() {
+            value.make_ascii_lowercase();
+            value
+        } else {
+            value.to_lowercase()
+        }
+    }
     pub fn cell(&self, col: Column) -> String {
         let Some(t) = self.shown() else {
             return match col {
@@ -506,7 +515,7 @@ impl Library {
                         Column::Format,
                     ]
                     .iter()
-                    .any(|&col| self.rows[i].cell(col).to_lowercase().contains(&q))
+                    .any(|&col| self.rows[i].lowercase_cell(col).contains(&q))
             })
             .collect();
         if let Some((col, desc)) = self.sort {
@@ -529,7 +538,7 @@ impl Library {
                     | Column::Comment
             ) {
                 self.order
-                    .sort_by_cached_key(|&i| rows[i].cell(col).to_lowercase());
+                    .sort_by_cached_key(|&i| rows[i].lowercase_cell(col));
             } else {
                 self.order.sort_by_key(|&i| {
                     rows[i].shown().map(|t| match col {

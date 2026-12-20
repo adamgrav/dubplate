@@ -23,6 +23,10 @@ impl Patch {
     }
     pub fn tags(&self, source: &Tags) -> Tags {
         let mut tags = source.clone();
+        self.apply_fields(&mut tags);
+        tags
+    }
+    fn apply_fields(&self, tags: &mut Tags) {
         for (k, v) in &self.fields {
             if v.is_empty() {
                 tags.remove(k);
@@ -30,11 +34,10 @@ impl Patch {
                 tags.insert(k.clone(), v.clone());
             }
         }
-        tags
     }
     pub fn preview(&self, source: &Track) -> Track {
         let mut t = source.clone();
-        t.tags = self.tags(&source.tags);
+        self.apply_fields(&mut t.tags);
         t
     }
     pub fn pictures(&self, source: &[Picture]) -> Vec<Picture> {
@@ -337,15 +340,21 @@ impl History {
     pub fn pending(&self) -> &Drafts {
         &self.pending
     }
-    pub fn patch(&self, t: &Track) -> Result<Patch> {
+    fn current(&self, t: &Track) -> Result<Option<&Entry>> {
         let Some(e) = self.pending.get(&t.path) else {
-            return Ok(Patch::default());
+            return Ok(None);
         };
         ensure!(
             t.stamp == e.stamp,
             "File changed since the draft. Discard its draft before editing."
         );
-        Ok(e.patch.clone())
+        Ok(Some(e))
+    }
+    pub fn patch(&self, t: &Track) -> Result<Patch> {
+        Ok(self
+            .current(t)?
+            .map(|e| e.patch.clone())
+            .unwrap_or_default())
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -375,13 +384,14 @@ impl History {
             if let Some((_, paths)) = &mut group {
                 paths.push(t.path.clone());
             }
-            let mut patch = self.patch(t)?;
+            let before = self.current(t)?;
+            let mut patch = before.map(|e| e.patch.clone()).unwrap_or_default();
             update(i, t, &mut patch)?;
             let entry = (!patch.is_empty()).then_some(Entry {
                 stamp: t.stamp,
                 patch,
             });
-            if self.pending.get(&t.path) != entry.as_ref() {
+            if before != entry.as_ref() {
                 changes.push((t.path.clone(), entry));
             }
         }
@@ -693,7 +703,9 @@ mod tests {
             p.put(&t.tags, "DATE", vec![])
         })?;
         for (i, t) in tracks.iter().enumerate() {
-            let tags = h.patch(t)?.tags(&t.tags);
+            let patch = h.patch(t)?;
+            let tags = patch.tags(&t.tags);
+            assert_eq!(patch.preview(t).tags, tags);
             assert_eq!(tags["ARTIST"], t.tags["ARTIST"]);
             assert_eq!(tags["ALBUMARTIST"], ["Various Artists"]);
             assert_eq!(tags["TRACKNUMBER"], [format!("0{}", i % 2 + 1)]);
