@@ -89,7 +89,6 @@ try {
   for (const f of ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"]) {
     fs.copyFileSync(join(demos, f), join(resources, "samples", f));
   }
-  require("./notices.cjs")(join(resources, "Notices"), media, codecs);
   relocate("target/packaged/dubplate-desktop", binary);
   const bytes = fs.readFileSync(binary);
   if ([process.cwd(), process.env.HOME].some(dir => dir && dir !== "/" && bytes.includes(dir + "/"))) {
@@ -98,6 +97,7 @@ try {
   for (const f of ["ffmpeg", "ffprobe"]) {
     relocate(join(media, "bin", f), join(contents, "Helpers", f));
   }
+  require("./notices.cjs")(join(resources, "Notices"), media, codecs, linked.keys());
   console.log("Bundled libraries", [...linked.keys()].join(", "));
   verify();
   const old = join(stage, "previous.app");

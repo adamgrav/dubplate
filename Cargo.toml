@@ -2,6 +2,9 @@
 members = ["desktop", "engine"]
 resolver = "3"
 
+[workspace.package]
+license = "MIT"
+
 [workspace.dependencies]
 tear-host = { git = "https://github.com/anomalyco/tear", rev = "943babb17c85230fad141a27c7b2ba7de0822684" }
 tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "943babb17c85230fad141a27c7b2ba7de0822684" }

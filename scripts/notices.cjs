@@ -34,6 +34,7 @@ function rustNotices(dir) {
   for (const p of meta.packages) {
     const id = p.name + " v" + p.version;
     if (!versions.delete(id) || !p.source) continue;
+    if (!p.license) throw Error("Review license for " + id);
     const root = path.dirname(p.manifest_path);
     const files = fs.readdirSync(root)
       .filter(f => /^(?:licen[cs]e|unlicense|copying|copyright|notice)(?:$|[-_.])/i.test(f))
@@ -66,12 +67,34 @@ function rustNotices(dir) {
   console.log(packages.length + " Rust dependencies, " + seen.size + " distinct notices and two font licenses");
 }
 
-module.exports = function notices(dir, media, codecs) {
+// Match the actual relocated libraries, including transitive dependencies,
+// to the upstream notices extracted by media-notices.nix.
+const providers = new Map([
+  ["libmp3lame", "lame"], ["libmpg123", "mpg123"], ["libogg", "libogg"],
+  ["libopus", "libopus"], ["libvorbis", "libvorbis"], ["libvorbisenc", "libvorbis"],
+  ["libz", "zlib"],
+]);
+
+module.exports = function notices(dir, media, codecs, libraries) {
+  fs.copyFileSync("LICENSE", path.join(dir, "Dubplate-LICENSE.txt"));
   rustNotices(dir);
   for (const f of ["COPYING.LGPLv2.1", "LICENSE.md"]) {
     fs.copyFileSync(path.join(media, "share/dubplate", f), path.join(dir, "FFmpeg-" + f));
   }
-  for (const f of fs.readdirSync(codecs)) fs.copyFileSync(path.join(codecs, f), path.join(dir, f));
+  const files = fs.readdirSync(codecs);
+  for (const name of libraries) {
+    const pkg = providers.get(name.split(".")[0]);
+    if (!pkg || !files.some(f => f.startsWith(pkg + "-"))) {
+      throw Error("Review bundled library and notices for " + name);
+    }
+  }
+  for (const f of files) fs.copyFileSync(path.join(codecs, f), path.join(dir, f));
   const version = exec(path.join(media, "bin/ffmpeg"), ["-version"], {encoding:"utf8"});
+  if (/--enable-(?:gpl|nonfree|version3)\b/.test(version)) {
+    throw Error("Review FFmpeg license and build configuration");
+  }
   fs.writeFileSync(path.join(dir, "FFmpeg-build.txt"), version);
+  for (const file of fs.readdirSync(dir)) {
+    if (!read(path.join(dir, file)).trim()) throw Error("Empty notice: " + file);
+  }
 };
