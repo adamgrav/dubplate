@@ -109,18 +109,20 @@ pub fn direct(t: &Track) -> Result<()> {
     let meta = stdfs::symlink_metadata(&t.path)?;
     ensure!(
         meta.nlink() == 1,
-        "Hard-linked sources require exporting a copy"
+        "Multiple filenames share this file. Export a copy to keep those links intact."
     );
     ensure!(
-        meta.mode() & 0o222 != 0 && meta.mode() & 0o7000 == 0,
-        "Read-only or special permission file"
+        meta.mode() & 0o222 != 0,
+        "This file is read-only. Check its permissions in Finder or export a copy."
+    );
+    ensure!(
+        meta.mode() & 0o7000 == 0,
+        "Dubplate cannot preserve these access permissions during replacement. Export a copy."
     );
     ensure!(
         meta.uid() == rustix::process::geteuid().as_raw(),
         "Only the owner can replace this file"
     );
-    fs::accessat(CWD, &t.path, Access::WRITE_OK, AtFlags::empty())
-        .context("Cannot modify this file")?;
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt as MacMetadataExt;
@@ -134,9 +136,12 @@ pub fn direct(t: &Track) -> Result<()> {
         );
         ensure!(
             flags & !libc::UF_TRACKED == 0,
-            "macOS file attributes ({flags:#x}) prevent a safe replacement. Export a copy."
+            "Dubplate cannot preserve a macOS file attribute during replacement. Export a copy."
         );
     }
+    fs::accessat(CWD, &t.path, Access::WRITE_OK, AtFlags::empty()).context(
+        "No permission to replace this file. Check permissions in Finder or export a copy.",
+    )?;
     writable(parent(&t.path)?)?;
     local(&t.path, true)
 }

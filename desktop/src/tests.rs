@@ -1823,6 +1823,88 @@ fn two_disc_paste_rename_restart_and_export() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn shared_album_artist_and_cover_survive_a_direct_album_save() -> anyhow::Result<()> {
+    use dubplate_engine::{
+        art, media, tag,
+        tools::{self, Cancel},
+    };
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let album = root.join("Album");
+    std::fs::create_dir(&album)?;
+    let token = Cancel::default();
+    let source = root.join("Signal.flac");
+    let mut cmd = tools::command("ffmpeg");
+    tools::input(&mut cmd, &library::samples().join("01.flac"))?;
+    cmd.args([
+        "-t",
+        "1",
+        "-map",
+        "0:a:0",
+        "-map_metadata",
+        "-1",
+        "-c:a",
+        "flac",
+        "-metadata",
+        "artist=Solo",
+    ])
+    .arg(&source);
+    tools::output(&mut cmd, &token, 1024)?;
+    let original = std::fs::read(&source)?;
+    let payload = tag::payload(&source, &token)?;
+    for n in 1..=11 {
+        std::fs::copy(&source, album.join(format!("{n:02} - Recording.flac")))?;
+    }
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(true, 1.));
+    rt.state.ops.base = Some(root.join("History"));
+    rt.frame(DT);
+    rt.drop_files(vec![album.clone()], Some((490., 260.)));
+    wait(&mut rt, |s| s.library.scan.is_none() && !s.inspect.busy());
+    assert_eq!(rt.state.library.loaded, 11);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    rt.click("tag-ALBUMARTIST");
+    rt.key(KeyEvent::from(Key::Text("North Pier Collective".into())));
+    rt.frame(DT);
+    rt.drop_files(
+        vec![library::samples().join("cover.jpg")],
+        Some((490., 260.)),
+    );
+    wait(&mut rt, |s| !s.artwork.busy());
+    rt.click("resize-art");
+    rt.frame(DT);
+    rt.resolve_popup(Some("600")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    let ops = &rt.state.ops;
+    assert!(ops.direct && ops.plan.is_some(), "{:?}", ops.error);
+    assert_eq!((ops.count, ops.lines.len(), ops.grouped.len()), (11, 22, 2));
+    assert_eq!(ops.visible_line(0).unwrap().count, 11);
+    assert_eq!(ops.visible_line(1).unwrap().count, 11);
+    for row in &rt.state.library.rows {
+        assert_eq!(std::fs::read(&row.path)?, original);
+    }
+    rt.click("write");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.error.is_none(), "{:?}", rt.state.ops.error);
+    assert!(rt.state.editor.history.pending().is_empty());
+    assert_eq!(rt.state.ops.archive.as_ref().unwrap().entries.len(), 11);
+    for row in &rt.state.library.rows {
+        let saved = media::read(&row.path, &token)?;
+        assert_eq!(saved.get("ALBUMARTIST"), "North Pier Collective");
+        assert_eq!(saved.get("ARTIST"), "Solo");
+        let images = art::embedded(&saved.path)?;
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].dimensions()?, (600, 600));
+        assert_eq!(tag::payload(&saved.path, &token)?, payload);
+        assert!(row.copy_only.is_none());
+    }
+    Ok(())
+}
+
 #[test]
 fn a_mixed_selection_explains_copy_only_before_editing() {
     use std::os::unix::fs::PermissionsExt;
