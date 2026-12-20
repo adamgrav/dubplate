@@ -33,10 +33,7 @@ pub fn decode(
         "Invalid preview range"
     );
     let mut cmd = tools::command("ffmpeg");
-    if start > 0. {
-        cmd.args(["-ss", &format!("{start:.9}")]);
-    }
-    tools::input(&mut cmd, &track.path)?;
+    tools::seek_input(&mut cmd, &track.path, start)?;
     cmd.args(["-map", "0:a:0", "-vn", "-ac", "2", "-ar", &rate.to_string()]);
     if end.is_some() {
         cmd.args(["-t", &format!("{seconds:.9}")]);

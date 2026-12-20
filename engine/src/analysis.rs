@@ -372,10 +372,7 @@ pub fn analyze(
         return Ok(acc.snapshot(true));
     }
     let mut cmd = tools::command("ffmpeg");
-    if request.start > 0. {
-        cmd.args(["-ss", &format!("{:.8}", request.start)]);
-    }
-    tools::input(&mut cmd, &track.path)?;
+    tools::seek_input(&mut cmd, &track.path, request.start)?;
     cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn"]);
     if request.length.is_some() {
         cmd.args(["-t", &format!("{seconds:.8}")]);

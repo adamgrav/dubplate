@@ -10,13 +10,16 @@ use dubplate_engine::{
 };
 use std::path::Path;
 fn item(root: &Path) -> Result<Item> {
+    item_with_duration(root, "2")
+}
+fn item_with_duration(root: &Path, seconds: &str) -> Result<Item> {
     let out = root.join("source.flac");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
     let mut cmd = tools::command("ffmpeg");
     tools::input(&mut cmd, &source)?;
     cmd.args([
         "-t",
-        "2",
+        seconds,
         "-map",
         "0",
         "-c:a",
@@ -463,15 +466,9 @@ fn difference_preserves_lossless_null_and_accounts_for_encoder_delay() -> Result
         difference::{self, Alignment},
     };
     let dir = tempfile::tempdir()?;
-    let item = item(dir.path())?;
+    let item = item_with_duration(dir.path(), "7.5")?;
     let cancel = Cancel::default();
-    for format in [
-        Format::Flac,
-        Format::Opus,
-        Format::Mp3,
-        Format::Aac,
-        Format::Adts,
-    ] {
+    for &format in FORMATS {
         let mut settings = Settings::default();
         settings.switch(format);
         settings.template = format!("outputs/{format:?}/{{filename}}");
@@ -481,12 +478,67 @@ fn difference_preserves_lossless_null_and_accounts_for_encoder_delay() -> Result
         let m =
             difference::compare(&item.track, &out, Request::default(), &cancel, |_| {})?.measures;
         assert!(
-            m.duration() > 1.94 && m.duration() <= 2.001,
+            m.duration() > 7.44 && m.duration() <= 7.501,
             "{format:?} {m:?}"
         );
-        assert_eq!(m.identical, format == Format::Flac, "{format:?} {m:?}");
+        assert_eq!(m.identical, format.lossless(), "{format:?} {m:?}");
         assert!(m.correlation.unwrap() > 0.95, "{format:?} {m:?}");
         assert!(m.relative_db.unwrap() < -6., "{format:?} {m:?}");
+        // A non-integral zoom after the pre-roll must retain the alignment
+        // and precision of the full-track comparison, even with VBR seeks.
+        let zoom = Request {
+            start: 5.311,
+            length: Some(0.75),
+            ..Request::default()
+        };
+        let z = difference::compare(&item.track, &out, zoom, &cancel, |_| {})?.measures;
+        assert_eq!(z.alignment, m.alignment, "{format:?} {z:?}");
+        assert!((z.duration() - 0.75).abs() < 1e-5, "{format:?} {z:?}");
+        assert_eq!(z.identical, format.lossless(), "{format:?} {z:?}");
+        assert!(z.correlation.unwrap() > 0.95, "{format:?} {z:?}");
+        assert!(z.relative_db.unwrap() < -6., "{format:?} {z:?}");
+        // Seeking in the player must start at the requested sample, not the
+        // next compressed packet. Exercise the same non-integral timestamp.
+        let decode = |from: f64| -> Result<Vec<_>> {
+            let mut decoded = Vec::new();
+            dubplate_engine::playback::decode(
+                &out,
+                out.rate,
+                from,
+                Some(zoom.start + 0.75),
+                &cancel,
+                |chunk| {
+                    decoded.extend_from_slice(chunk);
+                    Ok(())
+                },
+            )?;
+            Ok(decoded)
+        };
+        let continuous = decode(0.)?;
+        let clip = decode(zoom.start)?;
+        let offset = (zoom.start * f64::from(out.rate)).round() as usize;
+        assert_eq!(continuous.len(), offset + clip.len(), "{format:?}");
+        if matches!(format, Format::Aac | Format::Adts) {
+            // AAC noise substitution may synthesize slightly different noise
+            // after a seek. The right alignment must score substantially better
+            // than either adjacent sample, including after decoder priming.
+            let error = |at: usize| {
+                continuous[at..]
+                    .iter()
+                    .flatten()
+                    .zip(clip.iter().flatten())
+                    .map(|(a, b)| f64::from(a - b).powi(2))
+                    .sum::<f64>()
+            };
+            let aligned = error(offset);
+            let adjacent = error(offset - 1).min(error(offset + 1));
+            assert!(
+                aligned * 10. < adjacent,
+                "{format:?} energy {aligned} vs adjacent {adjacent}"
+            );
+        } else {
+            assert!(continuous[offset..] == clip, "{format:?} seek mismatch");
+        }
         if format == Format::Adts {
             // Raw AAC carries encoder priming without a container edit list.
             assert!(matches!(m.alignment, Alignment::Matched(1..)), "{m:?}");

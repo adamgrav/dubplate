@@ -68,6 +68,22 @@ pub fn input(cmd: &mut Command, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Start decoding just before the requested position, then trim the
+/// remaining time by timestamp. A demuxer seek alone can lose the leading
+/// portion of an AAC packet, shifting a zoom or loop by hundreds of samples.
+/// Whole seconds also keep resampling phase consistent across requests.
+pub(crate) fn seek_input(cmd: &mut Command, path: &Path, start: f64) -> Result<()> {
+    let base = (start as u64).saturating_sub(1);
+    if base > 0 {
+        cmd.args(["-ss", &base.to_string()]);
+    }
+    input(cmd, path)?;
+    if start > 0. {
+        cmd.args(["-ss", &format!("{:.9}", start - base as f64)]);
+    }
+    Ok(())
+}
+
 // The supervisor owns the child. Even if the reader is blocked on a pipe, cancel or
 // timeout can interrupt it. Continue draining stderr beyond the diagnostic cap.
 pub fn stream<T>(

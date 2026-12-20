@@ -60,10 +60,7 @@ pub struct Difference {
 
 fn decoder(track: &Track, rate: u32, start: u64, seconds: f64) -> Result<Command> {
     let mut cmd = tools::command("ffmpeg");
-    if start > 0 {
-        cmd.args(["-ss", &start.to_string()]);
-    }
-    tools::input(&mut cmd, &track.path)?;
+    tools::seek_input(&mut cmd, &track.path, start as f64)?;
     cmd.args([
         "-map",
         "0:a:0",
