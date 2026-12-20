@@ -19,10 +19,13 @@ for the generator. The automated tests do not send sound to an output device.
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
 
-Open `target/ui-gallery/index.html` to inspect the captures. The overlay marks
+Open `target/ui-gallery/index.html` to inspect the captures. Split, inline,
+spectrum, table and A/B views cover both themes at both sizes. The overlay marks
 the reserved macOS window controls. The script checks clearance, dimensions,
-control bounds and accessible names. It also checks rendered frames during
-sidebar changes for artwork leaking into the batch editor. The desktop tests
+control bounds and accessible names. Pixel samples check that sidebar grain
+stays out of the search box, tags, inline editor, batch inputs and presets.
+The script also checks rendered frames during sidebar changes for artwork
+leaking into the batch editor. The desktop tests
 run Rune’s audit for contrast, target sizes, names and roles across the same
 scenes. Accessibility actions select and sort tracks, seek and adjust volume.
 Expand **Compare with previous** on changed views to see the last capture and

@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const HEIGHT: f32 = 57.;
+
 // Both sliders move in steps of five (seconds or percent). Read the current
 // value for each event so several adjustments within one frame accumulate.
 fn slider(
@@ -53,15 +55,15 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let mut bar = row()
         .key("player")
         .items_center()
-        .h(51.)
+        .h(HEIGHT)
         .w_full()
         .gap(8.)
         .px(16.)
         .grain(Player, p)
         .child(
             click("play", label_play, p)
-                .w(37.)
-                .h(37.)
+                .w(38.)
+                .h(38.)
                 .px(0.)
                 .radius(19.)
                 .border(0., p.paper)
@@ -148,7 +150,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let clock_w = if duration >= 3600. { 65. } else { 46. };
     let width = (w
         - 32.
-        - 37.
+        - 38.
         - 30.
         - 30.
         - clock_w * 2.
@@ -162,14 +164,14 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .label("Playback position")
         .a11y_value(format!("{elapsed} of {total}"))
         .w(width)
-        .h(38.)
+        .h(40.)
         .cursor(Cursor::Crosshair)
         .help("Click to seek · Drag to loop · Orange bars mark full-scale peaks, which can occur without audible distortion.")
         .on_drag(State::wave_drag);
     if let Some(plot) = wave {
         timeline = timeline.pixels(&plot.wave);
     } else {
-        timeline = timeline.child(el().absolute(0., 18.).w_full().h(2.).fill(p.line));
+        timeline = timeline.child(el().absolute(0., 19.).w_full().h(2.).fill(p.line));
     }
     if let Some((lo, hi)) = t.drag.or(t.repeat) {
         timeline = timeline.child(

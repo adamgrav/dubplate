@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
     ("album", album),
+    ("spectrum", spectrum),
+    ("classic", classic),
+    ("inline", inline),
     ("compare", compare),
     ("collection", collection),
     ("difference", difference),
@@ -75,6 +78,22 @@ fn settle(s: &mut State) {
 fn album(s: &mut State) {
     tracks(s);
     settle(s);
+}
+
+fn spectrum(s: &mut State) {
+    album(s);
+    s.layout = crate::Layout::Spectrum;
+}
+
+fn classic(s: &mut State) {
+    tracks(s);
+    s.prefs.scale.palette = dubplate_engine::raster::ColorMap::Classic;
+    settle(s);
+}
+
+fn inline(s: &mut State) {
+    album(s);
+    s.inline(0, "TITLE", &mut rune::Tx::default());
 }
 
 fn compare(s: &mut State) {

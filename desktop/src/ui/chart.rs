@@ -519,6 +519,15 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
     };
     let linked = s.scope.reference.is_some();
     let difference = s.scope.visible_difference();
+    let palette_name = match s.prefs.scale.palette {
+        ColorMap::Breakwater => "Breakwater",
+        ColorMap::Classic => "Classic",
+    };
+    let (scale_title, scale_label) = if width >= 720. && s.scope.range.is_none() {
+        (palette_name, format!("{palette_name} · Scale"))
+    } else {
+        ("Scale", format!("Scale · {palette_name}"))
+    };
     let mut title = row().key("graph-tools").w_full().items_center().gap(4.);
     let show_title = if linked {
         width > 655. || (width > 540. && s.scope.range.is_none())
@@ -608,7 +617,8 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
                 .on_press(fft_menu),
         )
         .child(
-            menu_button("scale", "Scale", p)
+            menu_button("scale", scale_title, p)
+                .label(scale_label)
                 .help("Colour palette, frequency scale and dynamic range")
                 .on_press(scale_menu),
         )

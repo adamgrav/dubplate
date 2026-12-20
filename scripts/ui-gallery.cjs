@@ -11,6 +11,9 @@ const target = path.resolve(__dirname, "../target");
 const previous = path.join(target, "ui-gallery");
 const fixtures = {
     album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
+    spectrum: ["graph", "graph-legend", "scale", "fft", "png", "tag-TITLE"],
+    classic: ["graph", "graph-legend", "scale", "fft", "png"],
+    inline: ["inline", "track-0", "viewport", "tag-ARTIST"],
     collection: ["file-tree", "parent-folder", "favorite", "favorites-0", "recent-0", "graph-a", "graph", "paired-metrics"],
     compare: ["graph-a", "graph", "listen-A", "listen-B", "difference", "paired-metrics"],
     bandwidth: ["graph-a", "graph", "graph-a-readout", "graph-readout", "back-album", "difference", "last-results"],
@@ -31,6 +34,8 @@ const fixtures = {
     empty: ["window", "open"],
 };
 const sizes = [[970, 660, "light", 1], [1440, 900, "dark", 2]];
+const both = [...sizes, [970, 660, "dark", 1], [1440, 900, "light", 2]];
+const core = new Set(["album", "inline", "spectrum", "table", "compare"]);
 const scratch = fs.mkdtempSync(path.join(target, "gallery-"));
 const binary = path.join(scratch, "capture");
 const dir = path.join(scratch, "next");
@@ -69,6 +74,14 @@ function capture(name, width, height, theme, scale) {
         assert(x >= -1 && y >= -1 && w > 0 && h > 0 && x + w <= width + 1 && y + h <= height + 1,
             key + " out of bounds " + e.rect);
     }
+    const fields = {
+        album: ["tag-TITLE", "tag-TRACKTOTAL", "search"],
+        inline: ["inline"],
+        rename: ["batch-input"],
+        convert: ["pattern"],
+        "save-preset": ["preset-name"],
+    };
+    if (fields[name]) checkSurface(image, nodes, width, height, scale, fields[name]);
     if (name === "convert") {
         assert.match(nodes.get("preset-everyday").label, /AAC · 256 kbps/);
         assert.match(nodes.get("size-everyday").text, /≈ [0-9.]+ MB/);
@@ -120,6 +133,34 @@ function capture(name, width, height, theme, scale) {
     }
     return { status, html: '<figure class="' + status + '">' + caption +
         link(current, img(current, base)) + compare + '</figure>' };
+}
+
+// Sample the unused right edge of populated and empty inputs, inside the
+// rounded border. Unlike the browser behind them the interiors are flat.
+function checkSurface(image, nodes, width, height, scale, keys) {
+    const stride = width * scale;
+    const raw = spawnSync("ffmpeg", ["-v", "error", "-nostdin", "-i", image,
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
+        {maxBuffer: stride * height * scale * 3 + 1, timeout: 30000});
+    assert.equal(raw.status, 0, String(raw.stderr));
+    const colors = (x, y, w, h) => {
+        const values = new Set();
+        for (let j = Math.ceil(y * scale); j < (y + h) * scale; j++) {
+            for (let i = Math.ceil(x * scale); i < (x + w) * scale; i++) {
+                values.add(raw.stdout.readUIntBE(3 * (j * stride + i), 3));
+            }
+        }
+        return values.size;
+    };
+    for (const key of keys) {
+        const [x, y, w, h] = nodes.get(key).rect;
+        assert.equal(colors(x + w - 8, y + 7, 4, h - 14), 1, "Texture inside " + key);
+    }
+    const sidebar = nodes.get("sidebar");
+    if (sidebar) {
+        const [x, y, , h] = sidebar.rect;
+        assert(colors(x + 25, y + h - 110, 30, 30) > 3, "Missing browser texture");
+    }
 }
 
 // The generated cover has a large orange disc. Catch a displaced texture
@@ -199,8 +240,10 @@ try {
     assert.deepEqual([...names].sort(), Object.keys(fixtures).sort());
     checkPaneFrames();
     const figures = [];
+    let count = 0;
     for (const name of names) {
-        for (const size of sizes) {
+        for (const size of core.has(name) ? both : sizes) {
+            count++;
             try {
                 figures.push(capture(name, ...size));
             } catch (e) {
@@ -210,7 +253,7 @@ try {
         }
     }
     if (!process.exitCode) gallery(figures);
-    console.log(figures.length + "/" + names.length * sizes.length + " views passed");
+    console.log(figures.length + "/" + count + " views passed");
 } finally {
     fs.rmSync(scratch, {recursive:true, force:true});
 }

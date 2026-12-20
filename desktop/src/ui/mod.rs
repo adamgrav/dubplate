@@ -435,10 +435,27 @@ fn table(s: &State, p: Palette, width: f32) -> El {
         .collect();
     let natural = columns.iter().map(|(_, w)| w).sum::<f32>() + 55.;
     let surface_width = natural.max(width);
-    if !s.prefs.widths.contains_key(&elastic)
-        && let Some((_, w)) = columns.iter_mut().find(|(c, _)| *c == elastic)
-    {
-        *w += surface_width - natural;
+    if !s.prefs.widths.contains_key(&elastic) {
+        // Give artists room on wide windows without disturbing explicit widths.
+        let mut extra = surface_width - natural;
+        let share = extra.min(400.);
+        for (col, w) in &mut columns {
+            if *col != elastic && !s.prefs.widths.contains_key(col) {
+                let add = (share
+                    * match col {
+                        Column::Artist | Column::AlbumArtist => 0.22,
+                        Column::Format | Column::Rate => 0.07,
+                        Column::Duration => 0.04,
+                        _ => 0.,
+                    })
+                .round();
+                *w += add;
+                extra -= add;
+            }
+        }
+        if let Some((_, w)) = columns.iter_mut().find(|(col, _)| *col == elastic) {
+            *w += extra;
+        }
     }
     let column_count = columns.len();
     let mut header = row()
@@ -570,7 +587,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                             && s.editor.inline.as_deref() == Some(tag)
                             && let Some(index) = s.editor.field(tag)
                         {
-                            cell.child(tags::input(s, p, index, true).w_full())
+                            cell.pr(6.).child(tags::input(s, p, index, true).w_full())
                         } else {
                             let value = if title.is_empty() { "Empty" } else { &title };
                             let field = if col == Column::Number {
@@ -919,10 +936,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();
+    let body_height = h - TOOLBAR_HEIGHT - player::HEIGHT - 32. - 3.;
     if s.scope.conversion.is_some() {
         return col().key("comparison").w_full().h_full().grain(Paper,p)
             .child(toolbar(s,p,insets,w)).child(line(p))
-            .child(chart::view(s,p,w,h-145.))
+            .child(chart::view(s,p,w,body_height))
             .child(line(p)).child(player::view(s,p,w)).child(line(p))
             .child(row().w_full().h(32.).items_center().px(16.).grain(Panel,p)
                .child(label(if !s.status.is_empty(){ s.status.clone() }
@@ -949,7 +967,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut body = row().key("panes").w_full().grow(1.).min_h(0.);
     if left > 0. {
         body = body
-            .child(sidebar::view(s, p, left, h - 145.))
+            .child(sidebar::view(s, p, left, body_height))
             .child(splitter(p, true));
     }
     // Keep the table, batch editor and graph in the same subtree when
@@ -993,7 +1011,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             s,
             p,
             width,
-            h - 145.
+            body_height
                 - if s.layout == Layout::Spectrum {
                     0.
                 } else {

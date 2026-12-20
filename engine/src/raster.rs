@@ -200,7 +200,7 @@ pub fn waveform(s: &Spectrum) -> Vec<u8> {
         let p = s.wave[start..end].iter().copied().fold(0., f32::max);
         let radius = ((p / s.peak.max(0.001) * 47.) as usize).clamp(1, 48);
         for y in 48 - radius..48 + radius {
-            for dx in 0..3 {
+            for dx in 0..2 {
                 let i = (y * WAVE_W + x + dx) * 4;
                 let pixel = if p >= 32767. / 32768. {
                     [244, 87, 46, 255]
