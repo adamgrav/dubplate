@@ -1,5 +1,17 @@
 use rune::Icon;
 
+// Two concentric grooves, each with a pair of aligned 32° gaps.
+pub static GROOVES: Icon = Icon {
+    name: "dubplate-grooves",
+    view: 688.,
+    body: r#"<path stroke="currentColor" fill="none" stroke-width="47" stroke-linecap="butt"
+        d="M484.271 208.542 A195 195 0 0 1 296.825 533.208
+           M203.729 479.458 A195 195 0 0 1 391.175 154.792
+           M563.399 132.129 A305 305 0 0 1 270.214 639.940
+           M124.601 555.871 A305 305 0 0 1 417.786 48.060"/>
+        <circle cx="344" cy="344" r="58" fill="currentColor"/>"#,
+};
+
 macro_rules! glyph{
     ($name:ident,$path:literal)=>{
         pub static $name:Icon=Icon{name:stringify!($name),view:24.,body:concat!(r#"<path stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=""#,$path,r#""/>"#)};

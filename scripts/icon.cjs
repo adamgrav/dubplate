@@ -17,27 +17,39 @@ for (const size of [16, 32, 128, 256, 512])
     h.writeUInt32BE(n);
     h.writeUInt32BE(n, 4);
     h.set([8, 6], 8);
-    for (let y = 0; y < n; y++)
+    // A2. Work in the SVG's 1024-unit grid and retain Dubplate's Dock inset.
+    const tiny = n === 16;
+    const grooves = tiny ? [289] : n === 32 ? [200, 310] : [195, 305];
+    const halfWidth = (tiny ? 61 : n === 32 ? 38 : 29) / 2;
+    const samples = n <= 64 ? 16 : 4;
+    const step = 1024 / (0.87 * n);
+    const gap = Math.sin(16 * Math.PI / 180);
+    for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
-        const a = (x + 0.5) / n - 0.5,
-          b = (y + 0.5) / n - 0.5,
-          i = y * (4 * n + 1) + 1 + 4 * x;
-        if (
-          Math.hypot(
-            Math.max(0, Math.abs(a) - 0.24),
-            Math.max(0, Math.abs(b) - 0.24),
-          ) > 0.195
-        )
-          continue;
-        let orange = [0.075, 0.17, 0.265, 0.14, 0.205, 0.09].some(
-          (v, j) =>
-            Math.hypot(
-              a - 0.094 * (j - 2.5),
-              Math.max(0, Math.abs(b) - v + 0.03),
-            ) < 0.032,
-        );
-        d.set(orange ? [255, 102, 57, 255] : [30, 32, 35, 255], i);
+        let covered = 0, red = 0;
+        for (let sy = 0; sy < samples; sy++) {
+          const v = (y + (sy + 0.5) / samples - n / 2) * step;
+          for (let sx = 0; sx < samples; sx++) {
+            const u = (x + (sx + 0.5) / samples - n / 2) * step;
+            // Continuous corners approximating the vector tile.
+            const a = Math.max(0, Math.abs(u) - 205) / 307;
+            const b = Math.max(0, Math.abs(v) - 205) / 307;
+            if (a ** 2.45 + b ** 2.45 > 1) continue;
+            covered++;
+            const r = Math.sqrt(u*u + v*v);
+            if (r > (tiny ? 426 : 406) || r < (tiny ? 71 : 58)) continue;
+            const cross = Math.abs(u * Math.sqrt(0.75) + v * 0.5);
+            if (cross > gap * r && grooves.some(g => Math.abs(r - g) < halfWidth)) continue;
+            red++;
+          }
+        }
+        if (!covered) continue;
+        const f = red / covered;
+        const i = y * (4 * n + 1) + 1 + 4 * x;
+        d.set([Math.round(255-3*f), Math.round(237-162*f), Math.round(197-164*f),
+          Math.round(255*covered/(samples*samples))], i);
       }
+    }
     let png = Buffer.concat([
       Buffer.from("89504e470d0a1a0a", "hex"),
       chunk("IHDR", h),

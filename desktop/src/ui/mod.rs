@@ -35,6 +35,7 @@ struct Palette {
     muted: Color,
     line: Color,
     hover: Color,
+    brand: Color,
     accent: Color,
     accent_text: Color,
     inverse: Color,
@@ -55,6 +56,7 @@ impl Palette {
             muted: pair(0x646760, 0xadafac),
             line: pair(0xddded8, 0x373a3d),
             hover: pair(0xe5e6df, 0x34373a),
+            brand: pair(0xfa5128, 0xff714b),
             accent: pair(0xeb4c1b, 0xff784d),
             accent_text: pair(0xb9380a, 0xff835b),
             inverse: pair(0xffffff, 0x161b1b),
@@ -161,10 +163,7 @@ fn chrome_padding(inset: f32) -> f32 {
     if inset > 0. { inset + 26. } else { 18. }
 }
 fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El {
-    let mut logo = row().key("logo").gap(2.5).items_center().h(32.);
-    for h in [9., 18., 26., 14., 21., 10.] {
-        logo = logo.child(el().w(3.).h(h).radius(1.5).fill(p.accent));
-    }
+    let logo = icon(&GROOVES, 29.).key("logo").color(p.brand);
     let mut identity = row().items_center().gap(8.).child(logo);
     if width - insets.leading - insets.trailing >= 988. {
         identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
