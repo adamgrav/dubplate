@@ -429,3 +429,29 @@ fn comment_conversions_retain_custom_text_but_leave_stream_tags_behind() -> Resu
     assert!(!out.tags.contains_key("LANGUAGE"));
     Ok(())
 }
+
+#[test]
+fn sample_changes_and_audio_estimates_follow_the_resolved_plan() -> Result<()> {
+    use convert::Estimate;
+    let dir = tempfile::tempdir()?;
+    let mut input = item(dir.path())?;
+    input.track.bits = 24;
+    let mut opts = Settings::default();
+    opts.switch(Format::Flac);
+    opts.rate = 32000;
+    opts.quality = 16;
+    let audio = convert::preview(vec![input.clone()], &opts, &Cancel::default())?;
+    let totals = Estimate::from_tasks(&audio);
+    assert!(totals.lower_depth && totals.downsample && !totals.upsample);
+    assert_eq!(
+        totals.audio_bytes,
+        Some((input.track.duration * 32000. * f64::from(input.track.channels) * 2.) as u64)
+    );
+    assert_ne!(totals.audio_bytes, Some(audio[0].required));
+    opts.rate = 96000;
+    opts.quality = 0;
+    let audio = convert::preview(vec![input], &opts, &Cancel::default())?;
+    let totals = Estimate::from_tasks(&audio);
+    assert!(!totals.lower_depth && !totals.downsample && totals.upsample);
+    Ok(())
+}

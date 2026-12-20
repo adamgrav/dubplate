@@ -41,6 +41,12 @@ recordings, the inspector shows the speaker layout when known. A surround
 conversion requires a known layout and must preserve speaker assignments. If a preset
 cannot represent the layout, try WAV or export a copy.
 
+The estimated audio size excludes covers, tags and container overhead.
+Dubplate uses duration and target bitrate for bitrate presets. VBR can
+finish larger or smaller. MP3 V0/V2 and Vorbis quality modes have no fixed
+target. FLAC and ALAC show the PCM size before compression. The disk space
+check uses a separate allowance. Completed rows show actual file sizes.
+
 Available rates depend on the encoder. Mono Opus accepts up to 256 kbps. When
 MP3 or AAC cannot carry the requested bitrate at the source rate, the preview
 identifies the file. Select a lower bitrate or choose a supported rate in the queue.

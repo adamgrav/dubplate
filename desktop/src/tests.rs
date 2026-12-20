@@ -2217,3 +2217,48 @@ fn field_rules_follow_the_strictest_selected_writer() {
     );
     assert_eq!(rt.state.editor.history.pending(), &drafts);
 }
+
+#[test]
+fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow::Result<()> {
+    use dubplate_engine::convert::{Format, Metadata};
+    let temp = tempfile::tempdir()?;
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.prefs.encoding.metadata = Metadata::AudioOnly;
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.click("album-tree");
+    rt.frame(DT);
+    rt.click("destination");
+    rt.resolve_file_dialog(Some(temp.path().to_owned()))
+        .unwrap();
+    let mut first = 0;
+    for (name, fmt, quality) in [
+        ("everyday", Format::Opus, 160),
+        ("compact", Format::Opus, 96),
+        ("compatible", Format::Mp3, 0),
+        ("studio", Format::Wav, 0),
+        ("apple", Format::Aac, 256),
+        ("archive", Format::Flac, 0),
+    ] {
+        rt.click(&format!("preset-{name}"));
+        wait(&mut rt, |s| !s.queue.busy());
+        let plan = rt.state.queue.plan.as_ref().expect("ready to convert");
+        assert_eq!(
+            (plan.settings.format, plan.settings.quality),
+            (fmt, quality)
+        );
+        assert_eq!(plan.settings.metadata, Metadata::AudioOnly);
+        assert!(plan.settings.template.contains("{albumartist}"));
+        assert!(plan.tasks[0].target.starts_with(&plan.root));
+        let bytes = rt.state.queue.estimate.audio_bytes;
+        match name {
+            "everyday" => first = bytes.unwrap(),
+            "compact" => assert!(bytes.unwrap().abs_diff(first * 3 / 5) < 2),
+            "compatible" => assert_eq!(bytes, None),
+            _ => assert!(bytes.is_some()),
+        }
+    }
+    assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
+    Ok(())
+}

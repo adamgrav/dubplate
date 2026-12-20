@@ -79,8 +79,11 @@ Open **History & recovery** with **⇧⌘H** to inspect each result, restore a f
 or export a retained version to a new name. Leave hidden `.dubplate-*` files in
 place. Cleanup can permanently remove the retained versions. Keep a separate backup.
 
-**⌘E** opens conversion. For FLAC to Opus, choose **Opus**, review the default
-160 kbps VBR at 48 kHz, choose the metadata policy and destination, then start.
+**⌘E** opens conversion. Choose a starting point or adjust the individual
+controls. **Everyday** uses Opus at 160 kbps VBR. **Small files** uses 96 kbps.
+Opus runs at 48 kHz and encodes up to 20 kHz. Keep FLAC at the original rate
+and depth for a lossless collection. Check the estimated audio size, omitted
+fields and destination before starting.
 Browse while the queue runs. **Convert** starts a fresh setup when idle.
 **Last results** rechecks the previous batch in this session. Choose **Reconvert**
 to use its original source and reviewed edits. Existing names stay protected.

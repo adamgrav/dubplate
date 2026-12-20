@@ -10,7 +10,7 @@ fn format_menu(s: &mut State, tx: &mut Tx) {
         "format",
         |s: &mut State, id, _| {
             if let Some(fmt) = FORMATS.iter().find(|f| Some(f.label()) == id) {
-                s.prefs.encoding.switch(*fmt);
+                s.set_format(*fmt);
             }
         },
     );
@@ -89,6 +89,13 @@ fn picker(
         .child(if active {
             menu_button(key, value, p)
                 .label(&name)
+                .help(match key {
+                    "rate"=>"Use the source rate when possible. A higher rate cannot recover missing detail.",
+                    "quality" if caption=="Bit depth"=>"Auto follows the source up to the format limit. Choose a lower depth only for compatibility.",
+                    "quality"=>"Higher bitrates generally improve fidelity and increase size. VBR varies with the music.",
+                    "policy"=>"Review omitted tags in each row. Audio only leaves out all source metadata.",
+                    _=>"Choose the output codec and container.",
+                })
                 .w_full()
                 .on_press(action)
         } else {
@@ -137,8 +144,14 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             },
         ))
         .child(line(p));
-    let mut controls = col().key("queue-controls").w_full().padding(21.).gap(14.);
+    let mut controls = col()
+        .key("queue-controls")
+        .w_full()
+        .px(21.)
+        .py(16.)
+        .gap(11.);
     if !fixed {
+        controls = controls.child(super::guidance::presets(preset, p));
         let mut group = row().key("queue-source").w_full().gap(5.).items_center();
         if let Some(item) = &q.original {
             group = group
@@ -263,32 +276,14 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 ),
         );
     }
-    let note = match preset.metadata {
-        Metadata::WithArt if matches!(fmt, Format::Aac | Format::Alac) => {
-            "Copies descriptive tags and one cover. M4A cannot retain cover roles. Source measurements, cue sheets and custom fields are omitted."
-        }
-        Metadata::WithArt => {
-            "Copies descriptive tags and JPEG/PNG art. Compatible FLAC, Opus and Vorbis comments stay with the music."
-        }
-        Metadata::TagsOnly => {
-            "Copies compatible text tags. Artwork, source measurements and cue sheets are omitted."
-        }
-        Metadata::AudioOnly => {
-            "No source tags or pictures are transferred. The encoder may add its own identification."
-        }
-    };
-    let second = if fmt.lossless() {
-        "A lossless format cannot recover detail lost earlier. Downsampling or reducing bit depth can change samples."
-    } else {
-        "Lossy encoding changes the audio. The source is always retained."
-    };
-    controls = controls.child(
-        text(format!("{note} {second}"))
-            .w_full()
-            .wrap()
-            .color(p.muted)
-            .font(TextStyle::new(12., 450.)),
-    );
+    if !fixed {
+        controls = controls.child(super::guidance::advice(
+            preset,
+            &q.estimate,
+            !q.tasks().is_empty(),
+            p,
+        ));
+    }
     surface = surface.child(controls).child(line(p));
     if !q.tasks().is_empty() {
         let list = col()
@@ -314,12 +309,23 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                         .unwrap_or(&t.target)
                         .display()
                         .to_string();
-                    let mut info = format!("{}   →   {} Hz", t.item.track.format(), t.rate);
+                    let mut info = format!("{}   →   {}", t.item.track.format(), rate_name(t.rate));
                     if t.bits > 0 {
                         info.push_str(&format!(" · {} bit", t.bits));
                     }
-                    if !t.skipped.is_empty() {
-                        info.push_str(&format!("     /     Skipping {}", t.skipped.join(", ")));
+                    if let Status::Complete(stamp) = status {
+                        info.push_str(&format!(
+                            "    ·    {} → {}",
+                            library::bytes(t.item.track.stamp.size),
+                            library::bytes(stamp.size)
+                        ));
+                    } else if let Some(size) = t.audio_bytes
+                        && !matches!(fmt, Format::Flac | Format::Alac)
+                    {
+                        info.push_str(&format!("    ·    ≈ {} audio", library::bytes(size)));
+                    }
+                    if !t.skipped.is_empty() && (t.skipped.len() <= 2 || q.running) {
+                        info.push_str(&format!("    ·    Omits {}", t.skipped.join(", ")));
                     }
                     let state = status.label();
                     let mut r = row()
@@ -338,11 +344,42 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                                 .gap(4.)
                                 .child(
                                     label(&name, 13.5, 600., p.ink)
+                                        .truncate_middle()
                                         .help(t.target.display().to_string())
                                         .w_full(),
                                 )
                                 .child(label(&info, 11.5, 450., p.muted).help(&info).w_full()),
                         );
+                    if t.skipped.len() > 2 && !q.running {
+                        let n = t.skipped.len();
+                        let fields = t.skipped.clone();
+                        r = r.child(
+                            button(&format!("omitted-{i}"), &format!("{n} omitted"), p)
+                                .help(fields.join(", "))
+                                .on_press(move |_: &mut State, tx: &mut Tx| {
+                                    let mut menu = PopupMenu::new()
+                                        .item(
+                                            PopupItem::new(
+                                                "omitted",
+                                                "Fields left out of this copy",
+                                            )
+                                            .enabled(false),
+                                        )
+                                        .separator();
+                                    for (index, k) in fields.iter().enumerate() {
+                                        menu = menu.item(
+                                            PopupItem::new(index.to_string(), k.as_str())
+                                                .enabled(false),
+                                        );
+                                    }
+                                    tx.popup_menu(
+                                        menu,
+                                        format!("omitted-{i}"),
+                                        |_: &mut State, _, _| {},
+                                    );
+                                }),
+                        );
+                    }
                     if let Status::Progress(Progress::Encoding(f)) = status {
                         r = r.child(
                             el().w(138.)

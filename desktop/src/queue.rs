@@ -59,9 +59,11 @@ pub struct Queue {
     pub folder: Option<PathBuf>,
     pub pattern: TextEdit,
     pub group: Group,
+    metadata_choice: Option<convert::Metadata>,
     pub plan: Option<Arc<Plan>>,
     preview: Vec<convert::Task>,
     pub statuses: Vec<Status>,
+    pub estimate: convert::Estimate,
     pub error: Option<String>,
     pub running: bool,
     pub finished: bool,
@@ -178,6 +180,7 @@ impl Queue {
         self.error = None;
         self.finished = false;
         self.statuses.clear();
+        self.estimate = Default::default();
         self.preview.clear();
         self.plan = None;
     }
@@ -201,6 +204,11 @@ impl Queue {
     }
     pub fn summary(&self) -> String {
         let count = self.statuses.len();
+        let files = if count == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{count} files")
+        };
         if self.running {
             let progress = self
                 .statuses
@@ -241,15 +249,27 @@ impl Queue {
         } else if self.busy() {
             "Checking names and disk space…".into()
         } else if self.folder.is_none() {
-            format!(
-                "{count} files   ·   Choose a folder to check available space and existing names."
-            )
+            format!("{files}   ·   Choose a folder to check available space and existing names.")
         } else {
-            format!("{count} files   ·   Originals will stay in place")
+            format!("{files}   ·   Originals will stay in place")
         }
     }
 }
 impl State {
+    pub fn set_format(&mut self, format: convert::Format) {
+        let settings = &mut self.prefs.encoding;
+        // A trip through an audio-only container must not silently turn
+        // metadata sharing back on when switching to a tagged format.
+        if settings.format.tags() {
+            self.queue.metadata_choice = Some(settings.metadata);
+        }
+        settings.switch(format);
+        if format.tags()
+            && let Some(previous) = self.queue.metadata_choice
+        {
+            settings.metadata = previous;
+        }
+    }
     pub fn show_queue(&mut self, tx: &mut Tx) {
         if self.ops.writing {
             return;
@@ -420,6 +440,7 @@ impl State {
             };
             self.queue.reset();
             self.queue.statuses = statuses;
+            self.queue.estimate = convert::Estimate::from_tasks(&plan.tasks);
             self.queue.plan = Some(plan);
             self.queue.finished = true;
         }
@@ -522,10 +543,12 @@ impl State {
             match event {
                 Event::Preview(Ok(tasks)) => {
                     self.queue.statuses = vec![Status::Preview; tasks.len()];
+                    self.queue.estimate = convert::Estimate::from_tasks(&tasks);
                     self.queue.preview = tasks;
                 }
                 Event::Ready(Ok(plan)) => {
                     self.queue.statuses = vec![Status::Pending; plan.tasks.len()];
+                    self.queue.estimate = convert::Estimate::from_tasks(&plan.tasks);
                     self.queue.plan = Some(plan);
                 }
                 Event::Preview(Err(e)) | Event::Ready(Err(e)) => self.queue.error = Some(e),

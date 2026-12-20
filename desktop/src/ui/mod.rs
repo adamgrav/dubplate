@@ -15,6 +15,7 @@ mod batch;
 mod chart;
 mod drafts;
 mod fields;
+mod guidance;
 mod help;
 mod icons;
 mod operations;

@@ -309,7 +309,43 @@ pub struct Task {
     pub bits: u16,
     pub skipped: Vec<String>,
     pub required: u64,
+    pub audio_bytes: Option<u64>,
 }
+/// Estimates describe audio data, excluding tags, artwork and container
+/// overhead. The space check uses a separate, more conservative budget.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Estimate {
+    pub source_bytes: u64,
+    pub seconds: f64,
+    pub audio_bytes: Option<u64>,
+    pub lower_depth: bool,
+    pub downsample: bool,
+    pub upsample: bool,
+    pub lossy_source: bool,
+}
+impl Estimate {
+    pub fn from_tasks(tasks: &[Task]) -> Self {
+        let mut total = Self {
+            audio_bytes: Some(0),
+            ..Self::default()
+        };
+        for task in tasks {
+            let t = &task.item.track;
+            total.seconds += t.duration;
+            total.source_bytes = total.source_bytes.saturating_add(t.stamp.size);
+            total.audio_bytes = total
+                .audio_bytes
+                .zip(task.audio_bytes)
+                .map(|(n, m)| n.saturating_add(m));
+            total.lower_depth |= task.bits > 0 && task.bits < t.bits;
+            total.downsample |= task.rate < t.rate;
+            total.upsample |= task.rate > t.rate;
+            total.lossy_source |= matches!(t.codec.as_str(), "MP3" | "AAC" | "Opus" | "Vorbis");
+        }
+        total
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub root: PathBuf,
@@ -487,8 +523,16 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             .filter(|(k, v)| !portable(settings, &t, k, v))
             .map(|(k, _)| k.clone())
             .collect();
+        let pcm = (t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64;
+        let audio_bytes = if bits > 0 {
+            Some(pcm)
+        } else if settings.quality <= 10 {
+            None
+        } else {
+            Some((t.duration * f64::from(settings.quality) * 125.).round() as u64)
+        };
         let size = if bits > 0 {
-            (t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64
+            pcm
         } else {
             let kbps = if settings.quality <= 10 {
                 320
@@ -505,6 +549,7 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             bits,
             skipped,
             required: size,
+            audio_bytes,
         });
     }
     for task in &tasks {
