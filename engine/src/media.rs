@@ -657,6 +657,27 @@ mod tests {
         discover(&[d.path().into()], true, &cancel, |_| panic!("cancelled"));
     }
     #[test]
+    fn discovery_skips_hidden_trees_and_rejects_a_link_as_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let album = dir.path().join("album");
+        let hidden = album.join(".staging");
+        fs::create_dir_all(&hidden).unwrap();
+        fs::write(hidden.join("draft.flac"), []).unwrap();
+        fs::write(album.join("10.flac"), []).unwrap();
+        fs::write(album.join("2.flac"), []).unwrap();
+        let link = dir.path().join("alias");
+        std::os::unix::fs::symlink(&album, &link).unwrap();
+
+        let mut files = Vec::new();
+        discover(&[link, album.clone()], true, &Cancel::default(), |entry| {
+            files.push(entry);
+        });
+        assert_eq!(files.len(), 3);
+        assert!(files[0].is_err());
+        assert_eq!(files[1].as_ref().unwrap(), &album.join("2.flac"));
+        assert_eq!(files[2].as_ref().unwrap(), &album.join("10.flac"));
+    }
+    #[test]
     fn external_edits_are_detected() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("test.flac");
