@@ -194,3 +194,116 @@ fn raw_aac_uses_the_packet_timeline_even_after_a_quiet_intro() -> Result<()> {
     assert!((strongest(&output, 15.5) - 3300.).abs() < 50.);
     Ok(())
 }
+
+fn texture(t: f64) -> f64 {
+    let n = (t * 48000.).round() as u32;
+    let x = n.wrapping_mul(123456789) ^ n.wrapping_mul(4189).rotate_left(17);
+    let v = x.wrapping_mul(85736101).rotate_right(8);
+    (f64::from(v) / f64::from(u32::MAX) - 0.5) * 1.6
+}
+#[test]
+fn signed_delay_overlap_and_unscaled_difference() -> Result<()> {
+    use analysis::difference::{Alignment::*, compare};
+    let temp = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let source = temp.path().join("Source.wav");
+    let later = temp.path().join("Later.wav");
+    let quiet = temp.path().join("Half gain.wav");
+    let delay = 5309;
+    let shift = delay as f64 / 48000.;
+    wave(&source, 48000, 4., texture)?;
+    wave(&later, 48000, 4. + shift, |t| {
+        if t + 1e-10 < shift {
+            0.
+        } else {
+            texture(t - shift)
+        }
+    })?;
+    wave(&quiet, 48000, 4., |t| 0.5 * texture(t))?;
+    let a = media::read(&source, &token)?;
+    let b = media::read(&later, &token)?;
+    let c = media::read(&quiet, &token)?;
+    let full = Request::default();
+    let ab = compare(&a, &b, full, &token, |_| {})?;
+    assert_eq!(ab.measures.alignment, Matched(delay));
+    assert!(ab.measures.identical);
+    assert_eq!(ab.measures.relative_db, Some(f64::NEG_INFINITY));
+    assert_eq!(ab.measures.frames, 192000);
+    assert_eq!(ab.spectrum.peak, 0.);
+    assert_eq!(ab.spectrum.level(4.01, 400.), None);
+    let ba = compare(&b, &a, full, &token, |_| {})?;
+    assert_eq!(ba.measures.alignment, Matched(-delay));
+    assert_eq!(ba.spectrum.level(shift / 2., 400.), None);
+    assert_eq!(ba.spectrum.level(shift + 0.01, 400.), Some(-150.));
+    assert_eq!(ba.measures.frames, ab.measures.frames);
+    assert!(ba.measures.identical);
+    let zoom = Request {
+        start: 3.119,
+        length: Some(0.5),
+        ..full
+    };
+    let clip = compare(&b, &a, zoom, &token, |_| {})?;
+    assert!(clip.measures.identical);
+    assert_eq!(clip.measures.frames, 24000);
+    let different = compare(&a, &c, full, &token, |_| {})?;
+    let m = different.measures;
+    assert!(!m.identical);
+    assert_eq!(m.alignment, Matched(0));
+    assert!((m.level_db.unwrap() + 6.0206).abs() < 0.001);
+    assert!((m.relative_db.unwrap() + 6.0206).abs() < 0.001);
+    assert!(m.correlation.unwrap() > 0.99999);
+    Ok(())
+}
+
+#[test]
+fn unrelated_silent_and_stale_pairs_do_not_imply_a_match() -> Result<()> {
+    use analysis::difference::{Alignment::*, compare};
+    let temp = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let a = temp.path().join("Silence.wav");
+    let b = temp.path().join("Tone.wav");
+    let c = temp.path().join("Noise.wav");
+    wave(&a, 48000, 1., |_| 0.)?;
+    wave(&b, 48000, 1., |t| (440. * TAU * t).sin())?;
+    wave(&c, 48000, 1., texture)?;
+    let a = media::read(&a, &token)?;
+    let b = media::read(&b, &token)?;
+    let c = media::read(&c, &token)?;
+    let compare = |a, b| compare(a, b, Request::default(), &token, |_| {});
+    let null = compare(&a, &a)?.measures;
+    assert_eq!(null.alignment, Uncertain);
+    assert_eq!(null.level_db, None);
+    assert_eq!(null.relative_db, None);
+    assert!(null.identical);
+    assert_eq!(compare(&a, &b)?.measures.correlation, None);
+    assert_eq!(compare(&b, &c)?.measures.alignment, Uncertain);
+    let mut stereo = a.clone();
+    stereo.channels = 2;
+    assert!(compare(&stereo, &c).is_err());
+    fs::write(&b.path, b"replaced")?;
+    assert!(compare(&b, &c).is_err());
+    token.cancel();
+    assert!(compare(&c, &c).is_err());
+    Ok(())
+}
+
+#[test]
+fn residual_at_common_rate_localizes_missing_high_frequencies() -> Result<()> {
+    use analysis::difference::{Alignment::*, compare};
+    let temp = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let a = temp.path().join("Wide.wav");
+    let b = temp.path().join("Narrow.wav");
+    let base = |t: f64| 0.72 * (TAU * (600. * t + 2100. * t * t)).sin();
+    wave(&a, 44100, 2., |t| base(t) + 0.13 * (TAU * 18000. * t).sin())?;
+    wave(&b, 48000, 2., base)?;
+    let a = media::read(&a, &token)?;
+    let b = media::read(&b, &token)?;
+    let result = compare(&a, &b, Request::default(), &token, |_| {})?;
+    assert_eq!(result.measures.rate, 48000);
+    assert_eq!(result.measures.alignment, Matched(0));
+    assert!((result.measures.relative_db.unwrap() + 15.).abs() < 0.4);
+    assert!((strongest(&result.spectrum, 0.5) - 18000.).abs() < 32.);
+    assert!(result.spectrum.level(0.5, 2700.).unwrap() < -70.);
+    Ok(())
+}

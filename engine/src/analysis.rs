@@ -12,6 +12,8 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod difference;
+
 pub const COLUMNS: usize = 1600;
 pub const ROWS: usize = 768;
 pub const FFT_SIZES: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384];
@@ -61,6 +63,8 @@ pub struct Spectrum {
     pub channels: u16,
     /// Length of the shared time axis in seconds, including any unmeasured tail.
     pub length: f64,
+    /// Measured interval [measured_from, measured), relative to request.start.
+    pub measured_from: f64,
     pub measured: f64,
     /// Time-major maxima of bin amplitudes, encoded as steps of 0.625 dB.
     pub bins: Arc<[u8]>,
@@ -87,7 +91,9 @@ impl Spectrum {
     }
     pub fn level(&self, time: f64, hz: f64) -> Option<f32> {
         let dx = time - self.request.start;
-        if !(0.0..self.measured).contains(&dx) || !(0.0..self.max_freq()).contains(&hz) {
+        if !(self.measured_from..self.measured).contains(&dx)
+            || !(0.0..self.max_freq()).contains(&hz)
+        {
             return None;
         }
         let x = (dx / self.length * COLUMNS as f64) as usize;
@@ -322,6 +328,7 @@ impl Accumulator {
             rate: self.rate,
             channels: self.channels as u16,
             length,
+            measured_from: 0.,
             measured,
             peak: self.peak,
             hits: self.hits,

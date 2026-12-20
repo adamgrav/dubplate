@@ -98,7 +98,8 @@ pub fn render(s: &Spectrum, axis: Axis) -> Vec<u8> {
         let end = (((x + 1) as f64 * ratio) as usize)
             .min(COLUMNS)
             .max(start + 1);
-        let missing = start >= COLUMNS || x as f64 * axis.length / COLUMNS as f64 >= s.measured;
+        let time = x as f64 * axis.length / COLUMNS as f64;
+        let missing = start >= COLUMNS || !(s.measured_from..s.measured).contains(&time);
         for (y, bound) in bounds.iter().enumerate() {
             let mut px = if !missing && let Some((lo, hi)) = *bound {
                 let mut max = 0;

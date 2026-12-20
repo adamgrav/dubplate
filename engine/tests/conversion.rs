@@ -455,3 +455,44 @@ fn sample_changes_and_audio_estimates_follow_the_resolved_plan() -> Result<()> {
     assert!(!totals.lower_depth && !totals.downsample && totals.upsample);
     Ok(())
 }
+
+#[test]
+fn difference_preserves_lossless_null_and_accounts_for_encoder_delay() -> Result<()> {
+    use dubplate_engine::analysis::{
+        Request,
+        difference::{self, Alignment},
+    };
+    let dir = tempfile::tempdir()?;
+    let item = item(dir.path())?;
+    let cancel = Cancel::default();
+    for format in [
+        Format::Flac,
+        Format::Opus,
+        Format::Mp3,
+        Format::Aac,
+        Format::Adts,
+    ] {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.template = format!("outputs/{format:?}/{{filename}}");
+        let plan = Plan::build(vec![item.clone()], dir.path(), settings, &cancel)?;
+        let path = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+        let out = media::read(&path, &cancel)?;
+        let m =
+            difference::compare(&item.track, &out, Request::default(), &cancel, |_| {})?.measures;
+        assert!(
+            m.duration() > 1.94 && m.duration() <= 2.001,
+            "{format:?} {m:?}"
+        );
+        assert_eq!(m.identical, format == Format::Flac, "{format:?} {m:?}");
+        assert!(m.correlation.unwrap() > 0.95, "{format:?} {m:?}");
+        assert!(m.relative_db.unwrap() < -6., "{format:?} {m:?}");
+        if format == Format::Adts {
+            // Raw AAC carries encoder priming without a container edit list.
+            assert!(matches!(m.alignment, Alignment::Matched(1..)), "{m:?}");
+        } else {
+            assert_eq!(m.alignment, Alignment::Matched(0), "{format:?} {m:?}");
+        }
+    }
+    Ok(())
+}
