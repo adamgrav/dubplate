@@ -4,7 +4,10 @@ Inspect a recording, edit an album and make listening copies in one offline Mac 
 Dubplate opens files directly from Finder. Browsing and analysis are silent. There
 is no library import, account, network lookup or telemetry.
 
-![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/compare.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/album-dark.png">
+  <img alt="Tidal Studies with the file tree, tag editor, waveform and spectrogram" src="docs/album.png">
+</picture>
 
 **Apple Silicon · macOS 14+ · Source preview**
 
@@ -25,6 +28,9 @@ synthetic demo album. The locally signed app contains its own FFmpeg, ffprobe,
 runtime libraries and demo recordings. It runs without a Nix shell. This build
 is for local testing and has no Developer ID signature or notarization.
 
+Dubplate follows the system appearance. In **View options** at the top right,
+choose [Light](docs/album.png) or [Dark](docs/album-dark.png) to override it.
+
 ## Try a track
 
 1. Open the demo with **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
@@ -34,10 +40,11 @@ is for local testing and has no Developer ID signature or notarization.
    decoded signals differ, then **Show A/B** to go back. A cutoff alone cannot
    establish a recording’s source or encoding history.
 2. Drag on either plot to zoom both. Use **⇧←** and **⇧→** to pan, **⌘0** to fit
-   and **⇧⌘E** to export a labeled PNG. The FFT and Scale menus control detail,
-   channel, frequency range and color mapping. Choose **Scale → Classic** for
-   the original purple palette. The default **Breakwater** palette follows
-   the same dB scale. Both work in either theme and in PNG exports.
+   and **⇧⌘E** to export a labeled PNG. Use **FFT** for detail and channel.
+   The menu beside it sets the frequency range, dB scale and palette. It shows
+   the palette name or **Scale** when space is tight. The default **Breakwater**
+   and purple **Classic** palettes use the same calibration in both themes and
+   in exported PNGs.
 3. Press **Space** to listen. Click the waveform to seek, drag to loop and press
    **⌘\\** to switch sources. **Match loudness**
    lowers the louder side for playback only. Orange waveform bars mark full-scale
@@ -46,7 +53,7 @@ is for local testing and has no Developer ID signature or notarization.
    three seconds, goes back one track. **⌘→** advances in visible table order.
 4. Press **⌘1** to return to the split view. **⌘/** opens the offline shortcut guide.
 
-![Difference view showing the frequencies removed from the demo track above 12 kHz](docs/difference.png)
+![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/compare.png)
 
 ## Prepare an album
 
