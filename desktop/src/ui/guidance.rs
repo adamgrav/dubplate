@@ -1,71 +1,46 @@
 use super::*;
+use crate::queue::{PRESETS, Sizes};
 use dubplate_engine::convert::{Estimate, Format, Metadata, Settings};
 
-#[derive(Clone, Copy)]
-struct Preset {
-    key: &'static str,
-    title: &'static str,
-    detail: &'static str,
-    format: Format,
-    quality: u16,
-}
-const PRESETS: &[Preset] = &[
-    Preset {
-        key: "everyday",
-        title: "Everyday",
-        detail: "Opus · 160 kbps",
-        format: Format::Opus,
-        quality: 160,
-    },
-    Preset {
-        key: "compact",
-        title: "Small files",
-        detail: "Opus · 96 kbps",
-        format: Format::Opus,
-        quality: 96,
-    },
-    Preset {
-        key: "apple",
-        title: "Apple devices",
-        detail: "AAC · 256 kbps",
-        format: Format::Aac,
-        quality: 256,
-    },
-    Preset {
-        key: "compatible",
-        title: "Older players",
-        detail: "MP3 · V0",
-        format: Format::Mp3,
-        quality: 0,
-    },
-    Preset {
-        key: "archive",
-        title: "Lossless",
-        detail: "FLAC · Auto",
-        format: Format::Flac,
-        quality: 0,
-    },
-    Preset {
-        key: "studio",
-        title: "Editing",
-        detail: "WAV · Auto",
-        format: Format::Wav,
-        quality: 0,
-    },
-];
-pub(super) fn presets(settings: &Settings, p: Palette) -> El {
+pub(super) fn presets(settings: &Settings, sizes: Option<&Sizes>, p: Palette) -> El {
     let mut group = row().key("presets").w_full().gap(7.);
-    for &preset in PRESETS {
-        let on = preset.format == settings.format
-            && preset.quality == settings.quality
-            && preset.format.rates()[0] == settings.rate;
+    for (i, (key, title, format)) in PRESETS.into_iter().enumerate() {
+        let detail = match format {
+            Format::Aac | Format::Opus => format!(
+                "{} · {} kbps",
+                if format == Format::Aac { "AAC" } else { "Opus" },
+                format.choices()[0].0
+            ),
+            Format::Mp3 => "MP3 · V0".into(),
+            _ => format!("{} · Auto", format.label()),
+        };
+        let (size, hint) = match sizes.map(|v| &v[i]) {
+            Some(Ok(Some(bytes))) => (
+                format!("≈ {}", library::bytes(*bytes)),
+                "Estimated audio only. Tags, artwork and container overhead add to the file size.",
+            ),
+            Some(Ok(None)) => (
+                "Varies".into(),
+                if format == Format::Flac {
+                    "The size depends on how well the audio compresses."
+                } else {
+                    "V0 adjusts the bitrate to the music."
+                },
+            ),
+            Some(Err(e)) => ("Check settings".into(), e.as_str()),
+            None => ("—".into(), "Choose tracks to estimate the audio size."),
+        };
+        let on = format == settings.format
+            && format.choices()[0].0 == settings.quality
+            && format.rates()[0] == settings.rate;
         let ink = if on { p.inverse } else { p.ink };
         let bg = if on { p.selected } else { p.control };
         group = group.child(
             col()
-                .key(format!("preset-{}", preset.key))
+                .key(format!("preset-{key}"))
                 .role("button")
-                .label(format!("{} · {}", preset.title, preset.detail))
+                .label(format!("{title} · {detail} · {size}"))
+                .help(hint.to_owned())
                 .focusable(true)
                 .focus_border(p.accent)
                 .a11y_selected(on)
@@ -73,26 +48,24 @@ pub(super) fn presets(settings: &Settings, p: Palette) -> El {
                 .w(0.)
                 .min_w(0.)
                 .grow(1.)
-                .h(53.)
+                .h(70.)
                 .gap(3.)
                 .center()
                 .radius(7.)
                 .border(1., if on { bg } else { p.line })
                 .fill(bg)
                 .hover(if on { bg } else { p.hover })
-                .child(label(preset.title, 13., 630., ink))
+                .child(label(title, 13., 630., ink))
                 .child(
-                    label(
-                        preset.detail,
-                        11.5,
-                        500.,
-                        if on { p.inverse } else { p.muted },
-                    )
-                    .a11y_hidden(),
+                    label(detail, 11.5, 500., if on { p.inverse } else { p.muted }).a11y_hidden(),
+                )
+                .child(
+                    label(size, 11.5, 560., if on { ink } else { p.muted })
+                        .key(format!("size-{key}"))
+                        .a11y_hidden(),
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.set_format(preset.format);
-                    s.prefs.encoding.quality = preset.quality;
+                    s.set_format(format);
                     tx.instant();
                 }),
         );
@@ -109,14 +82,12 @@ fn guidance(settings: &Settings, stats: &Estimate) -> String {
             "Opus saves space at this bitrate. Complex passages can sound less clear."
         }
         Opus if q <= 160 => {
-            "For everyday listening, start at 160 kbps. Variable bitrate (VBR) adapts to the music."
+            "Opus VBR saves space. Check that your player opens .opus files."
         }
         Opus => {
             "Higher Opus bitrates cost more space and can reduce artifacts. Encoding stays lossy."
         }
-        Aac => {
-            "AAC in M4A works well on Apple devices. Higher bitrates trade space for fewer artifacts."
-        }
+        Aac => "AAC in M4A works on most phones and computers. 256 kbps suits music.",
         Adts => {
             "Raw AAC is for players that require an .aac stream. Choose M4A for tags and cover art."
         }
@@ -183,7 +154,7 @@ pub(super) fn advice(settings: &Settings, stats: &Estimate, ready: bool, p: Pale
     };
     let policy = match settings.metadata {
         Metadata::WithArt if matches!(f, Format::Aac | Format::Alac) => {
-            "Descriptive tags and one untyped cover."
+            "Descriptive tags and one cover. Opus keeps more custom FLAC fields."
         }
         Metadata::WithArt if matches!(f, Format::Flac | Format::Vorbis | Format::Opus) => {
             "Tags, artwork and compatible custom comments."

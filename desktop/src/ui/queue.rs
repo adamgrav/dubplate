@@ -151,7 +151,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .py(16.)
         .gap(11.);
     if !fixed {
-        controls = controls.child(super::guidance::presets(preset, p));
+        controls = controls.child(super::guidance::presets(preset, q.sizes.as_ref(), p));
         let mut group = row().key("queue-source").w_full().gap(5.).items_center();
         if let Some(item) = &q.original {
             group = group

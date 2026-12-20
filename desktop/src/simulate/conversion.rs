@@ -39,7 +39,7 @@ impl Model for Conversion {
         Ok(Self {
             window,
             dest: tempfile::tempdir().unwrap(),
-            format: Format::Opus,
+            format: Format::Aac,
             folder: false,
             template: "{filename}".into(),
         })

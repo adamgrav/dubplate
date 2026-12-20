@@ -88,8 +88,11 @@ or export a retained version to a new name. Leave hidden `.dubplate-*` files in
 place. Cleanup can permanently remove the retained versions. Keep a separate backup.
 
 **⌘E** opens conversion. Choose a starting point or adjust the individual
-controls. **Everyday** uses Opus at 160 kbps VBR. **Small files** uses 96 kbps.
-Opus runs at 48 kHz and encodes up to 20 kHz. Keep FLAC at the original rate
+controls. **Everyday** starts with 256 kbps AAC in M4A. **Efficient** uses
+160 kbps VBR Opus for smaller listening copies. Compare estimated audio
+sizes on the cards. **Legacy** and **Lossless** show *Varies* because the
+compressed size depends on the music. Opus runs at 48 kHz and encodes up
+to 20 kHz. Keep FLAC at the original rate
 and depth for a lossless collection. Check the estimated audio size, omitted
 fields and destination before starting.
 Browse while the queue runs. **Convert** starts a fresh setup when idle.

@@ -22,9 +22,9 @@ use tempfile::NamedTempFile;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Format {
     #[default]
+    Aac,
     Opus,
     Mp3,
-    Aac,
     Vorbis,
     Flac,
     Alac,
@@ -33,9 +33,9 @@ pub enum Format {
     Adts,
 }
 pub const FORMATS: &[Format] = &[
+    Format::Aac,
     Format::Opus,
     Format::Mp3,
-    Format::Aac,
     Format::Vorbis,
     Format::Flac,
     Format::Alac,
@@ -169,9 +169,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            format: Format::Opus,
-            quality: 160,
-            rate: 48000,
+            format: Format::Aac,
+            quality: 256,
+            rate: 0,
             metadata: Metadata::WithArt,
             template: "{filename}".into(),
         }
@@ -195,6 +195,28 @@ impl Settings {
             .iter()
             .find(|t| t.0 == self.quality)
             .map_or("Choose quality", |t| t.1)
+    }
+    /// Compare presets even when the destination or filename is invalid.
+    /// Lossless compression ratios and quality-based VBR require an encode.
+    pub fn estimated_size(&self, items: &[Item], cancel: &Cancel) -> Result<Option<u64>> {
+        let mut sum = Some(0u64);
+        for item in items {
+            cancel.check()?;
+            let t = &item.track;
+            let (rate, bits) = self.resolved(t)?;
+            let bytes = self.audio_size(t, rate, bits);
+            sum = sum.zip(bytes).map(|(a, b)| a.saturating_add(b));
+        }
+        Ok(sum.filter(|_| !matches!(self.format, Format::Flac | Format::Alac)))
+    }
+    fn audio_size(&self, t: &Track, rate: u32, bits: u16) -> Option<u64> {
+        if bits > 0 {
+            Some((t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64)
+        } else if self.quality <= 10 {
+            None
+        } else {
+            Some((t.duration * f64::from(self.quality) * 125.).round() as u64)
+        }
     }
     fn resolved(&self, t: &Track) -> Result<(u32, u16)> {
         ensure!(
@@ -523,16 +545,9 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             .filter(|(k, v)| !portable(settings, &t, k, v))
             .map(|(k, _)| k.clone())
             .collect();
-        let pcm = (t.duration * rate as f64 * t.channels as f64 * f64::from(bits / 8)) as u64;
-        let audio_bytes = if bits > 0 {
-            Some(pcm)
-        } else if settings.quality <= 10 {
-            None
-        } else {
-            Some((t.duration * f64::from(settings.quality) * 125.).round() as u64)
-        };
+        let audio_bytes = settings.audio_size(&t, rate, bits);
         let size = if bits > 0 {
-            pcm
+            audio_bytes.expect("PCM size for resolved depth")
         } else {
             let kbps = if settings.quality <= 10 {
                 320

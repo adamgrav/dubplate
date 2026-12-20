@@ -476,7 +476,14 @@ fn encode_and_compare_from_queue() {
     rt.click("convert-button");
     wait(&mut rt, |s| !s.queue.busy());
     assert_eq!(rt.state.queue.tasks().len(), 1);
-    assert_eq!(rt.state.queue.tasks()[0].target.to_str(), Some("01.opus"));
+    assert_eq!(rt.state.queue.tasks()[0].target.to_str(), Some("01.m4a"));
+    let sizes = rt.state.queue.sizes.as_ref().unwrap();
+    assert_eq!(sizes[0], Ok(Some(1_228_800)));
+    assert_eq!(sizes[1], Ok(Some(768_000)));
+    assert_eq!(sizes[2], Ok(None));
+    assert_eq!(sizes[3], Ok(None));
+    assert_eq!(sizes[4], Ok(Some(7_372_800)));
+    assert!(rt.find("preset-compact").is_none());
     assert!(rt.state.queue.plan.is_none());
     rt.state.start_queue();
     assert!(!rt.state.queue.running);
@@ -505,7 +512,7 @@ fn encode_and_compare_from_queue() {
         rt.state.queue.statuses
     );
     assert!(rt.state.queue.sources().is_empty());
-    assert!(temp.path().join("01.opus").is_file());
+    assert!(temp.path().join("01.m4a").is_file());
     rt.click("convert-button");
     rt.frame(DT);
     assert!(!rt.state.queue.finished);
@@ -521,7 +528,7 @@ fn encode_and_compare_from_queue() {
         rt.state.scope.reference.as_ref().unwrap().track.codec,
         "FLAC"
     );
-    assert_eq!(rt.state.inspected_track().unwrap().codec, "Opus");
+    assert_eq!(rt.state.inspected_track().unwrap().codec, "AAC");
     assert_eq!(rt.state.library.track().unwrap().codec, "FLAC");
     assert_eq!(rt.state.library.rows.len(), 5);
     assert!(
@@ -534,7 +541,7 @@ fn encode_and_compare_from_queue() {
         rt.state
             .scope
             .caption(rt.state.inspected_track().unwrap(), false)
-            .contains("Converted · Opus")
+            .contains("Converted · AAC")
     );
     rt.click("difference");
     wait(&mut rt, |s| !s.scope.busy());
@@ -552,7 +559,7 @@ fn encode_and_compare_from_queue() {
     rt.frame(DT);
     rt.click("last-results");
     wait(&mut rt, |s| s.queue.finished && !s.queue.checking());
-    let output = temp.path().join("01.opus");
+    let output = temp.path().join("01.m4a");
     std::fs::write(&output, b"replaced externally").unwrap();
     rt.click("ab-0");
     wait(&mut rt, |s| !s.queue.checking());
@@ -568,7 +575,7 @@ fn encode_and_compare_from_queue() {
     wait(&mut rt, |s| !s.queue.busy());
     let t = &rt.state.queue.plan.as_ref().unwrap().tasks[0];
     assert_eq!(t.item.track.path, library::samples().join("01.flac"));
-    assert!(t.target.ends_with("01.opus"));
+    assert!(t.target.ends_with("01.m4a"));
 }
 
 #[test]
@@ -1242,8 +1249,8 @@ fn retry_queue_keeps_verified_files_and_rechecks_late_collisions() {
     rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
         .unwrap();
     wait(&mut rt, |s| s.queue.plan.is_some());
-    let first = temp.path().join("01.opus");
-    let second = temp.path().join("02.opus");
+    let first = temp.path().join("01.m4a");
+    let second = temp.path().join("02.m4a");
     std::fs::write(&second, b"other file").unwrap();
     rt.click("start-queue");
     wait(&mut rt, |s| s.queue.finished);
@@ -1563,6 +1570,8 @@ fn preview_explains_mono_limits_and_rechecks_when_quality_changes() {
     });
     rt.click("convert-button");
     wait(&mut rt, |s| !s.queue.busy());
+    rt.click("preset-efficient");
+    rt.frame(DT);
     rt.click("quality");
     rt.frame(DT);
     rt.resolve_popup(Some("320")).unwrap();
@@ -2606,11 +2615,10 @@ fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow
         .unwrap();
     let mut first = 0;
     for (name, fmt, quality) in [
-        ("everyday", Format::Opus, 160),
-        ("compact", Format::Opus, 96),
+        ("everyday", Format::Aac, 256),
+        ("efficient", Format::Opus, 160),
         ("compatible", Format::Mp3, 0),
         ("studio", Format::Wav, 0),
-        ("apple", Format::Aac, 256),
         ("archive", Format::Flac, 0),
     ] {
         rt.click(&format!("preset-{name}"));
@@ -2626,11 +2634,39 @@ fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow
         let bytes = rt.state.queue.estimate.audio_bytes;
         match name {
             "everyday" => first = bytes.unwrap(),
-            "compact" => assert!(bytes.unwrap().abs_diff(first * 3 / 5) < 2),
+            "efficient" => assert!(bytes.unwrap().abs_diff(first * 5 / 8) < 2),
             "compatible" => assert_eq!(bytes, None),
             _ => assert!(bytes.is_some()),
         }
     }
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
     Ok(())
+}
+
+#[test]
+fn preset_sizes_follow_selection_and_survive_naming_errors() {
+    use dubplate_engine::convert::Format;
+    let mut rt=app().headless_runtime_with_on_ready((970.,660.),Env::new(true,1.));
+    loaded(&mut rt);
+    rt.click("convert-button");
+    wait(&mut rt, |s| s.queue.sizes.is_some() && !s.queue.busy());
+    let first=rt.state.queue.sizes.clone().unwrap();
+    rt.click("folder");
+    wait(&mut rt, |s| s.queue.tasks().len()==5);
+    let all=rt.state.queue.sizes.clone().unwrap();
+    assert!(all[0].as_ref().unwrap()>first[0].as_ref().unwrap());
+    assert_eq!(all[0],Ok(rt.state.queue.estimate.audio_bytes));
+    rt.state.queue.pattern=TextEdit::new("{album}");
+    wait(&mut rt,|s| s.queue.error.is_some() && !s.queue.busy());
+    assert_eq!(rt.state.queue.sizes.as_ref(),Some(&all));
+    rt.click("original");
+    rt.click("preset-efficient");
+    rt.click("quality");
+    rt.resolve_popup(Some("96")).unwrap();
+    wait(&mut rt, |s| s.queue.tasks().len()==5 && !s.queue.busy());
+    let restored:Settings=serde_json::from_slice(&serde_json::to_vec(&rt.state.prefs).unwrap()).unwrap();
+    assert_eq!(restored.encoding.format,Format::Opus);
+    assert_eq!(restored.encoding.quality,96);
+    assert_eq!(restored.encoding.rate,48000);
+    assert_eq!(rt.state.queue.sizes.unwrap(),all);
 }

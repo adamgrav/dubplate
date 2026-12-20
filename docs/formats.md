@@ -25,7 +25,14 @@ Extract any pictures you want to keep first. M4A only accepts a front-cover edit
 
 ## Choosing an output
 
-| Preset | Output | Settings | Source metadata |
+For phones and computers, start with **Everyday** (AAC in M4A). If your
+player supports Opus, **Efficient** uses a lower target bitrate and can
+preserve more custom FLAC fields. To use 96 kbps Opus, select Efficient
+then change Quality. **Legacy** uses MP3 V0 for older players. **Lossless**
+uses FLAC and **Editing** uses WAV. Check the sample rate and depth when
+working with high-resolution originals.
+
+| Format | Output | Settings | Source metadata |
 | --- | --- | --- | --- |
 | Opus | `.opus` | 96–320 kbps VBR, 48 kHz | Tags and pictures |
 | MP3 | `.mp3` | V0, V2 or 128–320 kbps | Tags and pictures |

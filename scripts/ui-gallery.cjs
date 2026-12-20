@@ -23,7 +23,7 @@ const fixtures = {
     review: ["review-scroll", "copy-folder", "write"],
     drafts: ["draft-scroll", "open-draft-0", "discard-draft-0"],
     retry: ["draft-warning", "draft-stay", "draft-retry", "draft-abandon"],
-    convert: ["preset-everyday","preset-studio","advice","estimate","format", "quality", "pattern", "job-0", "destination"],
+    convert: ["preset-everyday","preset-efficient","preset-compatible","preset-archive","preset-studio","size-efficient","size-everyday","advice","estimate","format", "quality", "pattern", "job-0", "destination"],
     collision: ["queue-problem", "pattern", "format", "destination"],
     history: ["history", "back"],
     help: ["help-scroll", "guide"],
@@ -67,6 +67,14 @@ function capture(name, width, height, theme, scale) {
         const [x, y, w, h] = e.rect;
         assert(x >= -1 && y >= -1 && w > 0 && h > 0 && x + w <= width + 1 && y + h <= height + 1,
             key + " out of bounds " + e.rect);
+    }
+    if (name === "convert") {
+        assert.match(nodes.get("preset-everyday").label, /AAC · 256 kbps/);
+        assert.match(nodes.get("size-everyday").text, /≈ [0-9.]+ MB/);
+        assert.match(nodes.get("size-efficient").text, /≈ [0-9.]+ MB/);
+        for (const id of ["compatible", "archive"]) {
+            assert.equal(nodes.get("size-" + id).text, "Varies");
+        }
     }
     if (name === "bandwidth") {
         assert.match(nodes.get("graph-a-readout").text, /Hatched above 22\.05 kHz/);

@@ -187,7 +187,9 @@ fn raw_aac_uses_the_packet_timeline_even_after_a_quiet_intro() -> Result<()> {
         |_| {},
     )?;
     assert!((strongest(&tail, 15.5) - 3300.).abs() < 50.);
-    let opus = encode(&aac, Settings::default())?;
+    let mut opus_settings = Settings::default();
+    opus_settings.switch(Format::Opus);
+    let opus = encode(&aac, opus_settings)?;
     let reopened = media::read(&opus, &token)?;
     let output = analysis::analyze(&reopened, Request::default(), &token, |_| {})?;
     assert!((s.measured - output.measured).abs() < 0.001);
@@ -346,6 +348,8 @@ fn opus_bandwidth_and_zoomed_residual_at_every_stereo_preset() -> Result<()> {
     assert_eq!(wide.level(5.4, 23000.), None);
     for &(quality, _) in Format::Opus.choices() {
         let settings = Settings {
+            format: Format::Opus,
+            rate: 48000,
             quality,
             template: format!("out-{quality}/{{filename}}"),
             ..Settings::default()

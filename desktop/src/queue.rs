@@ -3,7 +3,7 @@ use crate::{
     jobs::{Job, Lane},
     operations::{Group, Page},
 };
-use dubplate_engine::convert::{self, Plan, Progress, Settings};
+use dubplate_engine::convert::{self, Format, Plan, Progress, Settings};
 use dubplate_engine::{
     media::{self, Stamp, Track},
     save::Item,
@@ -48,7 +48,16 @@ enum Validation {
     Pair(Box<Result<(Track, Track), String>>),
     Reveal(PathBuf),
 }
+pub const PRESETS: [(&str, &str, Format); 5] = [
+    ("everyday", "Everyday", Format::Aac),
+    ("efficient", "Efficient", Format::Opus),
+    ("compatible", "Legacy", Format::Mp3),
+    ("archive", "Lossless", Format::Flac),
+    ("studio", "Editing", Format::Wav),
+];
+pub type Sizes = [Result<Option<u64>, String>; PRESETS.len()];
 enum Event {
+    Sizes(Sizes),
     Preview(Result<Vec<convert::Task>, String>),
     Ready(Result<Arc<Plan>, String>),
     Update(usize, Status),
@@ -64,6 +73,7 @@ pub struct Queue {
     preview: Vec<convert::Task>,
     pub statuses: Vec<Status>,
     pub estimate: convert::Estimate,
+    pub sizes: Option<Sizes>,
     pub error: Option<String>,
     pub running: bool,
     pub finished: bool,
@@ -181,6 +191,7 @@ impl Queue {
         self.finished = false;
         self.statuses.clear();
         self.estimate = Default::default();
+        self.sizes = None;
         self.preview.clear();
         self.plan = None;
     }
@@ -344,6 +355,17 @@ impl State {
         self.queue.task = Some(Job::launch(Lane::Preview, &self.wake, move |out| {
             crate::jobs::debounce(100);
             if !out.cancel.cancelled() {
+                let sizes = PRESETS.map(|(_, _, format)| {
+                    let mut preset = Settings::default();
+                    preset.switch(format);
+                    preset
+                        .estimated_size(&items, &out.cancel)
+                        .map_err(|e| e.to_string())
+                });
+                if out.cancel.cancelled() {
+                    return;
+                }
+                out.send(Event::Sizes(sizes));
                 let event = if let Some(folder) = folder {
                     Event::Ready(
                         Plan::build(items, &folder, settings, &out.cancel)
@@ -541,6 +563,7 @@ impl State {
         for event in Job::drain(&mut self.queue.task, 32) {
             changed = true;
             match event {
+                Event::Sizes(sizes) => self.queue.sizes = Some(sizes),
                 Event::Preview(Ok(tasks)) => {
                     self.queue.statuses = vec![Status::Preview; tasks.len()];
                     self.queue.estimate = convert::Estimate::from_tasks(&tasks);

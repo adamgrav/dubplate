@@ -77,6 +77,7 @@ fn all_presets() -> Result<()> {
         // Feed each result through the same input path a later session uses.
         // This exercises PCM and raw AAC inputs as well as tagged sources.
         let mut next = Settings::default();
+        next.switch(Format::Opus);
         if format == Format::Opus {
             next.switch(Format::Flac);
         }
@@ -138,7 +139,9 @@ fn cancellation_and_resampling() -> Result<()> {
     let wav = convert::convert(&down, &down.tasks[0], &token, |_| {})?;
     let probe = media::probe(&wav, &token)?;
     assert_eq!((probe.depth(), probe.rate()), (16, 44100));
-    let opus = Plan::build(vec![item], root, Settings::default(), &token)?;
+    let mut cancelled = Settings::default();
+    cancelled.switch(Format::Opus);
+    let opus = Plan::build(vec![item], root, cancelled, &token)?;
     assert!(convert::convert(&opus, &opus.tasks[0], &token, |_| token.cancel()).is_err());
     assert!(!opus.tasks[0].target.exists());
     assert!(
@@ -422,6 +425,9 @@ fn comment_conversions_retain_custom_text_but_leave_stream_tags_behind() -> Resu
         assert!(art::embedded(&path)?.is_empty());
     }
     let opt = Settings {
+        format: Format::Opus,
+        rate: 48000,
+        quality: 160,
         metadata: Metadata::AudioOnly,
         ..Settings::default()
     };
