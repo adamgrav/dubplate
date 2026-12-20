@@ -124,9 +124,17 @@ pub fn direct(t: &Track) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt as MacMetadataExt;
+        // APFS exchanges document IDs with the names on RENAME_SWAP.
+        // UF_TRACKED alone is common on writable documents. Never clear
+        // flags on an original or whitelist a second flag along with it.
+        let flags = MacMetadataExt::st_flags(&meta);
         ensure!(
-            MacMetadataExt::st_flags(&meta) == 0,
-            "File has special flags. Export a copy instead."
+            flags & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) == 0,
+            "This file is locked. Unlock it in Finder or export a copy."
+        );
+        ensure!(
+            flags & !libc::UF_TRACKED == 0,
+            "macOS file attributes ({flags:#x}) prevent a safe replacement. Export a copy."
         );
     }
     writable(parent(&t.path)?)?;
@@ -204,6 +212,85 @@ pub fn matches(path: &Path, s: Stamp) -> bool {
 mod tests {
     use super::*;
     use crate::{media, tools::Cancel};
+    #[allow(unsafe_code)]
+    fn document_id(file: &File) -> u32 {
+        use std::os::fd::AsRawFd;
+        let mut attrs = libc::attrlist {
+            bitmapcount: 5,
+            reserved: 0,
+            commonattr: libc::ATTR_CMN_DOCUMENT_ID,
+            volattr: 0,
+            dirattr: 0,
+            fileattr: 0,
+            forkattr: 0,
+        };
+        let mut data = [0u32; 2];
+        // SAFETY: an open descriptor and live, aligned buffers for the
+        // attribute selector and returned length + document ID.
+        let status = unsafe {
+            libc::fgetattrlist(
+                file.as_raw_fd(),
+                (&raw mut attrs).cast(),
+                data.as_mut_ptr().cast(),
+                std::mem::size_of_val(&data),
+                libc::FSOPT_ATTR_CMN_EXTENDED,
+            )
+        };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        assert_eq!(data[0], 8);
+        data[1]
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn tracked_documents_keep_their_id_across_save_rename_and_restore() -> Result<()> {
+        use crate::{
+            edit::Patch,
+            save::{self, Item, Mode, Plan},
+        };
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let path = root.join("original.flac");
+        let target = root.join("moved.flac");
+        stdfs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac"),
+            &path,
+        )?;
+        let original = stdfs::read(&path)?;
+        let file = File::open(&path)?;
+        let cancel = Cancel::default();
+        for flags in [libc::UF_TRACKED | libc::UF_HIDDEN, libc::UF_TRACKED] {
+            // SAFETY: the live descriptor belongs to this disposable fixture.
+            assert_eq!(unsafe { libc::fchflags(file.as_raw_fd(), flags) }, 0);
+            let audio = media::read(&path, &cancel)?;
+            assert_eq!(direct(&audio).is_ok(), flags == libc::UF_TRACKED);
+        }
+        let id = document_id(&file);
+        assert_ne!(id, 0);
+        drop(file);
+        for rename in [false, true] {
+            let track = media::read(&path, &cancel)?;
+            let mut patch = Patch::default();
+            patch.put(&track.tags, "TITLE", vec!["Tracked".into()])?;
+            if rename {
+                patch.rename(&path, "moved.flac".into())?;
+            }
+            let plan = Plan::build(vec![Item { track, patch }], Mode::Update, &cancel)?;
+            let report = save::run(plan, &root.join("journal"), &cancel, |_| {})?;
+            assert_eq!(report.error, None);
+            let saved = if rename { &target } else { &path };
+            assert_eq!(document_id(&File::open(saved)?), id);
+            assert_eq!(media::read(saved, &cancel)?.get("TITLE"), "Tracked");
+            let mut journal = save::Journal::open(&report.journal)?;
+            journal.restore(0)?;
+            assert_eq!(document_id(&File::open(&path)?), id);
+            assert_eq!(stdfs::read(&path)?, original);
+            journal.cleanup(0)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn sibling_swap_and_restore() -> Result<()> {
         let dir = tempfile::tempdir()?;

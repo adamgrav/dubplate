@@ -71,7 +71,8 @@ need to retain the original encoded audio and its native metadata.
    the decoded 32-bit integer PCM streams. Resampling and bit-depth reduction can
    change samples.
 4. Direct updates require a writable local APFS volume and an owned, writable,
-   single-link file with ordinary permissions and flags. Dubplate copies filesystem
+   single-link file with ordinary permissions. The macOS document tracking flag
+   is allowed on its own. Other flags block replacement. Dubplate copies filesystem
    metadata and checks permissions, ownership, modification time and extended
    attributes. It swaps in the staged version atomically and retains the original.
    A rename needs a second filesystem operation. The journal tracks each step.
