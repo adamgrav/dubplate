@@ -42,7 +42,7 @@ pub(super) fn presets(settings: &Settings, sizes: Option<&Sizes>, p: Palette) ->
                 .label(format!("{title} · {detail} · {size}"))
                 .help(hint.to_owned())
                 .focusable(true)
-                .focus_border(p.accent)
+                .focus_border(p.focus)
                 .a11y_selected(on)
                 .cursor(Cursor::Pointer)
                 .w(0.)

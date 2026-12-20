@@ -8,7 +8,7 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
             .items_center()
             .h(31.)
             .px(9.)
-            .fill(p.control)
+            .fill(p.field)
             .radius(6.)
             .child(label(&f.text.text, 13., 450., p.ink).w_full());
     }
@@ -40,7 +40,7 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
         input = input.help("Different values. Leave blank to keep each track’s value.");
     }
     if f.error.is_some() {
-        input = input.border(1., p.accent);
+        input = input.border(1., p.warning);
     }
     if inline {
         let active = s.library.active;
@@ -72,11 +72,16 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
         .unwrap_or_else(|| "Empty".into());
     let mut title = row().w_full().h(24.).items_center().child(
         label(
-            name,
-            11.,
+            if raw {
+                name.clone()
+            } else {
+                name.to_uppercase()
+            },
+            10.5,
             600.,
             if f.dirty { p.accent_text } else { p.muted },
         )
+        .font(TextStyle::new(10.5, 600.).tracking(if raw { 0. } else { 0.45 }))
         .w(0.)
         .grow(1.)
         .min_w(0.)
@@ -110,7 +115,7 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
         body = body.child(
             text(msg.clone())
                 .font(TextStyle::new(11., 520.))
-                .color(p.accent_text)
+                .color(p.warning)
                 .w_full()
                 .wrap(),
         );
@@ -126,13 +131,13 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
             text(message.clone())
                 .key("draft-error")
                 .font(TextStyle::new(12., 500.))
-                .color(p.accent_text)
+                .color(p.warning)
                 .w_full()
                 .wrap(),
         );
     }
     if editor.conflicts > 0 {
-        return body.child(text("A source changed after editing. Its draft is separate. Discard the selected drafts to use the current tags.").w_full().wrap().color(p.accent_text)).child(button("discard","Discard selected drafts",p).on_press(State::discard));
+        return body.child(text("A source changed after editing. Its draft is separate. Discard the selected drafts to use the current tags.").w_full().wrap().color(p.warning)).child(button("discard","Discard selected drafts",p).on_press(State::discard));
     }
     if editor.fields.is_empty() {
         let message = if s.library.scan.is_some() {
@@ -153,7 +158,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         .items_center()
         .w_full()
         .gap(2.)
-        .child(label(title, 14., 620., p.ink))
+        .child(label(title, 16., 620., p.ink))
         .child(spacer());
     for (flag, key, icon, desc, can) in [
         (
@@ -206,12 +211,16 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         );
     } else if let Some(reason) = s.library.selection_restriction() {
         body = body.child(
-            text(format!("Export copies only · {reason}"))
-                .key("copy-capability")
-                .font(TextStyle::new(12., 500.))
-                .w_full()
-                .wrap()
-                .color(p.muted),
+            text(if s.library.demo {
+                "Demo album · Export copies only".to_owned()
+            } else {
+                format!("Export copies only · {reason}")
+            })
+            .key("copy-capability")
+            .font(TextStyle::new(12., 500.))
+            .w_full()
+            .wrap()
+            .color(p.muted),
         );
     }
     if raw {
@@ -311,7 +320,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
         .clip_rounded(0.)
         .w(width)
         .h_full()
-        .fill(p.panel)
+        .grain(Panel, p)
         .child(tabs)
         .child(line(p))
         .child(

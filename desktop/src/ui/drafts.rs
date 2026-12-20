@@ -66,7 +66,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                         .items_center()
                         .px(24.)
                         .gap(14.)
-                        .fill(if n % 2 == 0 { p.paper } else { p.sub })
+                        .fill(p.stripe(n))
                         .child(
                             col()
                                 .w(0.)
@@ -110,7 +110,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .key("drafts")
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .grain(Paper, p)
         .child(bar)
         .child(line(p));
     if let Some(message) = &s.editor.storage_error {

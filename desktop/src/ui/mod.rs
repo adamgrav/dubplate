@@ -26,53 +26,24 @@ mod sidebar;
 mod tags;
 use icons::*;
 
-#[derive(Clone, Copy)]
-struct Palette {
-    paper: Color,
-    panel: Color,
-    control: Color,
-    ink: Color,
-    muted: Color,
-    line: Color,
-    hover: Color,
-    brand: Color,
-    accent: Color,
-    accent_text: Color,
-    inverse: Color,
-    selected: Color,
-    sub: Color,
-}
+mod theme;
+use theme::{Browser, Palette, Panel, Paper, Player, Textured};
 fn c(rgb: u32) -> Color {
     Color::srgb(rgb)
 }
-impl Palette {
-    fn new(dark: bool) -> Self {
-        let pair = |a, b| if dark { c(b) } else { c(a) };
-        Self {
-            paper: pair(0xfaf9f6, 0x191b1d),
-            panel: pair(0xf1f1ec, 0x202225),
-            control: pair(0xfffefa, 0x2a2d31),
-            ink: pair(0x202321, 0xf4f3ef),
-            muted: pair(0x646760, 0xadafac),
-            line: pair(0xddded8, 0x373a3d),
-            hover: pair(0xe5e6df, 0x34373a),
-            brand: pair(0xfa5128, 0xff714b),
-            accent: pair(0xeb4c1b, 0xff784d),
-            accent_text: pair(0xb9380a, 0xff835b),
-            inverse: pair(0xffffff, 0x161b1b),
-            selected: pair(0x252928, 0xe2e5e0),
-            sub: pair(0xf4f4ef, 0x1e2022),
-        }
-    }
-}
 fn label(t: impl Into<String>, size: f32, weight: f32, ink: Color) -> El {
     text(t.into())
-        .font(TextStyle::new(size, weight))
+        .font(TextStyle::new(size, weight).tracking(if size >= 16. {
+            -0.035 * size
+        } else {
+            -0.012 * size
+        }))
         .color(ink)
         .truncate()
 }
 fn head(t: impl Into<String>, p: Palette) -> El {
-    label(t.into().to_uppercase(), 10.5, 650., p.muted)
+    label(t.into().to_uppercase(), 10.5, 620., p.muted)
+        .font(TextStyle::new(10.5, 620.).tracking(0.48))
 }
 fn spacer() -> El {
     el().grow(1.)
@@ -96,7 +67,7 @@ fn click(key: &str, title: &str, p: Palette) -> El {
         .border(1., p.line)
         .hover(p.hover)
         .press(p.line)
-        .focus_border(p.accent)
+        .focus_border(p.focus)
 }
 fn inactive(key: &str, title: &str, p: Palette) -> El {
     row()
@@ -154,25 +125,31 @@ fn field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
         .py(7.)
         .px(9.)
         .radius(6.)
-        .fill(p.control)
+        .fill(p.field)
         .border(1., p.line)
-        .focus_border(p.accent)
+        .focus_border(p.focus)
 }
 // Allow for the wider system sharing indicator while the window is captured.
 fn chrome_padding(inset: f32) -> f32 {
     if inset > 0. { inset + 26. } else { 18. }
 }
 fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El {
+    let show_name = width - insets.leading - insets.trailing >= 988.;
     let logo = icon(&GROOVES, 29.).key("logo").color(p.brand);
-    let mut identity = row().items_center().gap(8.).child(logo);
-    if width - insets.leading - insets.trailing >= 988. {
+    let logo = if show_name {
+        logo.role("presentation")
+    } else {
+        logo.label("Dubplate")
+    };
+    let mut identity = row().items_center().gap(7.).child(logo);
+    if show_name {
         identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
     }
     let mut group = row()
         .padding(3.)
         .gap(2.)
         .radius(8.)
-        .fill(p.panel)
+        .fill(c(0x61766d).alpha(0.07))
         .border(1., p.line);
     for (mode, key, title, hint) in [
         (Layout::Split, "split", "Split", "Table and spectrum · ⌘1"),
@@ -200,7 +177,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
             .pr(chrome_padding(insets.trailing))
             .gap(12.)
             .items_center()
-            .fill(p.paper)
+            .grain(Panel, p)
             .child(identity)
             .child(
                 button("back-album", "Back to tracks", p)
@@ -222,7 +199,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         .pr(chrome_padding(insets.trailing))
         .items_center()
         .gap(8.)
-        .fill(p.paper)
+        .grain(Panel, p)
         .child(identity)
         .child(symbol("side", "Toggle file browser", &SIDE, p).on_press(
             |s: &mut State, tx: &mut Tx| {
@@ -472,7 +449,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
         .items_center()
         .pl(16.)
         .pr(9.)
-        .fill(p.sub);
+        .grain(Panel, p);
     for (index, &(col, col_width)) in columns.iter().enumerate() {
         let text = match l.sort {
             Some((v, d)) if v == col => format!("{} {}", col.label(), if d { "↓" } else { "↑" }),
@@ -519,13 +496,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                 let item = &lib.rows[i];
                 let selected = lib.selected.contains(&i);
                 let active = lib.active == Some(i);
-                let bg = if selected {
-                    p.selected
-                } else if n % 2 == 1 {
-                    p.sub
-                } else {
-                    p.paper
-                };
+                let bg = if selected { p.selected } else { p.stripe(n) };
                 let mut r = row()
                     .role("row")
                     .row_index(n + 2)
@@ -554,38 +525,39 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                     r = r.on_press(move |s: &mut State, tx: &mut Tx| s.select(i, tx));
                 }
                 if item.edited.is_some() || item.conflict {
-                    r = r.child(
-                        el().size(6., 6.)
-                            .radius(3.)
-                            .absolute(8., 13.)
-                            .fill(p.accent),
-                    );
+                    r = r.child(el().size(6., 6.).radius(3.).absolute(9., 13.).fill(
+                        if item.conflict {
+                            p.warning
+                        } else if selected {
+                            p.inverse
+                        } else {
+                            p.dirty
+                        },
+                    ));
                 }
                 if active {
                     r = r.child(
-                        el().w(3.)
+                        el().w(4.)
                             .h(ROW_HEIGHT - 8.)
                             .radius(1.5)
-                            .absolute(5., 4.)
-                            .fill(p.accent),
+                            .absolute(4., 4.)
+                            .fill(if p.dark { c(0xd34117) } else { c(0xff673a) }),
                     );
                 }
                 for (index, &(col, col_width)) in columns.iter().enumerate() {
                     let ink = if selected {
                         p.inverse
                     } else if item.error.is_some() {
-                        p.accent_text
-                    } else if col == elastic {
-                        p.ink
+                        p.warning
                     } else {
-                        p.muted
+                        p.ink
                     };
                     let title = item.cell(col);
                     let text = |title: String| {
                         label(
                             title,
                             if col == elastic { 13. } else { 12. },
-                            if col == elastic { 550. } else { 450. },
+                            if col == elastic { 620. } else { 450. },
                             ink,
                         )
                         .pr(6.)
@@ -685,7 +657,7 @@ fn table(s: &State, p: Palette, width: f32) -> El {
                 .h(32.)
                 .w(39.)
                 .items_center()
-                .fill(p.sub)
+                .grain(Panel, p)
                 .child(symbol("columns", "Choose columns", &COLUMNS_ICON, p).on_press(column_menu)),
         )
 }
@@ -839,7 +811,7 @@ fn status(s: &State, p: Palette) -> El {
         .h(32.)
         .px(16.)
         .gap(12.)
-        .fill(p.panel);
+        .grain(Panel, p);
     let summary = format!(
         "{} tracks   ·   {}   ·   {}",
         l.rows.len(),
@@ -948,11 +920,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let (w, h) = cx.window_size();
     if s.scope.conversion.is_some() {
-        return col().key("comparison").w_full().h_full().fill(p.paper)
+        return col().key("comparison").w_full().h_full().grain(Paper,p)
             .child(toolbar(s,p,insets,w)).child(line(p))
             .child(chart::view(s,p,w,h-145.))
             .child(line(p)).child(player::view(s,p,w)).child(line(p))
-            .child(row().w_full().h(32.).items_center().px(16.).fill(p.panel)
+            .child(row().w_full().h(32.).items_center().px(16.).grain(Panel,p)
                .child(label(if !s.status.is_empty(){ s.status.clone() }
                  else {format!("Comparing conversion   ·   {} tracks in the original view   ·   Esc to return",s.library.order.len())},11.5,500.,p.muted).w_full()))
             .on_drop_files(|s:&mut State,files,tx| {
@@ -984,6 +956,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // either optional sibling is removed or reinstated.
     let mut center = col()
         .key("workspace")
+        .grain(Paper, p)
         .h_full()
         .w(0.)
         .grow(1.)
@@ -1001,7 +974,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .h(6.)
                         .cursor(Cursor::ResizeNs)
-                        .fill(p.sub)
+                        .fill(Color::TRANSPARENT)
                         .hover(p.accent)
                         .child(line(p))
                         .on_drag(move |s: &mut State, d: &mut Drag, _| {

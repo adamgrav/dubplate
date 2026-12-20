@@ -195,6 +195,7 @@ dependencies = [
  "anyhow",
  "coreaudio-rs",
  "dubplate-engine",
+ "image",
  "objc2-audio-toolbox",
  "rtrb",
  "rune",

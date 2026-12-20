@@ -49,7 +49,11 @@ glyph!(CLEAR, "M7 7L17 17M7 17L17 7");
 glyph!(UNDO, "M9 5L4 10L9 15M4 10H14Q21 10 20 19");
 glyph!(REDO, "M15 5L20 10L15 15M20 10H10Q3 10 4 19");
 
-glyph!(PLAY, "M7 4L20 12L7 20Z");
+pub static PLAY: Icon = Icon {
+    name: "play",
+    view: 24.,
+    body: r#"<path fill="currentColor" d="M6 3L21 12L6 21Z"/>"#,
+};
 glyph!(PAUSE, "M8 5V19M16 5V19");
 glyph!(STOP, "M5 5H19V19H5Z");
 glyph!(

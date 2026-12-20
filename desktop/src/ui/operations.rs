@@ -4,7 +4,7 @@ use dubplate_engine::save::Phase;
 
 pub(super) fn primary(key: &str, title: &str, p: Palette) -> El {
     click(key, title, p)
-        .fill(p.accent)
+        .fill(c(0xff6035))
         .border(0., p.accent)
         .hover(c(0xff7546))
         .press(c(0xdc4b20))
@@ -26,7 +26,7 @@ pub(super) fn header(
         .gap(14.)
         .pl(chrome_padding(insets.leading))
         .pr(chrome_padding(insets.trailing))
-        .fill(p.panel);
+        .grain(Panel, p);
     if !s.ops.writing {
         bar = bar
             .child(symbol("back", "Back to tracks · Esc", &LEFT, p).on_press(State::exit_review));
@@ -66,7 +66,7 @@ fn footer(s: &State, p: Palette, action: El) -> El {
         .items_center()
         .gap(14.)
         .px(25.)
-        .fill(p.panel)
+        .grain(Panel, p)
         .child(
             text(msg.clone())
                 .w(0.)
@@ -74,7 +74,7 @@ fn footer(s: &State, p: Palette, action: El) -> El {
                 .grow(1.)
                 .font(TextStyle::new(13., 510.))
                 .color(if s.ops.error.is_some() {
-                    p.accent_text
+                    p.warning
                 } else {
                     p.ink
                 })
@@ -103,7 +103,7 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .key("review")
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .grain(Paper, p)
         .child(header(s, p, insets, "Review changes", sub))
         .child(line(p));
     if !ops.writing {
@@ -168,7 +168,7 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .items_center()
         .gap(14.)
         .px(26.)
-        .fill(p.panel)
+        .grain(Panel, p)
         .child(if ops.grouped.len() < ops.lines.len() {
             button(
                 "show-changes",
@@ -214,7 +214,7 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                     .items_center()
                     .gap(14.)
                     .px(26.)
-                    .fill(if i % 2 == 0 { p.paper } else { p.sub })
+                    .fill(p.stripe(i))
                     .child(if v.count > 1 && !s.ops.by_file {
                         label(format!("{} tracks", v.count), 12.5, 600., p.ink)
                             .w(188.)
@@ -280,7 +280,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
         .key("history")
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .grain(Paper, p)
         .child(header(
             s,
             p,
@@ -365,7 +365,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                     ) {
                         p.muted
                     } else {
-                        p.accent_text
+                        p.warning
                     };
                     let mut r = row()
                         .w_full()
@@ -373,7 +373,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                         .px(25.)
                         .gap(9.)
                         .items_center()
-                        .fill(if i % 2 == 0 { p.panel } else { p.paper })
+                        .fill(p.stripe(i))
                         .child(label(entry.phase.label(), 12., 600., muted).w(137.))
                         .child(
                             col()

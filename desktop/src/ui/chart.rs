@@ -222,8 +222,8 @@ fn panel(
         .radius(10.)
         .padding(if compact { 9. } else { 13. })
         .gap(if compact { 5. } else { 7. })
-        .fill(c(0x191922));
-    let lighter = c(0xc9cad3);
+        .fill(c(0x071e27));
+    let lighter = c(0xc1d5ca);
     if let Some(msg) = &inspect.error {
         return panel
             .center()
@@ -323,7 +323,7 @@ fn panel(
             el().absolute_frac(at as f32, 0.)
                 .w(1.5)
                 .h_full()
-                .fill(c(0xffbb60)),
+                .fill(c(0xffedbe)),
         );
     }
     if let Some((x, w)) = s.scope.drag {
@@ -447,7 +447,7 @@ fn panel(
                 .items_center()
                 .gap(9.)
                 .child(
-                    label(name, 12., 560., Color::WHITE)
+                    label(name, 12., 600., c(0xfff4d8))
                         .help(
                             if let (Some(_), Some(a)) = (difference, &s.scope.reference) {
                                 format!("{} minus {}", t.path.display(), a.track.path.display())
@@ -524,7 +524,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
                 .grow(1.)
                 .gap(3.)
                 .child(
-                    label(t.title(), if compact { 16. } else { 18. }, 650., p.ink)
+                    label(t.title(), if compact { 17. } else { 20. }, 650., p.ink)
                         .w_full()
                         .help(t.title()),
                 )

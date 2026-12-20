@@ -168,7 +168,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .key("guide")
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .grain(Paper, p)
         .child(bar)
         .child(line(p))
         .child(

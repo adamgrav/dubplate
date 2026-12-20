@@ -140,7 +140,7 @@ pub fn waveform(s: &Spectrum) -> Vec<u8> {
                 let pixel = if p >= 32767. / 32768. {
                     [244, 87, 46, 255]
                 } else {
-                    [131, 138, 140, 255]
+                    [167, 202, 189, 255]
                 };
                 image[i..i + 4].copy_from_slice(&pixel);
             }

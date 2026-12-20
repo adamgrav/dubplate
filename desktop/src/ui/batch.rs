@@ -161,7 +161,7 @@ pub(super) fn view(s: &State, p: Palette) -> El {
                         .items_center()
                         .px(9.)
                         .gap(8.)
-                        .fill(if i % 2 == 1 { p.panel } else { p.paper })
+                        .fill(p.stripe(i))
                         .child(
                             label(&change.before, 12., 470., p.muted)
                                 .help(&change.before)

@@ -127,7 +127,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         })
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .grain(Paper, p)
         .child(header(
             s,
             p,
@@ -338,7 +338,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                         .px(22.)
                         .items_center()
                         .gap(15.)
-                        .fill(if i % 2 == 0 { p.panel } else { p.paper })
+                        .fill(p.stripe(i))
                         .child(label(format!("{:02}", i + 1), 12., 590., p.muted).w(31.))
                         .child(
                             col()
@@ -514,7 +514,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .px(23.)
             .gap(12.)
             .items_center()
-            .fill(p.panel)
+            .grain(Panel, p)
             .child(small(&msg, p).color(if q.error.is_some() {
                 p.accent_text
             } else {

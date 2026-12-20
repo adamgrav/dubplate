@@ -14,7 +14,7 @@ fn slider(
     control
         .role("slider")
         .focusable(true)
-        .focus_border(p.accent)
+        .focus_border(p.focus)
         .disabled(max <= 0.)
         .range_value(value(s), 0., max)
         .range_step(STEP)
@@ -38,6 +38,7 @@ fn slider(
 }
 
 pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
+    let p = p.ocean();
     let t = &s.transport;
     let playing = t.playing();
     let linked = s.scope.reference.is_some();
@@ -56,18 +57,19 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .w_full()
         .gap(8.)
         .px(16.)
-        .fill(p.paper)
+        .grain(Player, p)
         .child(
             click("play", label_play, p)
-                .w(33.)
-                .h(33.)
+                .w(37.)
+                .h(37.)
                 .px(0.)
-                .radius(17.)
+                .radius(19.)
                 .border(0., p.paper)
-                .fill(p.selected)
-                .hover(p.accent)
+                .fill(c(0xff6035))
+                .hover(c(0xff8259))
+                .press(c(0xe94e24))
                 .help(label_play)
-                .child(icon(glyph, 18.).color(p.inverse))
+                .child(icon(glyph, 20.).color(c(0x092b32)))
                 .on_press(State::play_pause),
         )
         .child(symbol("stop", "Stop", &STOP, p).on_press(|s: &mut State| s.transport.stop()))
@@ -146,7 +148,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
     let clock_w = if duration >= 3600. { 65. } else { 46. };
     let width = (w
         - 32.
-        - 33.
+        - 37.
         - 30.
         - 30.
         - clock_w * 2.
@@ -160,14 +162,14 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .label("Playback position")
         .a11y_value(format!("{elapsed} of {total}"))
         .w(width)
-        .h(34.)
+        .h(38.)
         .cursor(Cursor::Crosshair)
         .help("Click to seek · Drag to loop · Orange bars mark full-scale peaks, which can occur without audible distortion.")
         .on_drag(State::wave_drag);
     if let Some(plot) = wave {
         timeline = timeline.pixels(&plot.wave);
     } else {
-        timeline = timeline.child(el().absolute(0., 16.).w_full().h(2.).fill(p.line));
+        timeline = timeline.child(el().absolute(0., 18.).w_full().h(2.).fill(p.line));
     }
     if let Some((lo, hi)) = t.drag.or(t.repeat) {
         timeline = timeline.child(
@@ -180,7 +182,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         );
     }
     let x = at(position).min(width - 2.);
-    timeline = timeline.child(el().absolute(x, 0.).w(2.).h_full().fill(p.accent));
+    timeline = timeline.child(el().absolute(x, 0.).w(2.).h_full().fill(c(0xff773f)));
     let timeline = slider(
         timeline,
         s,
@@ -209,13 +211,13 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
                 .h(4.)
                 .radius(2.)
                 .fill(p.line)
-                .child(el().w(volume * 76.).h(4.).radius(2.).fill(p.muted))
+                .child(el().w(volume * 76.).h(4.).radius(2.).fill(c(0xffe8b6)))
                 .child(
-                    el().absolute((volume * 76. - 5.).max(0.), -3.)
-                        .w(10.)
-                        .h(10.)
-                        .radius(5.)
-                        .fill(p.ink),
+                    el().absolute((volume * 76. - 6.).max(0.), -4.)
+                        .w(12.)
+                        .h(12.)
+                        .radius(6.)
+                        .fill(c(0xffe8b6)),
                 ),
         )
         .on_drag(|s: &mut State, d: &mut Drag, _| s.adjust_gain((d.x - 26.) / 76.));

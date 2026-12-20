@@ -26,7 +26,7 @@ fn album(s: &State, p: Palette, width: f32, compact: bool) -> El {
         .label("Edit album artwork")
         .role("button")
         .focusable(true)
-        .focus_border(p.accent)
+        .focus_border(p.focus)
         .cursor(Cursor::Pointer)
         .help("Edit artwork")
         .on_press(|s: &mut State, tx: &mut Tx| {
@@ -72,13 +72,13 @@ fn album(s: &State, p: Palette, width: f32, compact: bool) -> El {
         .help(format!("{name} · {artist}\n{action}"))
         .role("button")
         .focusable(true)
-        .focus_border(p.accent)
+        .focus_border(p.focus)
         .expanded(big)
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.prefs.large_cover = !s.prefs.large_cover;
             tx.instant();
         })
-        .child(label(name, 14., 650., p.ink).w_full());
+        .child(label(name, 16., 650., p.ink).w_full());
     let mut info = col().gap(2.).child(title);
     if !artist.is_empty() {
         info = info.child(label(artist, 12., 540., p.muted).w_full());
@@ -98,8 +98,8 @@ fn album(s: &State, p: Palette, width: f32, compact: bool) -> El {
         row()
             .w_full()
             .items_center()
-            .padding(12.)
-            .gap(10.)
+            .padding(14.)
+            .gap(12.)
             .child(art)
             .child(info.w(0.).min_w(0.).grow(1.))
     }
@@ -163,15 +163,11 @@ fn tree_row(s: &State, n: usize, p: Palette, width: f32) -> El {
             },
         )
         .fill(if active && (!folder || s.prefs.folders_only) {
-            p.accent.alpha(0.12)
+            p.ink.alpha(0.12)
         } else {
             Color::TRANSPARENT
         })
-        .hover(if active {
-            p.accent.alpha(0.16)
-        } else {
-            p.hover
-        })
+        .hover(if active { p.ink.alpha(0.16) } else { p.hover })
         .role("treeitem")
         .label(&display)
         .level(entry.depth as u32 + 1)
@@ -188,7 +184,13 @@ fn tree_row(s: &State, n: usize, p: Palette, width: f32) -> El {
                 .role("button")
                 .expanded(open)
                 .help(format!("{action} folder"))
-                .child(icon(if open { &CHEVRON_DOWN } else { &RIGHT }, 13.).color(p.muted))
+                .child(
+                    icon(if open { &CHEVRON_DOWN } else { &RIGHT }, 13.).color(if active {
+                        color
+                    } else {
+                        p.muted
+                    }),
+                )
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.tree_toggle(&path, tx);
                     tx.focus("file-tree", false);
@@ -222,7 +224,7 @@ fn tree_row(s: &State, n: usize, p: Palette, width: f32) -> El {
             label(
                 display,
                 12.,
-                if folder || active { 580. } else { 450. },
+                if folder || active { 600. } else { 500. },
                 if folder { color } else { p.ink },
             )
             .truncate_middle()
@@ -449,6 +451,7 @@ fn bookmarks(s: &State, p: Palette, favorites: bool, cap: usize) -> El {
 }
 
 pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
+    let p = p.ocean();
     let compact = height < 660. && s.prefs.large_cover;
     let cap = if compact { 1 } else { 3 };
     let mut content = col()
@@ -456,7 +459,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         .clip_rounded(0.)
         .w(width)
         .h_full()
-        .fill(p.panel)
+        .grain(Browser, p)
         .child(album(s, p, width, compact))
         .child(line(p))
         .child(tree(s, p, width));
