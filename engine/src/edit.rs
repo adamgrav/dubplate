@@ -67,6 +67,81 @@ impl Patch {
     }
 }
 
+/// Constraints common to the tag blocks in a selection. Restrict changes
+/// only, so an unrelated edit can preserve unusual pre-existing metadata.
+#[derive(Clone, Copy, Default)]
+pub struct FieldRules {
+    id3: bool,
+    legacy: bool,
+    mp4: bool,
+    flac: bool,
+}
+impl FieldRules {
+    pub fn for_tracks<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Self {
+        let mut rules = Self::default();
+        for t in tracks {
+            match crate::media::demuxer(&t.path) {
+                Some("flac") => rules.flac = true,
+                Some("mp3") => {
+                    rules.id3 = true;
+                    rules.legacy |= t.tag_types.iter().any(|k| k == "ID3v2.3");
+                }
+                Some("mov") => rules.mp4 = true,
+                _ => {}
+            }
+        }
+        rules
+    }
+    pub fn protected(self, key: &str) -> bool {
+        self.flac && key.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
+    }
+    pub fn check(self, key: &str, values: &[String]) -> Result<()> {
+        validate(key, values)?;
+        ensure!(
+            !self.protected(key),
+            "The FLAC channel mask controls speaker assignments and cannot be edited as text."
+        );
+        if let Some(first) = values.first() {
+            ensure!(
+                !self.legacy || values.len() == 1,
+                "Repeated {key} values require ID3v2.4"
+            );
+            if self.legacy && matches!(key, "DATE" | "ORIGINALDATE") {
+                ensure!(first.len() == 4, "Use a four-digit year for ID3v2.3");
+            }
+            if key == "BPM" && (self.id3 || self.mp4) {
+                ensure!(
+                    first.parse::<u16>().is_ok(),
+                    "{} tempo needs a whole number",
+                    if self.mp4 { "M4A" } else { "ID3" }
+                );
+            }
+        }
+        Ok(())
+    }
+    pub fn hint(self, key: &str) -> Option<&'static str> {
+        Some(match key {
+            "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL" => {
+                "Whole number from 1 to 65535"
+            }
+            "COMPILATION" => "1 for compilation, 0 for single artist",
+            "DATE" | "ORIGINALDATE" if self.legacy => "Four-digit year for ID3v2.3",
+            "DATE" | "ORIGINALDATE" | "RELEASEDATE" => "YYYY, YYYY-MM or YYYY-MM-DD",
+            "BPM" if self.id3 || self.mp4 => "Whole number from 1 to 65535 BPM",
+            "BPM" => "Positive tempo up to 65535 BPM",
+            "ARTIST" | "ALBUMARTIST" | "COMPOSER" | "GENRE" | "PERFORMER" | "ARTISTS"
+            | "ALBUMARTISTS"
+                if self.legacy =>
+            {
+                "One value for ID3v2.3"
+            }
+            "ARTIST" | "ALBUMARTIST" | "COMPOSER" | "GENRE" | "PERFORMER" | "ARTISTS"
+            | "ALBUMARTISTS" => "Separate values with a semicolon and space",
+            _ => return None,
+        })
+    }
+}
+
 pub fn validate(key: &str, values: &[String]) -> Result<()> {
     ensure!(
         !key.is_empty()

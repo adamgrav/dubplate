@@ -213,8 +213,9 @@ fn preview(opts: Options, tracks: &[Track], cancel: &Cancel) -> Result<Vec<Chang
             if let Some(pattern) = &template {
                 fields = pattern.extract(t)?;
             }
+            let rules = edit::FieldRules::for_tracks([t]);
             for (k, v) in &fields {
-                edit::validate(k, v)?;
+                rules.check(k, v)?;
             }
             fields.retain(|k, v| t.tags.get(k).map(Vec::as_slice).unwrap_or_default() != v);
             let format = |k: &str, v: &[String]| {

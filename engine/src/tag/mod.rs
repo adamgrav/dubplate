@@ -77,12 +77,9 @@ pub fn supported(track: &Track) -> bool {
         )
 }
 pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
+    let rules = edit::FieldRules::for_tracks([track]);
     for (k, v) in &changes.fields {
-        edit::validate(k, v)?;
-        ensure!(
-            track.codec != "FLAC" || !k.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK"),
-            "The FLAC channel mask controls speaker assignments and cannot be edited as text."
-        );
+        rules.check(k, v)?;
     }
     if let Some(name) = &changes.name {
         edit::check_relative(name)?;

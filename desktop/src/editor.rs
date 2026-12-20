@@ -68,6 +68,8 @@ pub struct Editor {
     pub fields: Vec<Field>,
     pub tab: Tab,
     pub inline: Option<String>,
+    pub picker: crate::fields::Picker,
+    pub rules: edit::FieldRules,
     pub custom_key: TextEdit,
     pub custom_value: TextEdit,
     pub open_more: bool,
@@ -160,6 +162,8 @@ impl Editor {
         self.initial.clear();
         self.conflicts = 0;
         self.inline = None;
+        self.picker = Default::default();
+        self.rules = Default::default();
         self.custom_key = TextEdit::new("");
         self.custom_value = TextEdit::new("");
         let rows: Vec<_> = self.bound.iter().map(|&i| &lib.rows[i]).collect();
@@ -167,6 +171,7 @@ impl Editor {
             return;
         }
         self.conflicts = rows.iter().filter(|r| r.conflict).count();
+        self.rules = edit::FieldRules::for_tracks(rows.iter().filter_map(|row| row.track.as_ref()));
         let mut keys: Vec<(String, String)> = BASIC
             .iter()
             .map(|(k, l)| (k.to_string(), l.to_string()))
@@ -277,7 +282,7 @@ impl State {
     pub fn apply_group(
         &mut self,
         ids: &[usize],
-        change: impl FnMut(usize, &Track, &mut Patch) -> Result<()>,
+        mut change: impl FnMut(usize, &Track, &mut Patch) -> Result<()>,
     ) -> Result<()> {
         ensure!(!ids.is_empty(), "Choose tracks to edit");
         let tracks = ids
@@ -289,7 +294,14 @@ impl State {
                     .context("Wait for all tags to load")
             })
             .collect::<Result<Vec<_>>>()?;
-        let paths = self.editor.history.edit(tracks, None, change)?;
+        let paths = self.editor.history.edit(tracks, None, |n, t, p| {
+            change(n, t, p)?;
+            let rules = edit::FieldRules::for_tracks([t]);
+            for (key, values) in &p.fields {
+                rules.check(key, values)?;
+            }
+            Ok(())
+        })?;
         self.sync_paths(paths, true);
         Ok(())
     }
@@ -298,15 +310,6 @@ impl State {
         if let Err(e) = self.apply_group(&ids, |_, t, p| p.put(&t.tags, key, values.clone())) {
             self.status = e.to_string();
         }
-    }
-    pub fn add_custom(&mut self) {
-        let key = self.editor.custom_key.text.trim().to_ascii_uppercase();
-        let values = edit::split(&self.editor.custom_value.text);
-        if key.is_empty() || values.is_empty() {
-            self.status = "Enter a field name and value".into();
-            return;
-        }
-        self.set_field(&key, values);
     }
     fn update_input(&mut self, index: usize) {
         let e = &mut self.editor;
@@ -321,7 +324,7 @@ impl State {
         // A valid prefix (e.g. 2026-02) must not survive as a draft if
         // the complete typed value (2026-02-29) is invalid. Preserve the
         // pre-edit value separately for each track while the error is shown.
-        let invalid = edit::validate(key, &values).err();
+        let invalid = e.rules.check(key, &values).err();
         let result = e.history.edit(tracks, Some(key), |n, t, p| {
             if invalid.is_some() || f.mixed && values.is_empty() {
                 match e.initial[n].as_ref().and_then(|tags| tags.get(key)) {

@@ -13,6 +13,7 @@ const fixtures = {
     album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
     compare: ["graph-a", "graph", "listen-A", "listen-B"],
     table: ["column-scroll", "tag-ALBUMARTIST", "columns"],
+    fields: ["extra-name","field-list","field-options","suggest-ORIGINALDATE","extra-value","extra-add","field-hint"],
     artwork: ["image-well", "choose-art", "front", "back", "leaflet"],
     "batch-art": ["batch-panel", "set-total", "image-well", "sidebar-cover"],
     rename: ["batch-panel", "rename", "stage-batch", "batch-input"],

@@ -10,6 +10,7 @@ pub const ALL: &[Scene] = &[
     ("compare", compare),
     ("table", table),
     ("artwork", artwork),
+    ("fields", fields),
     ("batch-art", batch_art),
     ("rename", rename),
     ("review", review),
@@ -81,6 +82,14 @@ fn compare(s: &mut State) {
     });
     s.library.select(1, false, false);
     settle(s);
+}
+
+fn fields(s: &mut State) {
+    album(s);
+    s.editor.tab = editor::Tab::Raw;
+    s.editor.picker.open = true;
+    s.editor.custom_key = TextEdit::new("date");
+    s.editor.picker.cursor = Some(1);
 }
 
 fn artwork(s: &mut State) {

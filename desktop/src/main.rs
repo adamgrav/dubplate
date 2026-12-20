@@ -4,6 +4,7 @@ mod artwork;
 mod batch;
 mod browser;
 mod editor;
+mod fields;
 mod inspect;
 mod jobs;
 mod library;

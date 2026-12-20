@@ -53,6 +53,10 @@ Click the album title for a larger cover or the artwork to edit it.
 - Set **Album artist** on the selection. Untouched mixed values retain individual
   credits. Use the × beside a field to clear it across the selection. Separate
   multiple artists, composers or genres with a semicolon and a space.
+- **Fields** suggests common names as you type. Use ↓ and Return to choose
+  one, or type a custom name and press Return. **Replace** changes an
+  existing value across the selection. Dates and numbers use the rules of
+  the selected tag formats.
 - Double-click a cell or press **F2** to edit. Return advances to the next row.
   **⌘C** and **⌘V** use visible editable columns in table order. In tabular
   paste, an empty cell keeps its value and a single dash clears it.

@@ -2108,3 +2108,112 @@ fn tree_keeps_room_for_files_in_a_compact_window() {
         assert!(y + height < rt.presented("player").unwrap().0[1]);
     }
 }
+
+#[test]
+fn field_picker_accepts_clicks_keyboard_and_unlisted_names() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("raw");
+    rt.frame(DT);
+    rt.click("field-list");
+    rt.frame(DT);
+    assert!(rt.find("field-options").is_some());
+    rt.click("suggest-ALBUMARTIST");
+    rt.frame(DT);
+    assert_eq!(rt.state.editor.custom_key.text, "ALBUMARTIST");
+    assert!(rt.find("field-options").is_none());
+    rt.key(KeyEvent::from(Key::Text("Collection credit".into())));
+    rt.frame(DT);
+    rt.click("extra-add");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUMARTIST"),
+        "Collection credit"
+    );
+    rt.click("raw");
+    rt.frame(DT);
+    rt.click("extra-name");
+    rt.key(KeyEvent::from(Key::Text("orig".into())));
+    rt.frame(DT);
+    assert!(rt.find("suggest-ORIGINALDATE").is_some());
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    assert_eq!(rt.state.editor.picker.cursor, Some(0));
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert_eq!(rt.state.editor.custom_key.text, "ORIGINALDATE");
+    rt.key(KeyEvent::from(Key::Text("2026-02-29".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().get("ORIGINALDATE"), "");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("2024-02-29".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ORIGINALDATE"),
+        "2024-02-29"
+    );
+    rt.click("raw");
+    rt.frame(DT);
+    rt.click("extra-name");
+    rt.key(KeyEvent::from(Key::Text("shelf number".into())));
+    rt.frame(DT);
+    assert!(rt.find("field-options").is_none());
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Text("B-12".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.track().unwrap().get("SHELF NUMBER"),
+        "B-12"
+    );
+    rt.key(KeyEvent::from(Key::Command('z')));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().get("SHELF NUMBER"), "");
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ORIGINALDATE"),
+        "2024-02-29"
+    );
+}
+
+#[test]
+fn field_rules_follow_the_strictest_selected_writer() {
+    let mut rt = app().headless_runtime_with_on_ready((1150., 780.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.state.set_field("BPM", vec!["128.5".into()]);
+    assert_eq!(rt.state.library.track().unwrap().get("BPM"), "128.5");
+    rt.state.library.rows[3].track.as_mut().unwrap().tag_types = vec!["ID3v2.3".into()];
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    let r = rt.state.editor.rules;
+    assert!(r.check("BPM", &["128.5".into()]).is_err());
+    assert!(r.check("DATE", &["2026-12".into()]).is_err());
+    assert!(r.check("DATE", &["2026".into()]).is_ok());
+    assert!(r.check("ARTIST", &["A".into(), "B".into()]).is_err());
+    assert!(
+        r.check("WAVEFORMATEXTENSIBLE_CHANNEL_MASK", &["1".into()])
+            .is_err()
+    );
+    let drafts = rt.state.editor.history.pending().clone();
+    rt.state.set_field("BPM", vec!["92.75".into()]);
+    assert_eq!(rt.state.editor.history.pending(), &drafts);
+    rt.click("tag-DATE");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("2026".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Text("-12".into())));
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .editor
+            .fields
+            .iter()
+            .any(|f| f.key == "DATE" && f.error.is_some())
+    );
+    assert_eq!(rt.state.editor.history.pending(), &drafts);
+}

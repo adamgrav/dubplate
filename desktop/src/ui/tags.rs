@@ -28,6 +28,14 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
         .label(&f.label)
         .focusable(true)
         .on_edit_opt(move |s: &mut State| s.editor.fields.get_mut(n).map(|field| &mut field.text));
+    if s.editor.rules.protected(&f.key) {
+        return input
+            .disabled(true)
+            .help("Speaker layout is managed by the file format.");
+    }
+    if let Some(hint) = s.editor.rules.hint(&f.key) {
+        input = input.help(hint);
+    }
     if f.mixed {
         input = input.help("Different values. Leave blank to keep each track’s value.");
     }
@@ -78,7 +86,7 @@ fn item(s: &State, p: Palette, n: usize, raw: bool) -> El {
             f.key.clone()
         }),
     );
-    if f.mixed || !f.text.text.is_empty() {
+    if !s.editor.rules.protected(&f.key) && (f.mixed || !f.text.text.is_empty()) {
         title = title.child(
             symbol(
                 &format!("clear-{}", f.key),
@@ -207,28 +215,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         );
     }
     if raw {
-        body = body
-            .child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(5.)
-                    .child(
-                        field("extra-name", "Field name", &editor.custom_key, p)
-                            .w(0.)
-                            .min_w(0.)
-                            .grow(1.)
-                            .on_edit(|s: &mut State| &mut s.editor.custom_key),
-                    )
-                    .child(button("extra-add", "Add", p).on_press(State::add_custom)),
-            )
-            .child(
-                field("extra-value", "Value", &editor.custom_value, p)
-                    .w_full()
-                    .on_edit(|s: &mut State| &mut s.editor.custom_value)
-                    .on_submit(|s: &mut State, _| s.add_custom()),
-            )
-            .child(line(p));
+        body = body.child(super::fields::picker(s, p)).child(line(p));
     }
     let mut i = 0;
     while i < editor.fields.len() {
@@ -306,6 +293,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
                 .w(0.)
                 .grow(1.)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.editor.picker = Default::default();
                     s.editor.tab = tab;
                     tx.scroll_to_instant("inspector", 0., 0.);
                     tx.instant();

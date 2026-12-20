@@ -14,6 +14,7 @@ pub const ROW_HEIGHT: f32 = 32.;
 mod batch;
 mod chart;
 mod drafts;
+mod fields;
 mod help;
 mod icons;
 mod operations;
