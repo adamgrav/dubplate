@@ -89,7 +89,8 @@ recordings out of Git.
 - `just bench` measures first rows and full discovery for 10,000 tiny mono WAVs,
   480 headless scroll steps, selection and cancellation latency, and sampled
   process memory during repeated A/B zooms. It also measures select-all, title
-  sorting and scrolling on 10,000 tagged rows in memory, then converts two
+  sorting, filtering and scrolling on 10,000 tagged rows in memory, typing and
+  undo on 1,000 selected tracks without disk persistence, then converts two
   synthetic FLACs to AAC and Opus with the usual output verification. Headless
   frame timings exclude GPU presentation.
 - `just bench-window` opens a temporary window, reports first presentation,

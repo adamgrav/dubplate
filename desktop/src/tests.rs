@@ -2831,12 +2831,10 @@ fn my_presets_recall_settings_and_default_without_a_destination() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-/// Keep every track selected while the viewport changes. The rows have
-/// realistic tags but never trigger file access outside the demo album.
-#[test]
-#[ignore = "opt-in release measurement with 10,000 selected tracks"]
-fn measure_workspace() {
-    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(true, 1.));
+fn tagged_workspace() -> Runtime<State> {
+    let mut rt = app()
+        .with_state(State::default())
+        .headless_runtime_with_on_ready((1280., 820.), Env::new(true, 1.));
     loaded(&mut rt);
     let lib = &mut rt.state.library;
     let source = lib.track().unwrap().clone();
@@ -2849,6 +2847,63 @@ fn measure_workspace() {
         lib.loaded(i, Ok((t, None)));
     }
     rt.frame(DT);
+    rt
+}
+
+#[test]
+#[ignore = "opt-in release measurement with 1,000 in-memory drafts"]
+fn measure_editing() {
+    let mut rt = tagged_workspace();
+    rt.state.library.sort(library::Column::Title);
+    let mut measurements = vec![];
+    for query in [
+        "a nonexistent recording",
+        "north pier",
+        "recording 02",
+        "test recording",
+        "recording 02",
+    ] {
+        rt.state.library.query = query.to_owned();
+        let start = Instant::now();
+        rt.state.library.rebuild();
+        measurements.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    measurements.sort_by(f64::total_cmp);
+    rt.state.search = TextEdit::new("recording 02");
+    rt.state.library.select_all();
+    rt.state.refresh();
+    assert!(rt.state.ephemeral);
+    assert_eq!(rt.state.library.selected.len(), 1000);
+    rt.frame(DT);
+    rt.click("tag-ALBUM");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    let mut edit_times = vec![];
+    for letter in ["N", "o", "r", "t", "h"] {
+        let start = Instant::now();
+        rt.key(KeyEvent::from(Key::Text(letter.into())));
+        rt.frame(DT);
+        edit_times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    assert_eq!(rt.state.editor.history.pending().len(), 1000);
+    assert_eq!(rt.state.library.track().unwrap().get("ALBUM"), "North");
+    let start = Instant::now();
+    rt.click("undo");
+    rt.frame(DT);
+    let undo = start.elapsed().as_secs_f64() * 1000.;
+    assert!(rt.state.editor.history.pending().is_empty());
+    edit_times.sort_by(f64::total_cmp);
+    println!(
+        "10,000 rows · filter & sort median {:.2} ms · 1,000 drafts · keystroke median {:.2} ms · undo {:.2} ms",
+        measurements[2], edit_times[2], undo
+    );
+}
+
+/// Keep every track selected while the viewport changes. The rows have
+/// realistic tags but never trigger file access outside the demo album.
+#[test]
+#[ignore = "opt-in release measurement with 10,000 selected tracks"]
+fn measure_workspace() {
+    let mut rt = tagged_workspace();
     let start = Instant::now();
     rt.key(KeyEvent::from(Key::Command('a')));
     rt.frame(DT);
