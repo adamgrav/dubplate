@@ -175,6 +175,12 @@ mod tests {
             |_| {},
         )?;
         assert_eq!(s.rows(), 8192);
+        // On this shared axis the bottom-left pixel spans two columns
+        // and 21 frequency bins. Keep a single peak in its last source bin.
+        let rows = s.rows();
+        let data = Arc::make_mut(&mut s.bins);
+        data[..2 * rows].fill(0);
+        data[rows + 20] = 240;
         let mut b = s.clone();
         b.rate = 96000;
         b.length = 2.;
@@ -187,6 +193,8 @@ mod tests {
             let j = (y * COLUMNS + x) * 4;
             &rgba[j..j + 4]
         };
+        assert_eq!(pixel(0, ROWS - 1), axis.scale.palette.ramp(1.));
+        assert_eq!(pixel(0, ROWS - 2), axis.scale.palette.ramp(0.));
         assert_eq!(pixel(110, 100), pixel(1118, 700)); // both beyond the source
         assert_ne!(pixel(110, 700), pixel(1118, 700));
         s.short = false;

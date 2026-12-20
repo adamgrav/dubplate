@@ -142,49 +142,64 @@ fn classic(fraction: f32) -> [u8; 4] {
 }
 
 pub fn render(s: &Spectrum, axis: Axis) -> Vec<u8> {
-    let lookup: Vec<_> = (0..=255)
-        .map(|v| axis.scale.palette.colour(v, axis.scale.floor))
-        .collect();
+    let lookup: [_; 256] =
+        std::array::from_fn(|v| axis.scale.palette.colour(v as u8, axis.scale.floor));
     let mut rgba = vec![0; COLUMNS * ROWS * 4];
-    // Integrate all source bins covered by a pixel to retain narrow spectral lines.
-    let mut bounds = [None; ROWS];
+    let pixels = rgba.as_chunks_mut::<4>().0;
     let rows = s.rows();
-    for (y, range) in bounds.iter_mut().enumerate() {
-        let hz = axis.freq(y as f64 / ROWS as f64);
-        let lo = (hz / s.max_freq() * rows as f64) as usize;
-        let hi = (axis.freq((y + 1) as f64 / ROWS as f64) / s.max_freq() * rows as f64) as usize;
-        if lo < rows {
-            *range = Some((lo, hi.clamp(lo + 1, rows)));
-        }
-    }
+    // Bound the visible range once. Frequencies above this source's Nyquist
+    // limit on a shared axis are hatched along with unmeasured time.
+    let bin = |y: usize| (axis.freq(y as f64 / ROWS as f64) / s.max_freq() * rows as f64) as usize;
+    let bounds: Vec<_> = (0..ROWS)
+        .map_while(|y| {
+            let lo = bin(y);
+            (lo < rows).then(|| (lo, bin(y + 1).clamp(lo + 1, rows)))
+        })
+        .collect();
+    let mut merged = Vec::new();
+    let ratio = axis.length / s.length;
     for x in 0..COLUMNS {
-        let ratio = axis.length / s.length;
         let start = (x as f64 * ratio) as usize;
-        let end = (((x + 1) as f64 * ratio) as usize)
-            .min(COLUMNS)
-            .max(start + 1);
         let time = x as f64 * axis.length / COLUMNS as f64;
-        let missing = start >= COLUMNS || !(s.measured_from..s.measured).contains(&time);
-        for (y, bound) in bounds.iter().enumerate() {
-            let mut px = if !missing && let Some((lo, hi)) = *bound {
-                let mut max = 0;
-                for col in start..end {
-                    for v in &s.bins[col * rows + lo..col * rows + hi] {
-                        max = max.max(*v);
+        let mut visible = 0;
+        if start < COLUMNS && (s.measured_from..s.measured).contains(&time) {
+            let end = (((x + 1) as f64 * ratio) as usize).clamp(start + 1, COLUMNS);
+            // A shorter track in A/B may have multiple source columns for
+            // this pixel. Merge them once, preserving brief peaks in every bin.
+            let first = &s.bins[start * rows..(start + 1) * rows];
+            let column = if end == start + 1 {
+                first
+            } else {
+                merged.clear();
+                merged.extend_from_slice(first);
+                for col in s.bins[(start + 1) * rows..end * rows].chunks_exact(rows) {
+                    for (dst, &v) in merged.iter_mut().zip(col) {
+                        *dst = (*dst).max(v);
                     }
                 }
-                lookup[max as usize]
-            } else {
-                let c = if (x + y) % 24 < 4 { 51 } else { 37 };
-                [c, c, c + 7, 255]
+                &merged
             };
-            if y > 0 && y % (ROWS / 6) == 0 {
-                for p in &mut px[..3] {
-                    *p = p.saturating_add(18);
-                }
+            visible = bounds.len();
+            for (y, &(lo, hi)) in bounds.iter().enumerate() {
+                let peak = match &column[lo..hi] {
+                    [v] => *v,
+                    [a, b] => *a.max(b),
+                    slice => slice.iter().copied().max().unwrap_or(0),
+                };
+                pixels[(ROWS - 1 - y) * COLUMNS + x] = lookup[peak as usize];
             }
-            let j = ((ROWS - 1 - y) * COLUMNS + x) * 4;
-            rgba[j..j + 4].copy_from_slice(&px);
+        }
+        for y in visible..ROWS {
+            let c = if (x + y) % 24 < 4 { 51 } else { 37 };
+            pixels[(ROWS - 1 - y) * COLUMNS + x] = [c, c, c + 7, 255];
+        }
+    }
+    for y in (ROWS / 6..ROWS).step_by(ROWS / 6) {
+        let start = (ROWS - 1 - y) * COLUMNS;
+        for px in &mut pixels[start..start + COLUMNS] {
+            for p in &mut px[..3] {
+                *p = p.saturating_add(18);
+            }
         }
     }
     rgba
