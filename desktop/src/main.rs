@@ -519,7 +519,7 @@ fn about(s: &mut State, _: &mut Tx) {
         .version(env!("CARGO_PKG_VERSION"))
         .build("")
         .copyright("© 2026 Dubplate contributors")
-        .credits("MIT License · Built with Rune and FFmpeg.\nHelp → Licenses & Acknowledgements")
+        .credits("MIT License · Built with Rune.\nUses FFmpeg under LGPL 2.1 or later.\nHelp → Licenses & Acknowledgements")
         .icon(include_bytes!("../../icons/icon.png").as_slice())
         .show()
     {

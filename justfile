@@ -19,8 +19,9 @@ test: ensure-fixtures
 lint:
     cargo fmt --all --check
     rustfmt --edition 2024 --check fixtures/*.rs
-    nixfmt --check flake.nix media-tools.nix media-notices.nix
+    nixfmt --check flake.nix media-tools.nix media-notices.nix media-sources.nix
     bash -n scripts/release.sh
+    bash -n scripts/package.sh
     bash -n samples.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
@@ -41,6 +42,9 @@ release: ensure-fixtures
 bundle:
     bash scripts/release.sh
     node scripts/bundle.cjs "$(nix build --no-link --print-out-paths .#media-tools)" "$(nix build --no-link --print-out-paths .#media-notices)"
+
+package: bundle
+    bash scripts/package.sh
 
 check-bundle: bundle ensure-fixtures
     DUBPLATE_FFMPEG="$PWD/target/Dubplate.app/Contents/Helpers" cargo test --locked --workspace
