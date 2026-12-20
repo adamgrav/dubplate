@@ -45,6 +45,40 @@ pub fn demuxer(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// Natural order shared by folder discovery, the browser and the filename
+/// column. Numeric runs can be longer than a machine integer. Break ties
+/// (case or padding) by the original bytes so different listings agree.
+pub fn filename_order(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> std::cmp::Ordering {
+    fn number<'a>(input: &mut &'a str) -> &'a str {
+        let n = input.bytes().take_while(u8::is_ascii_digit).count();
+        let (digits, rest) = input.split_at(n);
+        *input = rest;
+        digits.trim_start_matches('0')
+    }
+    let left = a.to_string_lossy();
+    let right = b.to_string_lossy();
+    let (mut x, mut y) = (left.as_ref(), right.as_ref());
+    while let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) {
+        let order = if c.is_ascii_digit() && d.is_ascii_digit() {
+            let i = number(&mut x);
+            let j = number(&mut y);
+            i.len().cmp(&j.len()).then_with(|| i.cmp(j))
+        } else {
+            x = &x[c.len_utf8()..];
+            y = &y[d.len_utf8()..];
+            if c.is_ascii() && d.is_ascii() {
+                c.to_ascii_lowercase().cmp(&d.to_ascii_lowercase())
+            } else {
+                c.to_lowercase().cmp(d.to_lowercase())
+            }
+        };
+        if !order.is_eq() {
+            return order;
+        }
+    }
+    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
+}
+
 pub fn discover(
     paths: &[PathBuf],
     recursive: bool,
@@ -60,7 +94,12 @@ pub fn discover(
             .max_depth(if recursive { usize::MAX } else { 1 })
             .follow_root_links(false)
             .follow_links(false)
-            .sort_by_file_name()
+            .sort_by(|a, b| {
+                b.file_type()
+                    .is_dir()
+                    .cmp(&a.file_type().is_dir())
+                    .then_with(|| filename_order(a.file_name(), b.file_name()))
+            })
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
         for entry in walk {
@@ -513,6 +552,41 @@ fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel, adts: bool) -> Result<T
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn track_names_follow_numeric_order_across_padding_case_and_long_runs() {
+        let mut names = [
+            "Écho 20",
+            "01",
+            "écho 9",
+            "2",
+            "000",
+            "10",
+            "02",
+            "1",
+            "002a",
+            "1-10",
+            "1-2",
+            "100000000000000000000000000000",
+        ];
+        names.sort_by(|a, b| filename_order(a.as_ref(), b.as_ref()));
+        assert_eq!(
+            names,
+            [
+                "000",
+                "01",
+                "1",
+                "1-2",
+                "1-10",
+                "02",
+                "2",
+                "002a",
+                "10",
+                "100000000000000000000000000000",
+                "écho 9",
+                "Écho 20"
+            ]
+        );
+    }
     #[test]
     fn album_formats_and_tags() {
         for (file, codec) in [("01.flac", "FLAC"), ("03.m4a", "AAC"), ("04.mp3", "MP3")] {

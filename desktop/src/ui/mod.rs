@@ -880,12 +880,14 @@ fn status(s: &State, p: Palette) -> El {
             p.accent_text,
         ));
     }
-    let busy = l.scan.is_some() || s.inspect.busy() || s.scope.busy();
+    let busy = l.scan.is_some() || l.priority.is_some() || s.inspect.busy() || s.scope.busy();
     let mut help = None;
     let message = if s.drag_over {
         "Drop audio to open or an image to stage artwork".into()
     } else if l.scan.is_some() {
         format!("Reading tags   {}/{}", l.loaded, l.rows.len())
+    } else if l.priority.is_some() {
+        "Reading selected track…".into()
     } else if s.scope.export.is_some() {
         "Writing PNG…".into()
     } else if s.inspect.busy() || s.scope.busy() {

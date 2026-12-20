@@ -351,6 +351,12 @@ impl State {
         if self.artwork.pending() {
             return Some("Waiting for artwork…");
         }
+        if group == Group::Selection
+            && self.library.priority.is_some()
+            && self.library.track().is_none()
+        {
+            return Some("Reading the selected track…");
+        }
         (self.library.scan.is_some()
             && (group != Group::Selection
                 || self

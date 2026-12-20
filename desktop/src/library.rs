@@ -353,9 +353,18 @@ impl Library {
     pub fn focus_on_discovery(&mut self, path: PathBuf) {
         self.jump = Some(path);
     }
+    pub fn stop_priority(&mut self) {
+        self.priority = None;
+        self.jump = None;
+        // Don't immediately restart a cancelled read in refresh(). An
+        // explicit selection, even of this same row, may retry it.
+        self.requested = self.active;
+    }
     pub fn prioritize(&mut self, wake: &Waker) {
         let pending = self.active.filter(|&i| {
-            self.scan.is_some() && self.rows[i].track.is_none() && self.rows[i].error.is_none()
+            (self.scan.is_some() || self.cancelled)
+                && self.rows[i].track.is_none()
+                && self.rows[i].error.is_none()
         });
         if self.requested == pending {
             return;
@@ -409,6 +418,9 @@ impl Library {
         }
         self.restore = None;
         self.jump = None;
+        if self.cancelled && self.priority.is_none() {
+            self.requested = None;
+        }
         if !toggle {
             self.selected.clear();
         }
@@ -442,6 +454,7 @@ impl Library {
     }
     pub fn select_all(&mut self) {
         self.restore = None;
+        self.jump = None;
         self.selected = self.order.iter().copied().collect();
         if self.active.is_none() {
             self.active = self.order.first().copied();
@@ -478,10 +491,14 @@ impl Library {
             .collect();
         if let Some((col, desc)) = self.sort {
             let rows = &self.rows;
-            if matches!(
+            if col == Column::File {
+                self.order.sort_by(|&a, &b| {
+                    let name = |i: usize| rows[i].path.file_name().unwrap_or_default();
+                    media::filename_order(name(a), name(b))
+                });
+            } else if matches!(
                 col,
-                Column::File
-                    | Column::Title
+                Column::Title
                     | Column::Artist
                     | Column::Album
                     | Column::Format

@@ -71,29 +71,12 @@ fn read(directory: &Path, cancel: &Cancel) -> io::Result<Branch> {
             branch.children.push(Node::new(entry.path(), kind.is_dir()));
         }
     }
-    branch
-        .children
-        .sort_by_cached_key(|n| (!n.folder, sort_key(&n.name), n.name.clone()));
+    branch.children.sort_by(|a, b| {
+        b.folder.cmp(&a.folder).then_with(|| {
+            media::filename_order(a.path.file_name().unwrap(), b.path.file_name().unwrap())
+        })
+    });
     Ok(branch)
-}
-
-// Order track 2 before track 10, including when a collector mixes padding.
-fn sort_key(name: &str) -> String {
-    let lower = name.to_lowercase();
-    let mut out = String::new();
-    let mut rest = lower.as_str();
-    while let Some(i) = rest.find(|c: char| c.is_ascii_digit()) {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let end = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        let digits = rest[..end].trim_start_matches('0');
-        out.push_str(&format!("{:04}{}", digits.len(), digits));
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
 }
 
 pub struct Row {

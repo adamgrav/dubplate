@@ -930,6 +930,42 @@ fn invalid_date_does_not_commit_a_valid_prefix_on_navigation() {
 }
 
 #[test]
+fn stopped_discovery_forgets_a_pending_jump_and_allows_explicit_reads() {
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    let (job, out) = Job::pipe(&rt.state.wake, 1);
+    let lib = &mut rt.state.library;
+    lib.scan = Some(job);
+    lib.focus_on_discovery(library::samples().join("03.m4a"));
+    lib.push(library::samples().join("01.flac"));
+    lib.push(library::samples().join("02.flac"));
+    rt.state.cancel();
+    rt.frame(DT);
+    let l = &rt.state.library;
+    assert!(l.cancelled && out.cancel.cancelled());
+    assert!(l.jump.is_none() && l.priority.is_none() && l.active.is_none());
+    rt.click("track-1");
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.priority.is_none()
+    });
+    let l = &rt.state.library;
+    assert!(l.rows[0].track.is_none() && l.rows[1].track.is_some());
+    assert!(rt.state.items(operations::Group::Folder).is_err());
+    assert_eq!(
+        rt.state.items(operations::Group::Selection).unwrap().len(),
+        1
+    );
+    rt.update(|s, tx| {
+        s.select(0, tx);
+        s.cancel();
+    });
+    rt.frame(DT);
+    assert!(rt.state.library.priority.is_none());
+    rt.click("track-0");
+    wait(&mut rt, |s| s.library.loaded == 2);
+    assert!(rt.state.library.track().unwrap().path.ends_with("01.flac"));
+}
+
+#[test]
 fn folder_export_does_not_silently_save_a_partial_scan() {
     use operations::Group;
     let mut rt = app().headless_runtime_with_on_ready((1120., 720.), Env::new(false, 1.));
@@ -2114,6 +2150,31 @@ fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> an
     assert_eq!(rt.state.library.track().unwrap().path, disc.join("10.flac"));
     assert_eq!(rt.state.library.rows.len(), 2);
     assert_eq!(rt.state.browser.rows.len(), 6);
+    let names = |s: &State| {
+        s.library
+            .order
+            .iter()
+            .map(|&i| s.library.rows[i].name())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&rt.state), ["2.flac", "10.flac"]);
+    rt.state.library.sort(library::Column::File);
+    assert_eq!(names(&rt.state), ["2.flac", "10.flac"]);
+    rt.state.library.select_all();
+    rt.frame(DT);
+    rt.click("batch");
+    wait(&mut rt, |s| s.batch.changes.len() == 2);
+    rt.click("stage-batch");
+    rt.frame(DT);
+    for (name, expected) in [("2.flac", "01"), ("10.flac", "02")] {
+        let i = rt.state.library.index[&disc.join(name)];
+        assert_eq!(
+            rt.state.library.rows[i].shown().unwrap().get("TRACKNUMBER"),
+            expected
+        );
+    }
+    rt.key(KeyEvent::from(Key::Command('z')));
+    rt.frame(DT);
     assert_eq!(rt.state.editor.history.pending().len(), 1);
     rt.state.search = TextEdit::new("10.flac");
     rt.frame(DT);

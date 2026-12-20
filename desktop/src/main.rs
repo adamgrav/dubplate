@@ -277,15 +277,18 @@ impl State {
         }
     }
     fn cancel(&mut self) {
-        self.library.priority = None;
         if self.library.scan.take().is_some() {
             self.library.cancelled = true;
             if self.library.sort.is_some() {
                 self.library.rebuild();
             }
             self.library.finish_reload();
+            self.library.stop_priority();
             self.refresh();
-            self.status = "Scan cancelled. Reopen to finish reading tags.".into();
+            self.status =
+                "Scan stopped. Select a track to read it or press ⌘R to reload all.".into();
+        } else {
+            self.library.stop_priority();
         }
         self.scope.cancel();
         self.inspect.cancel();
