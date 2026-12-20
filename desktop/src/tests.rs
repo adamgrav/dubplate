@@ -2741,3 +2741,47 @@ fn my_presets_recall_settings_and_default_without_a_destination() {
     assert!(rt.state.prefs.presets.is_empty());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+/// Keep every track selected while the viewport changes. The rows have
+/// realistic tags but never trigger file access outside the demo album.
+#[test]
+#[ignore = "opt-in release measurement with 10,000 selected tracks"]
+fn measure_workspace() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(true, 1.));
+    loaded(&mut rt);
+    let lib = &mut rt.state.library;
+    let source = lib.track().unwrap().clone();
+    for i in lib.rows.len()..10_000 {
+        let mut t = source.clone();
+        let title = format!("Test recording {:05}", (i * 7919) % 10_000);
+        t.path.set_file_name(format!("{title}.flac"));
+        t.tags.insert("TITLE".into(), vec![title]);
+        lib.push(t.path.clone());
+        lib.loaded(i, Ok((t, None)));
+    }
+    rt.frame(DT);
+    let start = Instant::now();
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    let select = start.elapsed().as_secs_f64() * 1000.;
+    assert_eq!(rt.state.library.selected.len(), 10_000);
+    let start = Instant::now();
+    rt.click("sort-Title");
+    rt.frame(DT);
+    let sort = start.elapsed().as_secs_f64() * 1000.;
+    let [x, y, w, h] = rt.presented("viewport").unwrap().0;
+    let mut times = Vec::new();
+    for _ in 0..240 {
+        let start = Instant::now();
+        rt.wheel(x + w / 2., y + h / 2., -32.);
+        rt.frame(DT);
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    assert!(rt.scroll_offset_f64("viewport").unwrap().1 > 5000.);
+    assert_eq!(rt.state.library.selected.len(), 10_000);
+    times.sort_by(f64::total_cmp);
+    println!(
+        "10,000 tagged rows · select all {select:.2} ms · sort title {sort:.2} ms · selected scroll p50 {:.3} p95 {:.3} ms",
+        times[120], times[228]
+    );
+}

@@ -554,3 +554,37 @@ fn difference_preserves_lossless_null_and_accounts_for_encoder_delay() -> Result
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "opt-in release measurement of verified listening copies"]
+fn measure_conversion() -> Result<()> {
+    let cancel = Cancel::default();
+    let dir = tempfile::tempdir()?;
+    let mut items = Vec::new();
+    for name in ["01.flac", "05.flac"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../samples")
+            .join(name)
+            .canonicalize()?;
+        items.push(Item {
+            track: media::read(&path, &cancel)?,
+            patch: Patch::default(),
+        });
+    }
+    let duration = items.iter().map(|i| i.track.duration).sum::<f64>();
+    for format in [Format::Aac, Format::Opus] {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        let start = std::time::Instant::now();
+        let plan = Plan::build(items.clone(), dir.path(), settings, &cancel)?;
+        for task in &plan.tasks {
+            convert::convert(&plan, task, &cancel, |_| {})?;
+        }
+        let seconds = start.elapsed().as_secs_f64();
+        println!(
+            "FLAC to {format:?} · {duration:.1} s audio · {seconds:.3} s including verification · {:.1}× realtime",
+            duration / seconds
+        );
+    }
+    Ok(())
+}

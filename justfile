@@ -50,6 +50,7 @@ self-check: ensure-fixtures
 
 bench: ensure-fixtures
     cargo test --release --locked -p dubplate-desktop measure_ -- --ignored --nocapture --test-threads=1
+    cargo test --release --locked -p dubplate-engine --test conversion measure_conversion -- --ignored --nocapture
 
 bench-long: ensure-fixtures
     @mkdir -p target/bench
