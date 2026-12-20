@@ -22,9 +22,9 @@ for the generator. The automated tests do not send sound to an output device.
 Open `target/ui-gallery/index.html` to inspect the captures. The overlay marks
 the reserved macOS window controls. The script checks clearance, dimensions,
 control bounds and accessible names. It also checks rendered frames during
-sidebar changes for artwork leaking into the batch editor. The desktop tests also run Rune’s audit
-for contrast, target sizes, names and roles across the same scenes. They
-select and sort tracks, seek and adjust volume using accessibility actions.
+sidebar changes for artwork leaking into the batch editor. The desktop tests
+run Rune’s audit for contrast, target sizes, names and roles across the same
+scenes. Accessibility actions select and sort tracks, seek and adjust volume.
 Expand **Compare with previous** on changed views to see the last capture and
 the difference image. Black pixels are unchanged.
 A failed render leaves the previous gallery in place. Check clipping and keyboard
@@ -90,6 +90,7 @@ recordings out of Git.
   idle process CPU time and resident memory, scrolls 10,000 synthetic rows and
   closes itself. Compare externally timed 60 Hz updates with continuous scrolling
   on Rune’s frame clock. Keep the window visible and use the same display.
+  A locked display can skip drawing entirely. Discard runs with no presentations.
 - `just bench-long` generates a two-hour FLAC under `target/bench/` and measures
   the analyzer and rasterizer with `/usr/bin/time -l`. Its peak resident size
   excludes the rest of the desktop and the decoder process.

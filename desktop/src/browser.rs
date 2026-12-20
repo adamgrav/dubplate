@@ -94,6 +94,7 @@ pub struct Browser {
     pub scroll: f32,
     pub focused: bool,
     pub cursor: Option<PathBuf>,
+    pending_reveal: Option<PathBuf>,
 }
 impl Browser {
     pub fn parent(&self) -> Option<&Path> {
@@ -167,6 +168,7 @@ impl Browser {
         let Some(&first) = folders.first() else {
             return false;
         };
+        self.pending_reveal = None;
         self.current = Some(first.to_path_buf());
         let keep = !demo
             && paths.len() == 1
@@ -200,7 +202,19 @@ impl Browser {
             self.load(&path, wake);
         }
     }
-    pub fn poll(&mut self, folders_only: bool) -> bool {
+    // Position an album below its preceding sibling, with room for its
+    // tracks. For a virtual list, this works even before the row is mounted.
+    fn show_near(&mut self, path: &Path, tx: &mut Tx) {
+        for parent in path.ancestors() {
+            if let Some(pos) = self.rows.iter().position(|r| r.node.path == parent) {
+                self.cursor = Some(parent.to_owned());
+                tx.scroll_to_instant("file-tree", 0., pos.saturating_sub(1) as f32 * HEIGHT);
+                break;
+            }
+        }
+    }
+
+    pub fn poll(&mut self, folders_only: bool, tx: &mut Tx) -> bool {
         if self.jobs.is_empty() {
             return false;
         }
@@ -221,6 +235,13 @@ impl Browser {
         });
         if changed {
             self.flatten(folders_only);
+            if let Some(path) = self
+                .pending_reveal
+                .take_if(|path| path.parent().is_none_or(|p| !self.jobs.contains_key(p)))
+                && self.cursor.as_ref() == Some(&path)
+            {
+                self.show_near(&path, tx);
+            }
         }
         changed
     }
@@ -281,6 +302,7 @@ impl State {
         };
         let b = &mut self.browser;
         let child = std::mem::replace(&mut b.roots, vec![Node::new(parent.clone(), true)]);
+        b.pending_reveal = child.first().map(|n| n.path.clone());
         b.open.insert(
             parent.clone(),
             Branch {
@@ -289,7 +311,7 @@ impl State {
             },
         );
         b.load(&parent, &self.wake);
-        b.cursor = Some(parent);
+        b.cursor.clone_from(&b.pending_reveal);
         b.flatten(self.prefs.folders_only);
         tx.scroll_to_instant("file-tree", 0., 0.);
         tx.instant();
@@ -311,9 +333,15 @@ impl State {
     pub fn folders_only(&mut self, tx: &mut Tx) {
         self.prefs.folders_only = !self.prefs.folders_only;
         self.browser.flatten(self.prefs.folders_only);
-        self.browser.cursor.clone_from(&self.browser.current);
+        if let Some(path) = self
+            .library
+            .current()
+            .map(|r| r.path.clone())
+            .or_else(|| self.browser.current.clone())
+        {
+            self.browser.show_near(&path, tx);
+        }
         self.persist();
-        tx.scroll_to_instant("file-tree", 0., 0.);
         tx.instant();
     }
     pub fn tree_toggle(&mut self, path: &Path, tx: &mut Tx) {
@@ -339,7 +367,22 @@ impl State {
                 self.library.query.clear();
                 self.library.rebuild();
             }
-            self.select(i, tx);
+            // A Shift-click in the tree follows the displayed filenames.
+            // Only include tracks visible in the table for the open album.
+            let order = tx.mods().shift.then(|| {
+                let mut visible = vec![false; self.library.rows.len()];
+                for &index in &self.library.order {
+                    visible[index] = true;
+                }
+                self.browser
+                    .rows
+                    .iter()
+                    .filter(|r| !r.node.folder)
+                    .filter_map(|r| self.library.index.get(&r.node.path).copied())
+                    .filter(|&i| visible[i])
+                    .collect::<Vec<_>>()
+            });
+            self.select_in(i, order.as_deref(), tx);
             if let Some(pos) = self.library.order.iter().position(|&n| n == i) {
                 tx.scroll_to_instant(
                     "viewport",

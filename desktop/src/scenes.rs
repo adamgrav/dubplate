@@ -46,7 +46,7 @@ fn tracks(s: &mut State) {
     s.library.demo = true;
     s.library.roots = vec![library::samples()];
     s.browser.show(&s.library.roots, true, false, &s.wake);
-    wait(|| s.browser.poll(false));
+    wait(|| s.browser.poll(false, &mut rune::Tx::default()));
     let cancel = Cancel::default();
     let mut paths = Vec::new();
     media::discover(&[library::samples()], false, &cancel, |entry| {
@@ -116,7 +116,7 @@ fn collection(s: &mut State) {
     settle(s);
     s.parent_folder(&mut tx);
     wait(|| {
-        s.browser.poll(false);
+        s.browser.poll(false, &mut tx);
         !s.browser.busy()
     });
     assert_eq!(s.browser.rows.len(), 9);

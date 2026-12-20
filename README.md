@@ -49,6 +49,10 @@ and **⌘R** rereads the files. **⇧⌘O** reopens the most recent folder.
 
 In **Files**, a disclosure arrow lists the contents without opening tracks.
 Click a folder name to load it or an audio filename to select that track.
+Within the open album, **⌘-click** toggles a track. **Shift-click** selects
+a range in the order shown in the tree or table where you clicked. Tracks
+hidden by the table filter stay out of the range. Choosing a hidden track
+in the tree clears the filter.
 **⌘↑** shows neighboring folders while keeping the table intact. Use the
 star to save a favorite. The folder stack toggles **Show folders only**.
 Click the album title for a larger cover or the artwork to edit it.
@@ -95,8 +99,9 @@ to use its original source and reviewed edits. Existing names stay protected.
 selection and scroll position.
 
 See [formats and verification](docs/formats.md) for supported tags, output
-presets and [how to read Difference](docs/formats.md#comparing-audio). Preferences, recent paths, draft metadata, staged artwork
-and operation history live in `~/Library/Application Support/Dubplate/`.
+presets and [how to read Difference](docs/formats.md#comparing-audio).
+Preferences, recent paths, draft metadata, staged artwork and operation
+history live in `~/Library/Application Support/Dubplate/`.
 
 ## Develop and contribute
 

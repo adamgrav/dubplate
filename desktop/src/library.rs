@@ -413,6 +413,9 @@ impl Library {
         self.current()?.shown()
     }
     pub fn select(&mut self, i: usize, range: bool, toggle: bool) {
+        self.select_in(i, range, toggle, None)
+    }
+    pub fn select_in(&mut self, i: usize, range: bool, toggle: bool, order: Option<&[usize]>) {
         if i >= self.rows.len() {
             return;
         }
@@ -425,10 +428,11 @@ impl Library {
             self.selected.clear();
         }
         if range {
-            let a = self.order.iter().position(|v| Some(*v) == self.anchor);
-            let b = self.order.iter().position(|v| *v == i);
+            let order = order.unwrap_or(&self.order);
+            let a = order.iter().position(|v| Some(*v) == self.anchor);
+            let b = order.iter().position(|v| *v == i);
             if let (Some(a), Some(b)) = (a, b) {
-                self.selected.extend(&self.order[a.min(b)..=a.max(b)]);
+                self.selected.extend(&order[a.min(b)..=a.max(b)]);
             } else {
                 self.anchor = Some(i);
             }

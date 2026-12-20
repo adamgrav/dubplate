@@ -2321,6 +2321,80 @@ fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> an
 }
 
 #[test]
+fn tree_ranges_follow_filenames_when_the_table_is_sorted() {
+    use rune::{Mods, PhysicalInput};
+    let mut rt = app().headless_runtime_with_on_ready((1120., 800.), Env::new(false, 1.));
+    loaded(&mut rt);
+    wait(&mut rt, |s| !s.browser.busy());
+    rt.click("sort-Time");
+    rt.frame(DT);
+    let order = rt.state.library.order.clone();
+    assert_ne!(order, [0, 1, 2, 3, 4]);
+    let pick = |rt: &mut Runtime<State>, name: &str, mods: Mods| {
+        rt.physical_input(PhysicalInput::Modifiers(mods));
+        rt.click(&tree_button(&rt.state, "open", name));
+        rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+        rt.frame(DT);
+    };
+    let selected = |s: &State| s.library.selected.iter().copied().collect::<Vec<_>>();
+    pick(&mut rt, "01.flac", Mods::NONE);
+    pick(&mut rt, "03.m4a", Mods::SHIFT);
+    assert_eq!(selected(&rt.state), [0, 1, 2]);
+    assert_eq!(rt.state.library.order, order);
+    pick(&mut rt, "02.flac", Mods::CMD);
+    assert_eq!(selected(&rt.state), [0, 2]);
+    rt.state.search = TextEdit::new("flac");
+    rt.frame(DT);
+    pick(&mut rt, "01.flac", Mods::NONE);
+    pick(&mut rt, "05.flac", Mods::SHIFT);
+    assert_eq!(selected(&rt.state), [0, 1, 4]);
+    assert_eq!(rt.state.library.query, "flac");
+    assert_eq!(rt.state.library.chosen().len(), 3);
+}
+
+#[test]
+fn parent_listing_and_folder_filter_keep_the_album_in_view() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    for n in 1..=140 {
+        std::fs::create_dir(root.join(format!("Album {n}")))?;
+    }
+    let folder = root.join("Album 120");
+    std::fs::write(folder.join("Part 1.wav"), silent_wav())?;
+    let mut rt = app().headless_runtime((970., 660.), Env::new(true, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![folder.clone()], Some((490., 260.)));
+    let ready = |s: &State| !s.browser.busy() && s.library.scan.is_none();
+    wait(&mut rt, ready);
+    let visible = |rt: &Runtime<State>, name: &str| {
+        let [_, top, _, h] = rt.presented("file-tree").unwrap().0;
+        let key = tree_button(&rt.state, "open", name);
+        let [_, y, _, row] = rt
+            .presented(&key)
+            .unwrap_or_else(|| panic!("{name} outside virtual list"))
+            .0;
+        assert!(
+            y >= top - 0.1 && y + row <= top + h + 0.1,
+            "{name}: {y} vs {top}..{}",
+            top + h
+        );
+    };
+    rt.click("parent-folder");
+    wait(&mut rt, ready);
+    assert_eq!(rt.state.browser.rows.len(), 142);
+    visible(&rt, "Album 120");
+    visible(&rt, "Part 1.wav");
+    rt.click("folders-only");
+    rt.frame(DT);
+    visible(&rt, "Album 120");
+    rt.click("folders-only");
+    rt.frame(DT);
+    visible(&rt, "Part 1.wav");
+    assert_eq!(rt.state.library.roots, [folder]);
+    Ok(())
+}
+
+#[test]
 fn tree_keeps_room_for_files_in_a_compact_window() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
     loaded(&mut rt);

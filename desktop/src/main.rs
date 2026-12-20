@@ -255,8 +255,12 @@ impl State {
         }
     }
     fn select(&mut self, i: usize, tx: &mut Tx) {
+        self.select_in(i, None, tx);
+    }
+    fn select_in(&mut self, i: usize, order: Option<&[usize]>, tx: &mut Tx) {
         self.editor.inline = None;
-        self.library.select(i, tx.mods().shift, tx.mods().cmd);
+        self.library
+            .select_in(i, tx.mods().shift, tx.mods().cmd, order);
         self.reveal_current(tx);
         self.refresh();
         tx.instant();
@@ -482,7 +486,7 @@ impl State {
         if changed {
             self.refresh();
         }
-        changed |= self.browser.poll(self.prefs.folders_only);
+        changed |= self.browser.poll(self.prefs.folders_only, tx);
         changed |= self.poll_notice();
         changed |= self.poll_transport();
         changed |= self.poll_edits();
