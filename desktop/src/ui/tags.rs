@@ -320,6 +320,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
     };
     col()
         .key("details")
+        .clip_rounded(0.)
         .w(width)
         .h_full()
         .fill(p.panel)

@@ -338,6 +338,7 @@ impl State {
                         self.prefs.show_inspector = true;
                         self.editor.tab = editor::Tab::Tags;
                         tx.focus_when_shown("tag-TITLE", true);
+                        tx.instant();
                     }
                 }
             }

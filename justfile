@@ -81,5 +81,6 @@ simulate-regressions: ensure-fixtures
     @node scripts/simulate.cjs --regressions
 
 ui-gallery: ensure-fixtures
+    cargo test --locked -p dubplate-desktop --features snapshots panes_move
     cargo build --locked -p dubplate-desktop --features snapshots
     @node scripts/ui-gallery.cjs

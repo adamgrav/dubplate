@@ -21,7 +21,8 @@ for the generator. The automated tests do not send sound to an output device.
 
 Open `target/ui-gallery/index.html` to inspect the captures. The overlay marks
 the reserved macOS window controls. The script checks clearance, dimensions,
-control bounds and accessible names. The desktop tests also run Rune’s audit
+control bounds and accessible names. It also checks rendered frames during
+sidebar changes for artwork leaking into the batch editor. The desktop tests also run Rune’s audit
 for contrast, target sizes, names and roles across the same scenes. They
 select and sort tracks, seek and adjust volume using accessibility actions.
 Expand **Compare with previous** on changed views to see the last capture and

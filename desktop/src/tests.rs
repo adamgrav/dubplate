@@ -1754,3 +1754,69 @@ fn numbering_one_song_preserves_totals_unless_explicitly_set() {
     rt.frame(DT);
     assert!(!rt.state.batch.set_total);
 }
+
+#[test]
+fn panes_move_as_one_and_covers_stay_in_their_panes_on_every_frame() {
+    let mut rt = app().headless_runtime_with_on_ready((1440., 900.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.click("art");
+    wait(&mut rt, |s| {
+        s.artwork.preview().is_some() && !s.artwork.busy()
+    });
+    rt.click("batch");
+    wait(&mut rt, |s| !s.batch.changes.is_empty());
+    for key in [
+        "inspect", "inspect", "side", "side", "side", "inspect", "side", "inspect",
+    ] {
+        rt.click(key);
+        for frame in 0..8 {
+            #[cfg(feature = "snapshots")]
+            let paint = rt.frame_snapshot(DT).snapshot;
+            #[cfg(not(feature = "snapshots"))]
+            rt.frame(DT);
+            let left = if rt.state.prefs.show_side {
+                rt.state.prefs.sidebar + 5.
+            } else {
+                0.
+            };
+            let right = if rt.state.prefs.show_inspector {
+                1440. - rt.state.prefs.inspector - 5.
+            } else {
+                1440.
+            };
+            for panel in ["table", "batch-panel"] {
+                let [x, _, width, _] = rt.presented(panel).unwrap().0;
+                assert!(
+                    (x - left).abs() < 1. && (x + width - right).abs() < 1.,
+                    "{key} frame {frame}: {panel} [{x}, {}] expected [{left}, {right}]",
+                    x + width
+                );
+            }
+            #[cfg(feature = "snapshots")]
+            {
+                let mut covers = 0;
+                for command in &paint.commands {
+                    if let rune::PaintCommand::Image {
+                        rect: [x, _, w, h],
+                        size_px: [pw, ph],
+                        ..
+                    } = command
+                        && pw == ph
+                        && *pw >= 100
+                    {
+                        covers += 1;
+                        assert!(
+                            (*w - *h).abs() < 1. && (*x + *w <= left || *x >= right),
+                            "cover outside a pane at {key} {frame}: {x} + {w} ({left}..{right})"
+                        );
+                    }
+                }
+                assert_eq!(
+                    covers,
+                    usize::from(rt.state.prefs.show_side)
+                        + usize::from(rt.state.prefs.show_inspector)
+                );
+            }
+        }
+    }
+}

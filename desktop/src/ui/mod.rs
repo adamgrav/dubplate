@@ -198,10 +198,12 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         .gap(8.)
         .fill(p.paper)
         .child(identity)
-        .child(
-            symbol("side", "Toggle album sidebar", &SIDE, p)
-                .on_press(|s: &mut State| s.prefs.show_side = !s.prefs.show_side),
-        )
+        .child(symbol("side", "Toggle album sidebar", &SIDE, p).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.prefs.show_side = !s.prefs.show_side;
+                tx.instant();
+            },
+        ))
         .child(
             click("open", "Open… · Files or folders", p)
                 .help("Open files or folders · ⌘O")
@@ -244,10 +246,12 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
                 .w(143.)
                 .on_edit(|s: &mut State| &mut s.search),
         )
-        .child(
-            symbol("inspect", "Toggle inspector", &INFO, p)
-                .on_press(|s: &mut State| s.prefs.show_inspector = !s.prefs.show_inspector),
-        )
+        .child(symbol("inspect", "Toggle inspector", &INFO, p).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.prefs.show_inspector = !s.prefs.show_inspector;
+                tx.instant();
+            },
+        ))
         .child(symbol("settings", "View options", &SETTINGS, p).on_press(settings_menu))
 }
 fn settings_menu(s: &mut State, tx: &mut Tx) {
@@ -338,9 +342,11 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
                 .label("Edit album artwork")
                 .cursor(Cursor::Pointer)
                 .help("Edit artwork")
-                .on_press(|s: &mut State| {
+                .on_press(|s: &mut State, tx: &mut Tx| {
                     s.editor.tab = crate::editor::Tab::Artwork;
                     s.prefs.show_inspector = true;
+                    tx.scroll_to_instant("inspector", 0., 0.);
+                    tx.instant();
                 }),
         )
         .child(
@@ -434,6 +440,7 @@ fn sidebar(s: &State, p: Palette, width: f32) -> El {
     }
     col()
         .key("sidebar")
+        .clip_rounded(0.)
         .w(width)
         .h_full()
         .fill(p.panel)
@@ -1067,11 +1074,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let width =
         w - right - left - if left > 0. { 5. } else { 0. } - if right > 0. { 5. } else { 0. };
-    let mut body = row().w_full().grow(1.).min_h(0.);
+    let mut body = row().key("panes").w_full().grow(1.).min_h(0.);
     if left > 0. {
         body = body.child(sidebar(s, p, left)).child(splitter(p, true));
     }
-    let mut center = col().h_full().w(0.).grow(1.).min_w(0.);
+    // Keep the table, batch editor and graph in the same subtree when
+    // either optional sibling is removed or reinstated.
+    let mut center = col()
+        .key("workspace")
+        .h_full()
+        .w(0.)
+        .grow(1.)
+        .min_w(0.)
+        .clip_rounded(0.);
     if s.layout != Layout::Spectrum {
         let rows = table(s, p, width);
         if s.layout == Layout::Table {

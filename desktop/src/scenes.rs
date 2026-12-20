@@ -10,6 +10,7 @@ pub const ALL: &[Scene] = &[
     ("compare", compare),
     ("table", table),
     ("artwork", artwork),
+    ("batch-art", batch_art),
     ("rename", rename),
     ("review", review),
     ("drafts", drafts),
@@ -82,6 +83,12 @@ fn compare(s: &mut State) {
 fn artwork(s: &mut State) {
     tracks(s);
     s.editor.tab = editor::Tab::Artwork;
+    settle(s);
+}
+
+fn batch_art(s: &mut State) {
+    artwork(s);
+    s.batch.active = true;
     settle(s);
 }
 

@@ -14,6 +14,7 @@ const fixtures = {
     compare: ["graph-a", "graph", "listen-A", "listen-B"],
     table: ["column-scroll", "tag-ALBUMARTIST", "columns"],
     artwork: ["image-well", "choose-art", "front", "back", "leaflet"],
+    "batch-art": ["batch-panel", "set-total", "image-well", "sidebar-cover"],
     rename: ["batch-panel", "rename", "stage-batch", "batch-input"],
     review: ["review-scroll", "copy-folder", "write"],
     drafts: ["draft-scroll", "open-draft-0", "discard-draft-0"],
@@ -100,6 +101,45 @@ function capture(name, width, height, theme, scale) {
         link(current, img(current, base)) + compare + '</figure>' };
 }
 
+// The generated cover has a large orange disc. Catch a displaced texture
+// even if layout bounds are correct when all transitions have settled.
+function checkPaneFrames() {
+    const script = path.join(scratch, "panes.json");
+    const strip = path.join(scratch, "panes.png");
+    const sequence = ["side", "inspect", "side", "inspect"];
+    fs.writeFileSync(script, JSON.stringify(sequence.map((key, i) =>
+        ({t: 0.05 + i * 0.14, type: "tap", key}))));
+    const w = 970, h = 660, frames = 38;
+    run(["--scene", "batch-art", "--size", w + "x" + h, "--scale", "1",
+        "--theme", "dark", "--script", script, "--frames", String(frames),
+        "--every", "1", "--strip", strip]);
+    const png = fs.readFileSync(strip);
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+    const columns = (width + 4) / (w + 4);
+    assert(Number.isInteger(columns) && columns > 0 && height >= Math.ceil(frames / columns) * h);
+    const raw = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-i", strip, "-pix_fmt", "rgb24",
+        "-f", "rawvideo", "pipe:1"], {maxBuffer: 3 * width * height + 1, timeout: 30000});
+    assert.equal(raw.status, 0, String(raw.stderr));
+    const pixels = raw.stdout;
+    const visible = new Set();
+    for (let frame = 0; frame < frames; frame++) {
+        const x0 = (frame % columns) * (w + 4), y0 = Math.floor(frame / columns) * (h + 4);
+        const counts = [0, 0, 0];
+        for (let y = 80; y < 545; y += 2) {
+            for (let x = 0; x < w; x += 2) {
+                const i = ((y0 + y) * width + x0 + x) * 3;
+                if (pixels[i] > 193 && pixels[i+1] < 142 && pixels[i+2] < 92) {
+                    counts[x < 240 ? 0 : x > 700 ? 2 : 1]++;
+                }
+            }
+        }
+        assert(counts[1] < 100, "Artwork leaked into the center on frame " + frame);
+        visible.add(Number(counts[0] > 100) + 2 * Number(counts[2] > 100));
+    }
+    assert.equal(visible.size, 4, "Expected both panes to open and close independently");
+    console.log(frames + " rendered pane transition frames passed");
+}
+
 function gallery(figures) {
     const changed = figures.filter(x => x.status === "changed").length;
     const added = figures.filter(x => x.status === "new").length;
@@ -136,6 +176,7 @@ try {
     fs.copyFileSync(path.join(target, "debug/dubplate-desktop"), binary, fs.constants.COPYFILE_FICLONE);
     const names = run(["--list-scenes"]).stdout.trim().split(/\s+/);
     assert.deepEqual([...names].sort(), Object.keys(fixtures).sort());
+    checkPaneFrames();
     const figures = [];
     for (const name of names) {
         for (const size of sizes) {
