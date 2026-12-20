@@ -64,7 +64,7 @@ impl Drafts {
             tracks
                 .into_iter()
                 .enumerate()
-                .map(|(i, t)| (i, Ok(t)))
+                .map(|(i, t)| (i, Ok((t, None))))
                 .collect(),
         ));
         drop(out);

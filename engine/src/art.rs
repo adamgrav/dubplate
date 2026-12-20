@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 pub const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Picture {
     pub kind: u8,
     pub description: String,

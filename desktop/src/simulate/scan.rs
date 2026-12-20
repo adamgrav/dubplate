@@ -124,7 +124,7 @@ impl Model for Scan {
                     self.next + 1
                 };
                 let rows = (self.next..end)
-                    .map(|i| (i, Ok(self.tracks[i].clone())))
+                    .map(|i| (i, Ok((self.tracks[i].clone(), None))))
                     .collect();
                 check(
                     "tag-delivery",
@@ -142,7 +142,7 @@ impl Model for Scan {
                 let i = w.rt.state.library.active.unwrap();
                 let (job, out) = Job::pipe(&w.rt.state.wake, 1);
                 w.rt.state.library.priority = Some(job);
-                out.finish(Found::Tracks(vec![(i, Ok(self.tracks[i].clone()))]));
+                out.finish(Found::Tracks(vec![(i, Ok((self.tracks[i].clone(), None)))]));
                 self.loaded.insert(i);
                 drop(out);
                 w.tick();

@@ -989,6 +989,7 @@ fn status(s: &State, p: Palette) -> El {
         ));
     }
     let busy = l.scan.is_some() || s.inspect.busy() || s.scope.busy();
+    let mut help = None;
     let message = if s.drag_over {
         "Drop audio to open or an image to stage artwork".into()
     } else if l.scan.is_some() {
@@ -1001,12 +1002,24 @@ fn status(s: &State, p: Palette) -> El {
         s.queue.summary()
     } else if !s.status.is_empty() {
         s.status.clone()
+    } else if l.current().is_none() {
+        String::new()
+    } else if l
+        .selected
+        .iter()
+        .filter_map(|&i| l.rows[i].track.as_ref())
+        .any(|t| !dubplate_engine::tag::supported(t))
+    {
+        "Read-only tags · Convert to apply edits".into()
+    } else if let Some(reason) = l.selection_restriction() {
+        help = Some(reason);
+        "Export copies only".into()
     } else {
-        "Local files".into()
+        "Editable".into()
     };
     bar = bar.child(spacer()).child(
         label(message.clone(), 11.5, 500., p.muted)
-            .help(message)
+            .help(help.unwrap_or(&message))
             .shrink(),
     );
     if busy {

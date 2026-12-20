@@ -140,7 +140,7 @@ impl Window {
         rt.state.library.demo = true;
         for (i, t) in tracks.into_iter().enumerate() {
             rt.state.library.push(t.path.clone());
-            rt.state.library.loaded(i, Ok(t));
+            rt.state.library.loaded(i, Ok((t, None)));
         }
         rt.state.refresh();
         rt.frame(DT);

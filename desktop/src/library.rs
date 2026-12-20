@@ -120,6 +120,7 @@ pub struct Row {
     pub error: Option<String>,
     pub edited: Option<Track>,
     pub conflict: bool,
+    pub copy_only: Option<String>,
 }
 impl Row {
     pub fn shown(&self) -> Option<&Track> {
@@ -189,15 +190,32 @@ impl Row {
     }
 }
 
+/// The worker checks permissions as part of the scan. The save
+/// planner and the publisher still validate the live filesystem.
+pub type Scanned = Result<(Track, Option<String>), String>;
 pub enum Found {
     Paths(Vec<PathBuf>),
-    Tracks(Vec<(usize, Result<Track, String>)>),
+    Tracks(Vec<(usize, Scanned)>),
     Error(String),
 }
-fn read_one(path: &Path, cancel: &dubplate_engine::tools::Cancel) -> Result<Track, String> {
+pub fn read_one(path: &Path, cancel: &dubplate_engine::tools::Cancel) -> Scanned {
+    static DEMO: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let path = samples();
+        path.canonicalize().unwrap_or(path)
+    });
     std::panic::catch_unwind(|| media::read(path, cancel))
         .map_err(|_| "Parser failed".into())
         .and_then(|r| r.map_err(|e| format!("{e:#}")))
+        .map(|track| {
+            let restriction = if path.starts_with(&*DEMO) {
+                Some("The demo album is protected.".into())
+            } else {
+                dubplate_engine::save::storage::direct(&track)
+                    .err()
+                    .map(|e| e.to_string())
+            };
+            (track, restriction)
+        })
 }
 fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
     let mut batch = vec![];
@@ -311,6 +329,7 @@ impl Library {
         self.index.insert(path.clone(), i);
         self.rows.push(Row {
             edited: None,
+            copy_only: None,
             conflict: false,
             path,
             track: None,
@@ -345,7 +364,7 @@ impl Library {
             })
         });
     }
-    pub fn loaded(&mut self, index: usize, result: Result<Track, String>) {
+    pub fn loaded(&mut self, index: usize, result: Scanned) {
         let row = &mut self.rows[index];
         // Scan and focused reads can race. Count and bind a row only once.
         if row.track.is_some() || row.error.is_some() {
@@ -353,7 +372,8 @@ impl Library {
         }
         self.loaded += 1;
         match result {
-            Ok(track) => {
+            Ok((track, restriction)) => {
+                row.copy_only = restriction;
                 self.seconds += track.duration;
                 self.bytes += track.stamp.size;
                 row.track = Some(track);
@@ -363,6 +383,14 @@ impl Library {
                 row.error = Some(message);
             }
         }
+    }
+    pub fn selection_restriction(&self) -> Option<&str> {
+        if self.demo {
+            return Some("The demo album is protected.");
+        }
+        self.selected
+            .iter()
+            .find_map(|&i| self.rows[i].copy_only.as_deref())
     }
     pub fn current(&self) -> Option<&Row> {
         self.active.and_then(|i| self.rows.get(i))

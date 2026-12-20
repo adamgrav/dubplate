@@ -384,7 +384,10 @@ fn demo_exports_copies_only() {
     loaded(&mut rt);
     rt.click("review-button");
     rt.frame(DT);
-    assert!(!rt.state.ops.direct && rt.find("direct").is_none());
+    assert!(!rt.state.ops.direct && !rt.state.can_update());
+    rt.click("direct");
+    rt.frame(DT);
+    assert!(!rt.state.ops.direct);
     rt.click("copy-folder");
     rt.frame(DT);
     rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
@@ -706,7 +709,7 @@ fn active_row_reads_ahead_of_a_busy_folder_scan() {
     assert_eq!(t.codec, "AAC");
     assert_eq!(t.title(), "Low Water");
     assert!(rt.state.library.scan.is_some());
-    rt.state.library.loaded(250, Ok(t.clone()));
+    rt.state.library.loaded(250, Ok((t.clone(), None)));
     assert_eq!(rt.state.library.loaded, 1);
     assert_eq!(rt.state.library.bytes, t.stamp.size);
     rt.key(KeyEvent::from(Key::Escape));
@@ -1641,4 +1644,82 @@ fn two_disc_paste_rename_restart_and_export() -> anyhow::Result<()> {
         assert!(!row.conflict && row.edited.is_none());
     }
     Ok(())
+}
+
+#[test]
+fn a_mixed_selection_explains_copy_only_before_editing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    for file in ["01.flac", "02.flac"] {
+        std::fs::copy(library::samples().join(file), folder.join(file)).unwrap();
+    }
+    std::fs::set_permissions(
+        folder.join("02.flac"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![folder.clone()], Some((490., 260.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 2 && s.library.scan.is_none()
+    });
+    assert!(rt.state.library.selection_restriction().is_none());
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    assert!(rt.find("copy-capability").is_some());
+    rt.state.set_field("ALBUMARTIST", vec!["Ensemble".into()]);
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(!rt.state.ops.direct && !rt.state.can_update());
+    assert_eq!(rt.state.ops.count, 2);
+    assert!(rt.state.ops.error.is_none());
+    assert!(rt.find("copy-folder").is_some());
+    rt.click("direct");
+    rt.frame(DT);
+    assert!(!rt.state.ops.direct);
+    assert_eq!(rt.state.editor.history.pending().len(), 2);
+}
+
+#[test]
+fn shared_edits_collapse_without_losing_the_individual_review() {
+    let mut rt = app().headless_runtime_with_on_ready((1120., 720.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    rt.state
+        .set_field("ALBUMARTIST", vec!["Common credit".into()]);
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert_eq!(rt.state.ops.lines.len(), 5);
+    assert_eq!(rt.state.ops.grouped.len(), 1);
+    assert_eq!(rt.state.ops.lines[0].count, 5);
+    rt.click("show-changes");
+    rt.frame(DT);
+    assert!(rt.state.ops.by_file);
+    assert_eq!(rt.state.ops.visible_line(4).unwrap().after, "Common credit");
+}
+
+#[test]
+fn read_only_metadata_offers_conversion_without_an_invalid_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.wav");
+    std::fs::write(&path, silent_wav()).unwrap();
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![path.clone()], Some((490., 260.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.scan.is_none()
+    });
+    assert!(rt.find("tag-capability").is_some());
+    rt.state.set_field("TITLE", vec!["For a new file".into()]);
+    rt.click("review-button");
+    wait(&mut rt, |s| !s.ops.busy());
+    assert!(rt.state.ops.needs_conversion && !rt.state.ops.direct && rt.state.ops.plan.is_none());
+    rt.click("convert-edits");
+    rt.frame(DT);
+    assert_eq!(rt.state.ops.page, operations::Page::Convert);
+    assert_eq!(rt.state.queue.group, operations::Group::Edits);
+    assert_eq!(std::fs::read(path).unwrap(), silent_wav());
 }

@@ -196,6 +196,15 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
                         .unwrap_or_else(|| format!("{} metadata is read-only", t.codec)),
                 ),
         );
+    } else if let Some(reason) = s.library.selection_restriction() {
+        body = body.child(
+            text(format!("Export copies only · {reason}"))
+                .key("copy-capability")
+                .font(TextStyle::new(12., 500.))
+                .w_full()
+                .wrap()
+                .color(p.muted),
+        );
     }
     if raw {
         body = body

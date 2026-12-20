@@ -48,7 +48,7 @@ fn tracks(s: &mut State) {
     for (i, p) in paths.into_iter().enumerate() {
         let t = media::read(&p, &cancel).unwrap();
         s.library.push(p);
-        s.library.loaded(i, Ok(t));
+        s.library.loaded(i, Ok((t, None)));
     }
 }
 

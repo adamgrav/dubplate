@@ -101,7 +101,7 @@ pub fn run(start: Instant) {
                 t.path.set_file_name(format!("{title}.flac"));
                 t.tags.insert("TITLE".into(), vec![title]);
                 s.library.push(t.path.clone());
-                s.library.loaded(i, Ok(t));
+                s.library.loaded(i, Ok((t, None)));
             }
             tx.instant();
         });

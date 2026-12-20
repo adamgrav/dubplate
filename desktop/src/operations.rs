@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use dubplate_engine::{
     art::{self, Picture},
-    media::{self, Track},
+    media,
     save::{self, Item, Journal, Mode, Phase, Plan, Record},
     tools::Cancel,
 };
@@ -33,6 +33,8 @@ pub enum Group {
     Folder,
 }
 pub struct Line {
+    pub count: usize,
+    pub source: String,
     pub file: String,
     pub field: String,
     pub before: String,
@@ -81,12 +83,12 @@ enum Event {
 struct Refresh {
     old: PathBuf,
     path: PathBuf,
-    track: Result<Track, String>,
+    track: crate::library::Scanned,
     saved: bool,
 }
 impl Refresh {
     fn load(old: PathBuf, path: PathBuf, saved: bool) -> Self {
-        let track = media::read(&path, &Cancel::default()).map_err(|e| format!("{e:#}"));
+        let track = crate::library::read_one(&path, &Cancel::default());
         Self {
             old,
             path,
@@ -114,6 +116,9 @@ pub struct Operations {
     pub group: Group,
     pub output: Option<PathBuf>,
     pub lines: Vec<Line>,
+    pub grouped: Vec<usize>,
+    pub by_file: bool,
+    pub needs_conversion: bool,
     pub count: usize,
     pub plan: Option<Plan>,
     pub archive: Option<Archive>,
@@ -132,6 +137,13 @@ pub struct Operations {
     pub base: Option<PathBuf>,
 }
 impl Operations {
+    pub fn visible_line(&self, n: usize) -> Option<&Line> {
+        self.lines.get(if self.by_file {
+            n
+        } else {
+            *self.grouped.get(n)?
+        })
+    }
     pub fn setup() -> Self {
         Self {
             base: prefs::data_dir().map(|d| d.join("Operations")),
@@ -153,6 +165,7 @@ impl Operations {
         self.task = None;
         self.error = None;
         self.plan = None;
+        self.needs_conversion = false;
         self.confirmation = None;
         self.message.clear();
     }
@@ -174,7 +187,15 @@ fn describe(p: &Picture) -> String {
     )
 }
 fn lines(items: &[Item], cancel: &Cancel) -> Result<Vec<Line>> {
-    let mut list = vec![];
+    // Group by exact tag values, never by abbreviated display strings.
+    // Only collapse cover insertions when the destination image is identical.
+    #[derive(PartialEq, Eq, Hash)]
+    enum Shared<'a> {
+        Field(&'a str, Option<&'a Vec<String>>, &'a Vec<String>),
+        Artwork(u8, &'a Picture),
+    }
+    let mut list: Vec<Line> = vec![];
+    let mut seen: std::collections::HashMap<Shared<'_>, usize> = std::collections::HashMap::new();
     for item in items {
         cancel.check()?;
         let t = &item.track;
@@ -185,19 +206,39 @@ fn lines(items: &[Item], cancel: &Cancel) -> Result<Vec<Line>> {
             .to_string_lossy()
             .to_string();
         let change = &item.patch;
-        let mut add = |field: &str, before: String, after: String| {
+        let number = t.get("TRACKNUMBER");
+        let title = if number.is_empty() {
+            t.title().to_string()
+        } else {
+            format!("{number}  {}", t.title())
+        };
+        let mut add = |key, field: &str, before: String, after: String| {
+            let count = if let Some(key) = key {
+                let first = *seen.entry(key).or_insert(list.len());
+                if first < list.len() {
+                    list[first].count += 1;
+                    0
+                } else {
+                    1
+                }
+            } else {
+                1
+            };
             list.push(Line {
-                file: file.clone(),
+                count,
+                source: t.path.display().to_string(),
+                file: title.clone(),
                 field: field.to_string(),
                 before,
                 after,
             })
         };
         if let Some(name) = &change.name {
-            add("Filename", file.clone(), name.display().to_string());
+            add(None, "Filename", file.clone(), name.display().to_string());
         }
         for (k, v) in &change.fields {
             add(
+                Some(Shared::Field(k, t.tags.get(k), v)),
                 k,
                 t.tags
                     .get(k)
@@ -234,6 +275,9 @@ fn lines(items: &[Item], cancel: &Cancel) -> Result<Vec<Line>> {
                 images.join(" / ")
             };
             add(
+                pic.as_ref()
+                    .filter(|_| images.is_empty())
+                    .map(|p| Shared::Artwork(kind, p)),
                 &format!("{name} artwork"),
                 before,
                 pic.as_ref()
@@ -242,23 +286,28 @@ fn lines(items: &[Item], cancel: &Cancel) -> Result<Vec<Line>> {
             );
         }
         if change.is_empty() {
-            add("Copy", file.clone(), "No tag changes".into());
+            add(None, "Copy", file.clone(), "No tag changes".into());
         }
     }
     Ok(list)
 }
 
 impl State {
-    pub fn can_update(&self) -> bool {
-        if self.library.demo {
-            return false;
+    pub fn update_restriction(&self) -> Option<&str> {
+        if self.ops.needs_conversion {
+            return Some("Some formats can only apply tag edits during conversion.");
         }
-        let samples = crate::library::samples().canonicalize().ok();
-        !self
-            .library
+        if self.library.demo {
+            return Some("The demo album is protected.");
+        }
+        self.library
             .rows
             .iter()
-            .any(|r| r.edited.is_some() && samples.as_ref().is_some_and(|p| r.path.starts_with(p)))
+            .filter(|row| row.edited.is_some())
+            .find_map(|row| row.copy_only.as_deref())
+    }
+    pub fn can_update(&self) -> bool {
+        self.update_restriction().is_none()
     }
     pub fn show_review(&mut self, tx: &mut Tx) {
         if self.ops.writing {
@@ -267,6 +316,7 @@ impl State {
         self.poll_edits();
         self.transport.pause();
         self.ops.page = Page::Review;
+        self.ops.by_file = false;
         let dirty = self.artwork.pending() || self.library.rows.iter().any(|r| r.edited.is_some());
         self.ops.direct = self.can_update() && dirty;
         self.ops.group = if dirty {
@@ -357,6 +407,7 @@ impl State {
         }
         self.ops.reset();
         self.ops.lines.clear();
+        self.ops.grouped.clear();
         self.ops.count = 0;
         tx.scroll_to_instant("review-scroll", 0., 0.);
         tx.blur();
@@ -369,8 +420,8 @@ impl State {
         if self.ops.direct {
             self.ops.group = Group::Edits;
             if !self.can_update() {
-                self.ops.error = Some("Use copies to keep the demo read-only.".into());
-                return;
+                // Pending artwork or a draft loaded late can change eligibility.
+                self.ops.direct = false;
             }
         }
         if let Some(message) = self.waiting_for(self.ops.group) {
@@ -386,8 +437,17 @@ impl State {
             }
         };
         self.ops.count = items.len();
+        self.ops.needs_conversion = items.iter().any(|i| {
+            (!i.patch.art.is_empty() || !i.patch.fields.is_empty())
+                && !dubplate_engine::tag::supported(&i.track)
+        });
+        if self.ops.needs_conversion {
+            self.ops.direct = false;
+        }
         let reading = self.queue.sources();
-        let mode = if self.ops.direct {
+        let mode = if self.ops.needs_conversion {
+            None
+        } else if self.ops.direct {
             if items
                 .iter()
                 .any(|i| reading.contains(&(i.track.stamp.device, i.track.stamp.inode)))
@@ -402,7 +462,9 @@ impl State {
         } else {
             self.ops.output.clone().map(Mode::Copies)
         };
-        if mode.is_some() {
+        if self.ops.needs_conversion {
+            self.ops.message = "This selection includes read-only tags. Convert to a format that supports your edits.".into();
+        } else if mode.is_some() {
             self.ops.message =
                 "Checking metadata, source files, permissions, names and available space…".into();
         } else if !self.ops.waiting_queue {
@@ -703,7 +765,10 @@ impl State {
                 row.conflict = false;
                 self.library.index.insert(item.path, i);
                 match item.track {
-                    Ok(t) => row.track = Some(t),
+                    Ok((t, restriction)) => {
+                        row.copy_only = restriction;
+                        row.track = Some(t);
+                    }
                     Err(msg) => {
                         row.track = None;
                         row.error = Some(msg);
@@ -738,7 +803,10 @@ impl State {
                     self.ops.message.clear();
                     self.ops.error = Some(format!("{e:#}"));
                 }
-                Ok(Event::Lines(rows)) => self.ops.lines = rows,
+                Ok(Event::Lines(rows)) => {
+                    self.ops.grouped = (0..rows.len()).filter(|&i| rows[i].count > 0).collect();
+                    self.ops.lines = rows;
+                }
                 Ok(Event::Checked(plan)) => {
                     self.ops.message = format!(
                         "{} tracks   ·   {} estimated space",

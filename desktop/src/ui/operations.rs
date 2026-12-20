@@ -81,7 +81,13 @@ fn cell(v: &str, p: Palette) -> El {
 }
 pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let ops = &s.ops;
-    let sub = if ops.direct {
+    let unavailable;
+    let sub = if ops.needs_conversion {
+        "The original format cannot store all of these edits. Convert to a tagged format or choose a different selection."
+    } else if let Some(reason) = s.update_restriction() {
+        unavailable = format!("Export copies only · {reason} Originals and drafts stay in place.");
+        &unavailable
+    } else if ops.direct {
         "Each verified file replaces its original on local APFS. Originals stay available in History until cleanup."
     } else {
         "Write verified copies to a new folder. Existing names are never overwritten."
@@ -101,7 +107,13 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .px(25.)
             .h(58.)
             .gap(5.);
-        if s.can_update() {
+        if let Some(reason) = s.update_restriction() {
+            controls = controls.child(
+                inactive("direct", "Update originals", p)
+                    .h(27.)
+                    .help(reason),
+            );
+        } else {
             controls = controls.child(pill("direct", "Update originals", ops.direct, p).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     s.ops.direct = true;
@@ -135,8 +147,11 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             } else {
                 controls = controls.child(spacer());
             }
-            controls = controls
-                .child(button("copy-folder", "Choose folder…", p).on_press(State::choose_copies));
+            if !ops.needs_conversion {
+                controls = controls.child(
+                    button("copy-folder", "Choose folder…", p).on_press(State::choose_copies),
+                );
+            }
         }
         surface = surface.child(controls);
     }
@@ -147,7 +162,26 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .gap(14.)
         .px(26.)
         .fill(p.panel)
-        .child(head("Source", p).w(188.))
+        .child(if ops.grouped.len() < ops.lines.len() {
+            button(
+                "show-changes",
+                if ops.by_file {
+                    "Group changes"
+                } else {
+                    "Show individual files"
+                },
+                p,
+            )
+            .w(188.)
+            .h(26.)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.ops.by_file = !s.ops.by_file;
+                tx.scroll_to_instant("review-scroll", 0., 0.);
+                tx.instant();
+            })
+        } else {
+            head("Source", p).w(188.)
+        })
         .child(head("Field", p).w(154.))
         .child(head("Before", p).w(0.).grow(1.))
         .child(head("After", p).w(0.).grow(1.));
@@ -156,11 +190,15 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .key("change-list")
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            ops.lines.len(),
+            if ops.by_file {
+                ops.lines.len()
+            } else {
+                ops.grouped.len()
+            },
             35.,
             |_: &State, i| Cow::Owned(format!("change-{i}")),
             move |s: &State, i| {
-                let Some(v) = s.ops.lines.get(i) else {
+                let Some(v) = s.ops.visible_line(i) else {
                     return el();
                 };
                 row()
@@ -170,7 +208,13 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                     .gap(14.)
                     .px(26.)
                     .fill(if i % 2 == 0 { p.paper } else { p.sub })
-                    .child(label(&v.file, 12.5, 600., p.ink).w(188.).help(&v.file))
+                    .child(if v.count > 1 && !s.ops.by_file {
+                        label(format!("{} tracks", v.count), 12.5, 600., p.ink)
+                            .w(188.)
+                            .help("Show individual files to see each track")
+                    } else {
+                        label(&v.file, 12.5, 600., p.ink).w(188.).help(&v.source)
+                    })
                     .child(label(&v.field, 11., 600., p.muted).w(154.).help(&v.field))
                     .child(cell(&v.before, p).color(p.muted))
                     .child(cell(&v.after, p))
@@ -181,7 +225,14 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     } else {
         "Write copies"
     };
-    let action = if ops.plan.is_some() {
+    let action = if ops.needs_conversion && !s.queue.running {
+        primary("convert-edits", "Convert…", p).on_press(|s: &mut State, tx: &mut Tx| {
+            let group = s.ops.group;
+            s.exit_review(tx);
+            s.show_queue(tx);
+            s.queue.group = group;
+        })
+    } else if ops.plan.is_some() {
         primary("write", title, p).on_press(State::write_review)
     } else if ops.error.is_some() {
         button("recheck", "Check again", p).on_press(State::check_plan)
