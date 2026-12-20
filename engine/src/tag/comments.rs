@@ -5,15 +5,7 @@ use anyhow::{Context, Result, ensure};
 use data_encoding::BASE64;
 use std::io::Cursor;
 
-pub(super) fn canonical(key: &str) -> String {
-    match key.to_ascii_uppercase().as_str() {
-        "ALBUM ARTIST" => "ALBUMARTIST",
-        "TOTALDISCS" => "DISCTOTAL",
-        "TOTALTRACKS" => "TRACKTOTAL",
-        other => other,
-    }
-    .into()
-}
+use crate::edit::canonical_comment as canonical;
 fn take<'a>(input: &mut &'a [u8], size: usize) -> Result<&'a [u8]> {
     let (a, b) = input
         .split_at_checked(size)

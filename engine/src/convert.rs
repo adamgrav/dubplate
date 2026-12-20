@@ -349,13 +349,96 @@ const TRANSFER: &[&str] = &[
     "GROUPING",
     "WORK",
     "REMIXER",
+    "LANGUAGE",
+    "MEDIA",
+    "ORGANIZATION",
+    "COUNTRY",
+    "PERFORMER",
+    "PRODUCER",
+    "ARRANGER",
+    "ENGINEER",
+    "MIXER",
+    "MASTERING",
+    "DISCSUBTITLE",
+    "MOOD",
+    "STYLE",
+    "COMPOSERSORT",
+    "LICENSE",
+    "MOVEMENT",
+    "LOCATION",
+    "ORIGINALDATE",
+    "RELEASEDATE",
 ];
+
+// Vorbis comments share text keys and repeated UTF-8 values across these
+// containers. Leave measurements, stream layout and encoder bookkeeping
+// with the source even when the target uses the same comment format.
+fn compatible_comment(format: Format, t: &Track, key: &str) -> bool {
+    if !matches!(format, Format::Flac | Format::Opus | Format::Vorbis)
+        || !matches!(t.codec.as_str(), "FLAC" | "Opus" | "Vorbis")
+        || t.read_only_reason.is_some()
+        || key != key.trim()
+        || edit::canonical_comment(key) != key
+    {
+        return false;
+    }
+    let name: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+    ![
+        "REPLAYGAIN",
+        "R128",
+        "CUESHEET",
+        "CHAPTER",
+        "ENCODER",
+        "ENCODING",
+        "TRACKPEAK",
+        "ALBUMPEAK",
+        "TRACKGAIN",
+        "ALBUMGAIN",
+        "DYNAMICRANGE",
+        "ACCURATERIP",
+        "WAVEFORMATEXTENSIBLE",
+        "COVERART",
+        "METADATABLOCK",
+        "ITUNSMPB",
+        "ITUNNORM",
+        "MP3GAIN",
+        "LOUDNESS",
+        "HDCD",
+        "PEAKLEVEL",
+        "MAKEMKV",
+        "AUDIODATAHASH",
+        "MUSICIP",
+        "ACOUSTIDFINGERPRINT",
+        "BWF",
+        "CDTOC",
+        "PREGAP",
+        "POSTGAP",
+        "SKIPMILLISECONDS",
+        "CHANNELMASK",
+        "CHANNELMAP",
+        "CHANNELLAYOUT",
+        "SOURCEBITDEPTH",
+        "SAMPLERATE",
+        "BITRATE",
+        "ENDPADDING",
+        "STARTPADDING",
+        "DURATION",
+        "SAMPLECOUNT",
+        "TOTALSAMPLES",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        && !matches!(
+            name.as_str(),
+            "PADDING" | "ENCODEDBY" | "BITDEPTH" | "LENGTH" | "MD5" | "CRC32" | "ISFT" | "TOOL"
+        )
+}
 // Make one decision during review. Transfer uses that exact list so the
 // user can see what the destination container cannot represent.
 fn portable(settings: &Settings, t: &Track, key: &str, values: &[String]) -> bool {
     if settings.metadata == Metadata::AudioOnly
-        || !TRANSFER.contains(&key)
         || edit::validate(key, values).is_err()
+        || (!TRANSFER.contains(&key) && !compatible_comment(settings.format, t, key))
         || values.is_empty()
     {
         return false;

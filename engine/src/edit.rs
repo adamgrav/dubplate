@@ -67,6 +67,16 @@ impl Patch {
     }
 }
 
+pub(crate) fn canonical_comment(key: &str) -> String {
+    match key.to_ascii_uppercase().as_str() {
+        "ALBUM ARTIST" => "ALBUMARTIST",
+        "TOTALDISCS" => "DISCTOTAL",
+        "TOTALTRACKS" => "TRACKTOTAL",
+        other => other,
+    }
+    .into()
+}
+
 /// Constraints common to the tag blocks in a selection. Restrict changes
 /// only, so an unrelated edit can preserve unusual pre-existing metadata.
 #[derive(Clone, Copy, Default)]
@@ -75,13 +85,18 @@ pub struct FieldRules {
     legacy: bool,
     mp4: bool,
     flac: bool,
+    comments: bool,
 }
 impl FieldRules {
     pub fn for_tracks<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Self {
         let mut rules = Self::default();
         for t in tracks {
             match crate::media::demuxer(&t.path) {
-                Some("flac") => rules.flac = true,
+                Some("flac") => {
+                    rules.flac = true;
+                    rules.comments = true;
+                }
+                Some("ogg") => rules.comments = true,
                 Some("mp3") => {
                     rules.id3 = true;
                     rules.legacy |= t.tag_types.iter().any(|k| k == "ID3v2.3");
@@ -101,6 +116,10 @@ impl FieldRules {
             !self.protected(key),
             "The FLAC channel mask controls speaker assignments and cannot be edited as text."
         );
+        if self.comments {
+            let name = canonical_comment(key);
+            ensure!(name == key, "Use {name} for this field.");
+        }
         if let Some(first) = values.first() {
             ensure!(
                 !self.legacy || values.len() == 1,

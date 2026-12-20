@@ -338,3 +338,94 @@ fn surround_conversion_distinguishes_side_and_rear_channels() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn comment_conversions_retain_custom_text_but_leave_stream_tags_behind() -> Result<()> {
+    use dubplate_engine::convert::Metadata;
+    let dir = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let mut source = item(dir.path())?;
+    for (key, value) in [
+        ("MEDIA", "WEB"),
+        ("ORGANIZATION", "Studio"),
+        ("LANGUAGE", "English"),
+        ("RETAIL DATE", "2021-00-00"),
+        ("RIP DATE", "2024-12-01"),
+        ("RELEASE TYPE", "Album"),
+    ] {
+        source
+            .patch
+            .put(&source.track.tags, key, vec![value.into()])?;
+    }
+    source.patch.put(
+        &source.track.tags,
+        "STUDIO ROOMS",
+        vec!["B".into(), "Lumière".into()],
+    )?;
+    for key in [
+        "ENCODER_OPTIONS",
+        "CUESHEET",
+        "R128_TRACK_GAIN",
+        "WAVEFORMATEXTENSIBLE_CHANNEL_MASK",
+        "ALBUM PEAK",
+        "CHAPTER001",
+    ] {
+        source.track.tags.insert(key.into(), vec!["1".into()]);
+    }
+    let expected = source.patch.tags(&source.track.tags);
+    for f in [
+        Format::Opus,
+        Format::Vorbis,
+        Format::Flac,
+        Format::Mp3,
+        Format::Alac,
+    ] {
+        let mut settings = Settings::default();
+        settings.switch(f);
+        settings.template = format!("{f:?}/{{filename}}");
+        settings.metadata = Metadata::TagsOnly;
+        let p = Plan::build(vec![source.clone()], dir.path(), settings, &token)?;
+        let task = &p.tasks[0];
+        let compatible = matches!(f, Format::Opus | Format::Vorbis | Format::Flac);
+        let path = convert::convert(&p, task, &token, |_| {})?;
+        let out = media::read(&path, &token)?;
+        for k in ["RETAIL DATE", "RIP DATE", "RELEASE TYPE", "STUDIO ROOMS"] {
+            assert_ne!(
+                task.skipped.contains(&k.to_string()),
+                compatible,
+                "{f:?} {k}"
+            );
+            assert_eq!(
+                out.tags.get(k),
+                compatible.then_some(&expected[k]),
+                "{f:?} {k}"
+            );
+        }
+        for k in ["LANGUAGE", "ORGANIZATION", "MEDIA"] {
+            assert_eq!(out.tags[k], expected[k], "{f:?} {k}");
+        }
+        for k in [
+            "REPLAYGAIN_TRACK_GAIN",
+            "ENCODER_OPTIONS",
+            "CUESHEET",
+            "R128_TRACK_GAIN",
+            "WAVEFORMATEXTENSIBLE_CHANNEL_MASK",
+            "ALBUM PEAK",
+            "CHAPTER001",
+        ] {
+            assert!(task.skipped.contains(&k.to_string()), "{f:?} {k}");
+            assert!(!out.tags.contains_key(k), "{f:?} {k}");
+        }
+        assert!(art::embedded(&path)?.is_empty());
+    }
+    let opt = Settings {
+        metadata: Metadata::AudioOnly,
+        ..Settings::default()
+    };
+    let p = Plan::build(vec![source], dir.path(), opt, &token)?;
+    let path = convert::convert(&p, &p.tasks[0], &token, |_| {})?;
+    let out = media::read(&path, &token)?;
+    assert!(!out.tags.contains_key("STUDIO ROOMS"));
+    assert!(!out.tags.contains_key("LANGUAGE"));
+    Ok(())
+}

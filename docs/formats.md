@@ -52,9 +52,12 @@ or the first available picture. Other tagged presets accept one picture per role
 **Tags only** omits pictures. **Audio only** omits all source metadata. An encoder
 may add its own identification.
 
-The queue lists skipped fields. Conversion omits source measurements such as
-ReplayGain, cue sheets and unrecognized fields. Use **Export copies** when you
-need to retain the original encoded audio and its native metadata.
+The queue lists skipped fields. FLAC, Opus and Vorbis share a comment format,
+so converting between them also carries compatible custom text and repeated
+values. Other combinations use a set of portable descriptive fields.
+Dubplate omits known technical fields such as ReplayGain, R128, channel masks
+and cue sheets. Use **Audio only** to keep private tags out of listening copies.
+Use **Export copies** to retain the encoded audio and its native metadata.
 
 ## What happens on disk
 

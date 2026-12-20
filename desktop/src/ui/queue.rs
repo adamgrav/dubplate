@@ -268,10 +268,10 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             "Copies descriptive tags and one cover. M4A cannot retain cover roles. Source measurements, cue sheets and custom fields are omitted."
         }
         Metadata::WithArt => {
-            "Copies descriptive tags and JPEG/PNG art. Source measurements, cue sheets and custom fields are omitted."
+            "Copies descriptive tags and JPEG/PNG art. Compatible FLAC, Opus and Vorbis comments stay with the music."
         }
         Metadata::TagsOnly => {
-            "Copies descriptive tags. Artwork, source measurements, cue sheets and custom fields are omitted."
+            "Copies compatible text tags. Artwork, source measurements and cue sheets are omitted."
         }
         Metadata::AudioOnly => {
             "No source tags or pictures are transferred. The encoder may add its own identification."
