@@ -13,7 +13,7 @@ player. Prioritize reasons to reach for another app over additional features.
 | Inspection | Whole-track analysis, linked A/B, aligned difference, zoom, channel selection and PNG export | Check unusual sample rates and longer recordings against independent readers. |
 | Editing | Table and inspector edits, multiple values, artwork, batch tools, undo and local drafts | Exercise different tagging conventions on disposable album copies. Extend the [format matrix](docs/formats.md) only after preservation tests. |
 | Saving | Verified copies, guarded APFS updates and journaled recovery | Trial interrupted multi-disc operations and external edits on additional volumes. Keep network writes disabled. |
-| Conversion | Nine output formats, guided presets, size estimates and temporary A/B with the original | Compare encoder delay, channel layouts and metadata in other players. |
+| Conversion | Nine output formats, guided and saved presets, size estimates and temporary A/B with the original | Compare encoder delay, channel layouts and metadata in other players. |
 | Listening | Explicit Play, seeking, loops, level matching and position-linked A/B | Verify device changes, simultaneous playback, Bluetooth disconnect and sleep on hardware. |
 | Accessibility | Keyboard shortcuts, labeled controls, theme support and window clearance tests | Walk through a full album with VoiceOver and keyboard alone. |
 
@@ -33,8 +33,8 @@ a pinned Rune revision, replay saved interactions and inspect the gallery.
 
 - Complete the manual checks on a Mac without Nix. Verify a fresh install and
   an upgrade with existing preferences, drafts and retained originals.
-- Choose a project license. Review the locked dependencies, embedded fonts,
-  notices and exact FFmpeg build, including redistribution obligations.
+- Review the [binary distribution requirements](docs/licensing.md#before-distributing-a-binary)
+  and prepare the matching third-party sources for each build.
 - Review Git history and generated artifacts for private data. Ship only
   synthetic demo material and verify CI on the intended runner.
 - Set a release bundle identifier, sign with Developer ID, notarize and test

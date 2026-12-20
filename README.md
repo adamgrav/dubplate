@@ -6,11 +6,14 @@ is no library import, account, network lookup or telemetry.
 
 ![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/compare.png)
 
+**Apple Silicon · macOS 14+ · Source preview**
+
+[Edit tags](#prepare-an-album) · [Compare recordings](#try-a-track) · [Convert audio](#convert-audio) · [Supported formats](docs/formats.md)
+
 ## Run it
 
-The current target is Apple Silicon with macOS 14 or newer. To build from source,
-install the Apple command line tools and Nix with flakes enabled. From the repository
-root, run
+Install the Apple command line tools and Nix with flakes enabled. From the
+repository root, run
 
 ```sh
 nix develop -c just bundle
@@ -41,7 +44,11 @@ is for local testing and has no Developer ID signature or notarization.
    three seconds, goes back one track. **⌘→** advances in visible table order.
 4. Press **⌘1** to return to the split view. **⌘/** opens the offline shortcut guide.
 
+![Difference view showing the frequencies removed from the demo track above 12 kHz](docs/difference.png)
+
 ## Prepare an album
+
+![The file tree, spectrogram and tag inspector with date field suggestions](docs/fields.png)
 
 Start with a disposable copy. Drop a folder or press **⌘O**. Enable subfolders in
 Settings if needed. **⌘F** filters the table, **⌘A** selects the visible rows
@@ -75,7 +82,7 @@ Click the album title for a larger cover or the artwork to edit it.
   reads the same pattern from existing paths. Apply stages one undoable change.
 - **⌘Z** and **⇧⌘Z** undo and redo edits. **⇧⌘S** shows drafts across folders.
 
-## Save, recover or convert
+## Save and recover
 
 **⌘S** opens review. Identical changes are grouped. Use **Show individual files**
 to check each track. Verify the files, fields, artwork and names before confirming.
@@ -87,14 +94,17 @@ Open **History & recovery** with **⇧⌘H** to inspect each result, restore a f
 or export a retained version to a new name. Leave hidden `.dubplate-*` files in
 place. Cleanup can permanently remove the retained versions. Keep a separate backup.
 
+## Convert audio
+
+![Five conversion presets with estimated audio sizes for the demo album](docs/convert.png)
+
 **⌘E** opens conversion. Choose a starting point or adjust the individual
 controls. **Everyday** starts with 256 kbps AAC in M4A. **Efficient** uses
 160 kbps VBR Opus for smaller listening copies. Compare estimated audio
 sizes on the cards. **Legacy** and **Lossless** show *Varies* because the
 compressed size depends on the music. Opus runs at 48 kHz and encodes up
-to 20 kHz. Keep FLAC at the original rate
-and depth for a lossless collection. Check the estimated audio size, omitted
-fields and destination before starting.
+to 20 kHz. Keep FLAC at the original rate and depth for a lossless collection.
+Check the estimated audio size, omitted fields and destination before starting.
 
 **My presets** saves the format, quality, sample rate, metadata policy and
 filename pattern together. Choose **Use current settings as default** to
@@ -126,3 +136,8 @@ Keep slow work off the UI thread, test changes with generated material, and
 include a focused regression test with a fix. Use Conventional Commits. Reproduce
 reports with synthetic files before sharing traces or screenshots. See the
 [roadmap](ROADMAP.md) for remaining release work.
+
+## License
+
+Dubplate is available under the [MIT license](LICENSE). See
+[licenses and bundled components](docs/licensing.md) for third-party notices.
