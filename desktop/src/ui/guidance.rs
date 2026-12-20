@@ -81,9 +81,7 @@ fn guidance(settings: &Settings, stats: &Estimate) -> String {
         Opus if q <= 96 => {
             "Opus saves space at this bitrate. Complex passages can sound less clear."
         }
-        Opus if q <= 160 => {
-            "Opus VBR saves space. Check that your player opens .opus files."
-        }
+        Opus if q <= 160 => "Opus VBR saves space. Check that your player opens .opus files.",
         Opus => {
             "Higher Opus bitrates cost more space and can reduce artifacts. Encoding stays lossy."
         }

@@ -151,7 +151,11 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .py(16.)
         .gap(11.);
     if !fixed {
-        controls = controls.child(super::guidance::presets(preset, q.sizes.as_ref(), p));
+        controls = controls.child(if let Some(mode) = &q.preset_edit {
+            super::presets::edit(s, mode, p)
+        } else {
+            super::guidance::presets(preset, q.sizes.as_ref(), p)
+        });
         let mut group = row().key("queue-source").w_full().gap(5.).items_center();
         if let Some(item) = &q.original {
             group = group
@@ -487,6 +491,8 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             );
         }
         actions
+    } else if q.preset_edit.is_some() {
+        inactive("start-queue", "Convert", p)
     } else if q.plan.is_some() {
         primary("start-queue", "Convert", p).on_press(State::start_queue)
     } else if q.folder.is_some() {

@@ -2646,27 +2646,98 @@ fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow
 #[test]
 fn preset_sizes_follow_selection_and_survive_naming_errors() {
     use dubplate_engine::convert::Format;
-    let mut rt=app().headless_runtime_with_on_ready((970.,660.),Env::new(true,1.));
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
     loaded(&mut rt);
     rt.click("convert-button");
     wait(&mut rt, |s| s.queue.sizes.is_some() && !s.queue.busy());
-    let first=rt.state.queue.sizes.clone().unwrap();
+    let first = rt.state.queue.sizes.clone().unwrap();
     rt.click("folder");
-    wait(&mut rt, |s| s.queue.tasks().len()==5);
-    let all=rt.state.queue.sizes.clone().unwrap();
-    assert!(all[0].as_ref().unwrap()>first[0].as_ref().unwrap());
-    assert_eq!(all[0],Ok(rt.state.queue.estimate.audio_bytes));
-    rt.state.queue.pattern=TextEdit::new("{album}");
-    wait(&mut rt,|s| s.queue.error.is_some() && !s.queue.busy());
-    assert_eq!(rt.state.queue.sizes.as_ref(),Some(&all));
+    wait(&mut rt, |s| s.queue.tasks().len() == 5);
+    let all = rt.state.queue.sizes.clone().unwrap();
+    assert!(all[0].as_ref().unwrap() > first[0].as_ref().unwrap());
+    assert_eq!(all[0], Ok(rt.state.queue.estimate.audio_bytes));
+    rt.state.queue.pattern = TextEdit::new("{album}");
+    wait(&mut rt, |s| s.queue.error.is_some() && !s.queue.busy());
+    assert_eq!(rt.state.queue.sizes.as_ref(), Some(&all));
     rt.click("original");
     rt.click("preset-efficient");
     rt.click("quality");
     rt.resolve_popup(Some("96")).unwrap();
-    wait(&mut rt, |s| s.queue.tasks().len()==5 && !s.queue.busy());
-    let restored:Settings=serde_json::from_slice(&serde_json::to_vec(&rt.state.prefs).unwrap()).unwrap();
-    assert_eq!(restored.encoding.format,Format::Opus);
-    assert_eq!(restored.encoding.quality,96);
-    assert_eq!(restored.encoding.rate,48000);
-    assert_eq!(rt.state.queue.sizes.unwrap(),all);
+    wait(&mut rt, |s| s.queue.tasks().len() == 5 && !s.queue.busy());
+    let restored: Settings =
+        serde_json::from_slice(&serde_json::to_vec(&rt.state.prefs).unwrap()).unwrap();
+    assert_eq!(restored.encoding.format, Format::Opus);
+    assert_eq!(restored.encoding.quality, 96);
+    assert_eq!(restored.encoding.rate, 48000);
+    assert_eq!(rt.state.queue.sizes.unwrap(), all);
+}
+
+#[test]
+fn my_presets_recall_settings_and_default_without_a_destination() {
+    use dubplate_engine::convert::{Format, Metadata};
+    fn menu(rt: &mut Runtime<State>, pick: &str) {
+        rt.click("my-presets");
+        rt.resolve_popup(Some(pick)).unwrap();
+        rt.frame(DT);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("convert-button");
+    rt.click("destination");
+    rt.resolve_file_dialog(Some(dir.path().to_owned())).unwrap();
+    rt.frame(DT);
+    rt.click("preset-efficient");
+    rt.click("album-tree");
+    rt.click("quality");
+    rt.resolve_popup(Some("96")).unwrap();
+    rt.click("policy");
+    rt.resolve_popup(Some("Audio only")).unwrap();
+    wait(&mut rt, |s| s.queue.plan.is_some());
+    let saved = rt.state.conversion_settings();
+    assert_eq!(saved.format, Format::Opus);
+    assert_eq!(saved.quality, 96);
+    assert_eq!(saved.metadata, Metadata::AudioOnly);
+    menu(&mut rt, "save");
+    rt.key(KeyEvent::from(Key::Text("Travel".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert!(rt.state.queue.preset_edit.is_none());
+    assert_eq!(rt.state.prefs.presets["Travel"], saved);
+    menu(&mut rt, "pin");
+    rt.click("preset-everyday");
+    rt.click("original");
+    assert_eq!(rt.state.prefs.encoding.format, Format::Aac);
+    menu(&mut rt, "save");
+    rt.key(KeyEvent::from(Key::Text("travel".into())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    assert!(rt.state.queue.preset_edit.is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert!(rt.state.queue.preset_edit.is_none());
+    assert_eq!(rt.state.prefs.presets.len(), 1);
+    let json = serde_json::to_string(&rt.state.prefs).unwrap();
+    assert!(!json.contains(&dir.path().to_string_lossy().to_string()));
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.state.prefs = serde_json::from_str(&json).unwrap();
+    rt.click("convert-button");
+    wait(&mut rt, |s| !s.queue.busy());
+    assert_eq!(rt.state.conversion_settings(), saved);
+    assert!(rt.state.queue.folder.is_none());
+    rt.click("preset-everyday");
+    menu(&mut rt, "use-0");
+    assert_eq!(rt.state.conversion_settings(), saved);
+    menu(&mut rt, "remember");
+    assert!(rt.state.prefs.conversion_default.is_none());
+    menu(&mut rt, "remove");
+    rt.click("cancel-preset");
+    assert_eq!(rt.state.prefs.presets.len(), 1);
+    menu(&mut rt, "remove");
+    rt.click("confirm-preset");
+    assert!(rt.state.prefs.presets.is_empty());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

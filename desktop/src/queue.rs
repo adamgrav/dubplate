@@ -65,6 +65,8 @@ enum Event {
 }
 #[derive(Default)]
 pub struct Queue {
+    pub preset_edit: Option<PresetEdit>,
+    pub preset_name: TextEdit,
     pub folder: Option<PathBuf>,
     pub pattern: TextEdit,
     pub group: Group,
@@ -82,6 +84,10 @@ pub struct Queue {
     validation: Option<Job<Validation>>,
     task: Option<Job<Event>>,
     checked: Option<(Settings, Group, u64, Option<&'static str>)>,
+}
+pub enum PresetEdit {
+    Save,
+    Remove(String),
 }
 impl Queue {
     pub fn previous(&self) -> bool {
@@ -267,6 +273,22 @@ impl Queue {
     }
 }
 impl State {
+    pub fn conversion_settings(&self) -> Settings {
+        let mut settings = self.prefs.encoding.clone();
+        settings.template = self.queue.pattern.text.clone();
+        settings
+    }
+    pub fn load_conversion(&mut self, settings: Settings) {
+        self.queue.metadata_choice = Some(settings.metadata);
+        self.queue.pattern = TextEdit::new(&settings.template);
+        self.prefs.encoding = settings;
+    }
+    pub fn cancel_preset_edit(&mut self, tx: &mut Tx) {
+        self.queue.preset_edit = None;
+        self.queue.preset_name = TextEdit::default();
+        tx.blur();
+        tx.instant();
+    }
     pub fn set_format(&mut self, format: convert::Format) {
         let settings = &mut self.prefs.encoding;
         // A trip through an audio-only container must not silently turn
@@ -325,8 +347,7 @@ impl State {
         if self.ops.page != Page::Convert || self.queue.running || self.queue.finished {
             return false;
         }
-        let mut settings = self.prefs.encoding.clone();
-        settings.template = self.queue.pattern.text.clone();
+        let settings = self.conversion_settings();
         let group = self.queue.group;
         let key = (
             settings.clone(),
@@ -384,7 +405,11 @@ impl State {
         true
     }
     pub fn start_queue(&mut self) {
-        if self.queue.running || self.queue.finished || self.check_queue() {
+        if self.queue.running
+            || self.queue.finished
+            || self.queue.preset_edit.is_some()
+            || self.check_queue()
+        {
             return;
         }
         self.run_pending();
@@ -461,6 +486,7 @@ impl State {
                 return;
             };
             self.queue.reset();
+            self.queue.preset_edit = None;
             self.queue.statuses = statuses;
             self.queue.estimate = convert::Estimate::from_tasks(&plan.tasks);
             self.queue.plan = Some(plan);
@@ -478,6 +504,10 @@ impl State {
         }
         self.queue.save_results();
         self.queue.reset();
+        self.queue.preset_edit = None;
+        if let Some(default) = self.prefs.conversion_default.clone() {
+            self.load_conversion(default);
+        }
         self.queue.original = None;
         self.queue.group = Group::Selection;
         tx.blur();
@@ -494,8 +524,7 @@ impl State {
             return;
         };
         self.new_conversion(tx);
-        self.prefs.encoding = plan.settings.clone();
-        self.queue.pattern = TextEdit::new(&plan.settings.template);
+        self.load_conversion(plan.settings.clone());
         self.queue.original = Some(task.item.clone());
         self.queue.folder = Some(plan.root.clone());
     }

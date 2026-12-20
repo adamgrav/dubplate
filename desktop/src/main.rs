@@ -319,7 +319,9 @@ impl State {
         }
         if self.ops.page != operations::Page::Library {
             if ev.key == Key::Escape {
-                if self.ops.writing {
+                if self.ops.page == operations::Page::Convert && self.queue.preset_edit.is_some() {
+                    self.cancel_preset_edit(tx);
+                } else if self.ops.writing {
                     self.ops.cancel()
                 } else {
                     self.exit_review(tx);

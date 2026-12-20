@@ -20,6 +20,7 @@ mod help;
 mod icons;
 mod operations;
 mod player;
+mod presets;
 mod queue;
 mod sidebar;
 mod tags;

@@ -95,6 +95,13 @@ compressed size depends on the music. Opus runs at 48 kHz and encodes up
 to 20 kHz. Keep FLAC at the original rate
 and depth for a lossless collection. Check the estimated audio size, omitted
 fields and destination before starting.
+
+**My presets** saves the format, quality, sample rate, metadata policy and
+filename pattern together. Choose **Use current settings as default** to
+start new conversions with that combination, or **Remember last settings**
+to follow your latest choices. A preset never picks a destination or starts
+a conversion. To remove one, load it and reopen **My presets**.
+
 Browse while the queue runs. **Convert** starts a fresh setup when idle.
 **Last results** rechecks the previous batch in this session. Choose **Reconvert**
 to use its original source and reviewed edits. Existing names stay protected.

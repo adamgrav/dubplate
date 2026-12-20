@@ -20,6 +20,7 @@ pub const ALL: &[Scene] = &[
     ("drafts", drafts),
     ("retry", retry),
     ("convert", convert),
+    ("save-preset", save_preset),
     ("collision", collision),
     ("history", history),
     ("help", help),
@@ -274,6 +275,11 @@ fn convert(s: &mut State) {
     assert_eq!(s.queue.tasks().len(), 5);
 }
 
+fn save_preset(s: &mut State) {
+    convert(s);
+    s.queue.preset_edit = Some(crate::queue::PresetEdit::Save);
+    s.queue.preset_name = TextEdit::new("Portable library");
+}
 fn collision(s: &mut State) {
     convert(s);
     s.queue.pattern = TextEdit::new("{album}");

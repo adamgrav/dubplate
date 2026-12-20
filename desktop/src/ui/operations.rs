@@ -40,6 +40,13 @@ pub(super) fn header(
             .child(label(title, 20., 650., p.ink))
             .child(label(sub, 12., 450., p.muted).help(sub).w_full()),
     );
+    if s.ops.page == Page::Convert
+        && !s.queue.running
+        && !s.queue.finished
+        && s.queue.preset_edit.is_none()
+    {
+        bar = bar.child(super::presets::button_for_presets(s, p));
+    }
     if !s.ops.writing && s.ops.page != Page::History {
         bar = bar.child(button("activity", "History & recovery", p).on_press(State::history_page));
     }
