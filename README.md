@@ -9,11 +9,31 @@ is no library import, account, network lookup or telemetry.
   <img alt="Tidal Studies with the file tree, tag editor, waveform and spectrogram" src="docs/album.png">
 </picture>
 
-**Apple Silicon · macOS 14+ · Source preview**
+**Apple Silicon · macOS 14+ · [Install](#install)**
 
 [Edit tags](#prepare-an-album) · [Compare recordings](#try-a-track) · [Convert audio](#convert-audio) · [Supported formats](docs/formats.md)
 
-## Run it
+## Install
+
+On an Apple Silicon Mac running macOS 14 or later, download **Dubplate-0.1.0-macOS-arm64.zip**
+and **SHA256SUMS** from the same [release](https://github.com/adamgrav/dubplate/releases).
+In Terminal, check the ZIP from the folder where you saved it.
+
+```sh
+shasum -a 256 Dubplate-0.1.0-macOS-arm64.zip
+```
+
+Compare the result with the ZIP entry in `SHA256SUMS`. If it matches, unzip
+the archive and drag **Dubplate** to Applications. The app includes [FFmpeg](https://ffmpeg.org/)
+and ffprobe under LGPL 2.1 or later, plus **Tidal Studies**, an original synthetic demo album.
+The matching media sources are attached to the same release.
+
+Version 0.1.0 is ad hoc signed. It has no Apple Developer ID signature or
+notarization, so macOS may block the first launch. If you trust the download,
+follow [Apple’s instructions for opening an unverified app](https://support.apple.com/en-us/102445).
+You can also build from source.
+
+### Build from source
 
 Install the Apple command line tools and Nix with flakes enabled. From the
 repository root, run
@@ -23,10 +43,7 @@ nix develop -c just bundle
 open target/Dubplate.app
 ```
 
-The first build fetches dependencies and generates **Tidal Studies**, an original
-synthetic demo album. The locally signed app contains its own FFmpeg, ffprobe,
-runtime libraries and demo recordings. It runs without a Nix shell. This build
-is for local testing and has no Developer ID signature or notarization.
+The first build fetches dependencies. The finished app runs without Nix.
 
 Dubplate follows the system appearance. In **View options** at the top right,
 choose [Light](docs/album.png) or [Dark](docs/album-dark.png) to override it.

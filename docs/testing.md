@@ -17,6 +17,7 @@ for the generator. The automated tests do not send sound to an output device.
 | `just ui-gallery` | Rune renders and element trees in compact light and wide dark windows |
 | `just check-kid3` | An independent reader for the mixed-artist, two-disc export. Set `KID3_CLI` if `kid3-cli` is outside PATH. |
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
+| `just package` | Bundle, extract and test the download, then write the ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
 
 Open `target/ui-gallery/index.html` to inspect the captures. Split, inline,

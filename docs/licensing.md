@@ -21,9 +21,13 @@ in the app. Finder opens the notices for that build in
 
 ## Before distributing a binary
 
-Review the exact build, bundled libraries and notices on every dependency
-update. Prepare the corresponding third-party sources, patches and build
-instructions for the artifacts being offered. Check the
-[FFmpeg distribution checklist](https://ffmpeg.org/legal.html) and the terms
-of each linked library. A successful local bundle check verifies the inventory
-and executable behavior. It does not complete this distribution review.
+Run `nix develop -c just package` to generate the app ZIP, the matching
+[media source archive](../media-sources.nix) and SHA256SUMS together. The
+archive includes the upstream sources, patches, build instructions and the
+locked Nix configuration for the media tools. Keep these downloads together
+on the same release.
+
+Review the linked libraries and notices on each dependency update. Check
+the [FFmpeg distribution checklist](https://ffmpeg.org/legal.html) and the
+terms of each linked library. The bundle checks verify the inventory and
+executable behavior. They do not complete this distribution review.
