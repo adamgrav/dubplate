@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an improvement to an offline audio workflow.
+body:
+  - type: markdown
+    attributes:
+      value: Please use fictional examples. Keep personal files, paths and metadata private.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow and where it gets difficult. Mention relevant file formats or players.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would make this easier?
+      description: A small example of the desired result is helpful.
+    validations:
+      required: true

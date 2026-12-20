@@ -1,0 +1,31 @@
+name: Bug report
+description: Describe a problem and how to reproduce it.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Try the demo album or synthetic files.
+        Remove private paths, tags and artwork from screenshots. Please keep
+        personal audio, raw logs, drafts and recovery journals out of reports.
+        Do not disclose security issues in a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Dubplate and macOS versions
+      description: Include the commit if known and whether you used the app bundle or a development build.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the file format and any settings that matter. Use disposable copies for save or recovery issues.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results
+      description: For a file operation, mention whether the original, copy or draft was affected.
+    validations:
+      required: true

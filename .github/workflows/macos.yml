@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,4 +31,6 @@ jobs:
       - name: Verify the relocated app with its own media tools
         run: nix develop -c just check-bundle
       - name: Check generated files
-        run: git diff --exit-code
+        run: |
+          git diff --exit-code HEAD
+          test -z "$(git status --porcelain --untracked-files=normal)"
