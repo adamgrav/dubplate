@@ -66,7 +66,8 @@ pub struct Inspect {
     artwork_loaded: bool,
     pub plot: Option<Plot>,
     overview: Option<Plot>,
-    detail: VecDeque<Plot>,
+    previous: Option<Plot>,
+    detail: VecDeque<Arc<Spectrum>>,
     pub error: Option<String>,
     task: Option<Job<Update>>,
     latest: Option<Arc<Spectrum>>,
@@ -93,7 +94,12 @@ impl Inspect {
         self.task.is_some() || self.rendering.is_some()
     }
     pub(crate) fn detail_bytes(&self) -> usize {
-        self.detail.iter().map(Plot::bytes).sum()
+        self.previous.as_ref().map_or(0, Plot::bytes)
+            + self
+                .detail
+                .iter()
+                .map(|s| s.bins.len() + std::mem::size_of_val(&*s.wave))
+                .sum::<usize>()
     }
     fn remember(&mut self, plot: Plot) {
         if !plot.spectrum.complete {
@@ -101,26 +107,16 @@ impl Inspect {
         }
         if plot.spectrum.request.length.is_none() {
             self.overview = Some(plot);
-        } else {
-            self.detail.push_front(plot);
-            while self.detail_bytes() > DETAIL_BUDGET {
+        } else if plot.bytes() <= DETAIL_BUDGET {
+            // Keep the most recent return instant. Older zooms can be
+            // recoloured on the raster worker without decoding the file again.
+            if let Some(previous) = self.previous.replace(plot) {
+                self.detail.push_front(previous.spectrum);
+            }
+            while self.detail.len() > 3 || self.detail_bytes() > DETAIL_BUDGET {
                 self.detail.pop_back();
             }
         }
-    }
-    fn cached(&mut self, request: Request) -> Option<Plot> {
-        if self
-            .overview
-            .as_ref()
-            .is_some_and(|p| p.spectrum.request == request)
-        {
-            return self.overview.take();
-        }
-        let i = self
-            .detail
-            .iter()
-            .position(|p| p.spectrum.request == request)?;
-        self.detail.remove(i)
     }
     pub fn start(&mut self, t: &Track, mut request: Request, wake: &Waker) {
         if t.channels == 1 && request.channel != Channel::Left {
@@ -138,7 +134,17 @@ impl Inspect {
         self.latest = None;
         self.task = None;
         self.error = None;
-        let mut cached = self.cached(request);
+        // Take hits before inserting the current plot so the oldest
+        // reusable measurement can't be evicted during a return.
+        let mut cached = self
+            .overview
+            .take_if(|p| p.spectrum.request == request)
+            .or_else(|| self.previous.take_if(|p| p.spectrum.request == request));
+        let measured = self
+            .detail
+            .iter()
+            .position(|s| s.request == request)
+            .and_then(|i| self.detail.remove(i));
         if let Some(plot) = self.plot.take() {
             if plot.spectrum.request == request && plot.spectrum.complete {
                 cached = Some(plot);
@@ -149,6 +155,10 @@ impl Inspect {
         if let Some(plot) = cached {
             self.latest = Some(plot.spectrum.clone());
             self.plot = Some(plot);
+            return;
+        }
+        if let Some(spectrum) = measured {
+            self.latest = Some(spectrum);
             return;
         }
         let artwork = !self.artwork_loaded;

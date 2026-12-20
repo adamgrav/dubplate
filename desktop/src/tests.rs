@@ -1027,6 +1027,31 @@ fn returning_to_a_recent_zoom_reuses_its_spectrum_and_pixels() {
 }
 
 #[test]
+fn older_zooms_reuse_measurements_at_the_current_scale() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.focus_range(2., 3.);
+    wait(&mut rt, |s| !s.inspect.busy());
+    let original = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
+    for start in [6., 10., 14., 18.] {
+        rt.state.focus_range(start, 3.);
+        wait(&mut rt, |s| !s.inspect.busy());
+    }
+    // With four previous 2048-point zooms only one copy of the large
+    // RGBA textures should remain, alongside all four measurements.
+    assert!(rt.state.inspect.detail_bytes() < 12 * 1024 * 1024);
+    rt.state.prefs.scale.floor = -80;
+    rt.state.focus_range(2., 3.);
+    wait(&mut rt, |s| !s.inspect.busy());
+    let plot = rt.state.inspect.plot.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&original, &plot.spectrum));
+    assert_eq!(plot.axis.scale.floor, -80);
+    rt.state.reset_scope();
+    wait(&mut rt, |s| !s.inspect.busy());
+    assert!(rt.state.inspect.overview().is_some());
+}
+
+#[test]
 fn mac_window_buttons_have_room_on_every_page() {
     use operations::Page;
     for width in [970., 1040., 1080., 1280.] {
