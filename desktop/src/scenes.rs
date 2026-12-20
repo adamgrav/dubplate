@@ -1,6 +1,5 @@
-//! Deterministic states for Rune's capture tools. The conversion scene
-//! uses a temporary folder, all other scenes are read-only. Setup
-//! waits for the real workers so captures never depend on machine speed.
+//! Capture the synthetic album using real workers. Folder browsing and
+//! codec comparison use disposable media in isolated temporary directories.
 use crate::{State, TextEdit, batch, editor, library, operations::Page, scope};
 use dubplate_engine::{edit::History, media, template::Template, tools::Cancel};
 use std::time::{Duration, Instant};
@@ -9,6 +8,7 @@ type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
     ("album", album),
     ("compare", compare),
+    ("collection", collection),
     ("difference", difference),
     ("bandwidth", bandwidth),
     ("table", table),
@@ -84,6 +84,45 @@ fn compare(s: &mut State) {
         view: std::mem::take(&mut s.inspect),
     });
     s.library.select(1, false, false);
+    settle(s);
+}
+
+fn collection(s: &mut State) {
+    empty(s);
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("Recordings");
+    let folder = root.join("Tidal Studies");
+    for name in ["Field notes", "Tidal Studies", "Winter sessions"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let source = library::samples();
+    for (file, title) in [
+        ("01.flac", "01 Breakwater.flac"),
+        ("02.flac", "02 Breakwater (12 kHz).flac"),
+        ("03.m4a", "03 Low Water.m4a"),
+        ("04.mp3", "04 Buoy Lines.mp3"),
+        ("05.flac", "05 Overfall.flac"),
+    ] {
+        std::fs::copy(source.join(file), folder.join(title)).unwrap();
+    }
+    s.prefs.sidebar = 250.;
+    s.prefs.large_cover = true;
+    let mut tx = rune::Tx::default();
+    s.open(vec![folder], false, &mut tx);
+    wait(|| {
+        s.poll(0., &mut tx);
+        s.library.scan.is_none() && !s.browser.busy()
+    });
+    settle(s);
+    s.parent_folder(&mut tx);
+    wait(|| {
+        s.browser.poll(false);
+        !s.browser.busy()
+    });
+    assert_eq!(s.browser.rows.len(), 9);
+    s.prefs.favorites.push(root);
+    s.compare(&mut tx);
+    s.layout = crate::Layout::Spectrum;
     settle(s);
 }
 

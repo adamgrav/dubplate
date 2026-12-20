@@ -11,6 +11,7 @@ const target = path.resolve(__dirname, "../target");
 const previous = path.join(target, "ui-gallery");
 const fixtures = {
     album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
+    collection: ["file-tree", "parent-folder", "favorite", "favorites-0", "recent-0", "graph-a", "graph", "paired-metrics"],
     compare: ["graph-a", "graph", "listen-A", "listen-B", "difference", "paired-metrics"],
     bandwidth: ["graph-a", "graph", "graph-a-readout", "graph-readout", "back-album", "difference", "last-results"],
     difference: ["graph-difference", "difference", "difference-summary", "difference-metrics", "listen-A", "listen-B"],

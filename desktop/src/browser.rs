@@ -255,7 +255,7 @@ impl Browser {
         }
         self.flatten(folders_only);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "snapshots"))]
     pub fn busy(&self) -> bool {
         !self.jobs.is_empty()
     }

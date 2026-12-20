@@ -445,6 +445,7 @@ fn panel(
             row()
                 .w_full()
                 .items_center()
+                .gap(9.)
                 .child(
                     label(name, 12., 560., Color::WHITE)
                         .help(

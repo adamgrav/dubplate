@@ -359,24 +359,28 @@ fn bookmarks(s: &State, p: Palette, favorites: bool, cap: usize) -> El {
         )
     };
     let mut section = col().key(key).w_full().child(line(p)).child(
-        click(&format!("{key}-header"), title, p)
-            .w_full()
-            .border(0., p.line)
-            .fill(Color::TRANSPARENT)
-            .expanded(!hide)
-            .gap(5.)
-            .child(icon(if hide { &RIGHT } else { &CHEVRON_DOWN }, 12.).color(p.muted))
-            .child(head(title, p))
-            .child(spacer())
-            .child(label(paths.len().to_string(), 11., 500., p.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| {
-                if favorites {
-                    s.prefs.hide_favorites = !s.prefs.hide_favorites;
-                } else {
-                    s.prefs.hide_recent = !s.prefs.hide_recent;
-                }
-                tx.instant();
-            }),
+        click(
+            &format!("{key}-header"),
+            &format!("{title} {}", paths.len()),
+            p,
+        )
+        .w_full()
+        .border(0., p.line)
+        .fill(Color::TRANSPARENT)
+        .expanded(!hide)
+        .gap(5.)
+        .child(icon(if hide { &RIGHT } else { &CHEVRON_DOWN }, 12.).color(p.muted))
+        .child(head(title, p))
+        .child(spacer())
+        .child(label(paths.len().to_string(), 11., 500., p.muted))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if favorites {
+                s.prefs.hide_favorites = !s.prefs.hide_favorites;
+            } else {
+                s.prefs.hide_recent = !s.prefs.hide_recent;
+            }
+            tx.instant();
+        }),
     );
     if !hide {
         let mut list = col()
