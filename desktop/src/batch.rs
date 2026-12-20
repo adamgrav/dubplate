@@ -26,6 +26,7 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Options {
     mode: Mode,
+    total: Option<String>,
     key: String,
     text: String,
     replacement: String,
@@ -44,6 +45,8 @@ pub struct Change {
 pub struct Batch {
     pub active: bool,
     pub mode: Mode,
+    pub set_total: bool,
+    pub total: TextEdit,
     pub field: TextEdit,
     pub input: TextEdit,
     pub replacement: TextEdit,
@@ -60,6 +63,8 @@ impl Default for Batch {
         Self {
             active: false,
             mode: Mode::Number,
+            set_total: false,
+            total: TextEdit::new(""),
             field: TextEdit::new("TITLE"),
             input: TextEdit::new("1"),
             replacement: TextEdit::new("2"),
@@ -82,6 +87,8 @@ impl Batch {
             return;
         }
         self.mode = mode;
+        self.set_total = false;
+        self.total = TextEdit::new("");
         let (key, a, b) = match mode {
             Mode::Number => ("TITLE", "1", "2"),
             Mode::Replace | Mode::Case => ("TITLE", "", ""),
@@ -108,11 +115,35 @@ fn preview(opts: Options, tracks: &[Track], cancel: &Cancel) -> Result<Vec<Chang
         None
     };
     let fields = match opts.mode {
-        Mode::Number => edit::number(
-            tracks,
-            opts.text.parse().context("Enter a starting number")?,
-            opts.replacement.parse().context("Choose 1–5 digits")?,
-        )?,
+        Mode::Number => {
+            let mut rows = edit::number(
+                tracks,
+                opts.text.parse().context("Enter a starting number")?,
+                opts.replacement.parse().context("Choose 1–5 digits")?,
+            )?;
+            match opts.total.as_deref().map(str::trim) {
+                None => {
+                    for row in &mut rows {
+                        row.remove("TRACKTOTAL");
+                    }
+                }
+                Some("") => {}
+                Some(n) => {
+                    let total: u16 = n
+                        .parse()
+                        .context("Use a total from 1 to 65535, or leave it blank for Auto.")?;
+                    for row in &mut rows {
+                        let last: u16 = row["TRACKTOTAL"][0].parse()?;
+                        ensure!(
+                            total >= last,
+                            "Total must be at least {last} to include the last track."
+                        );
+                        row.insert("TRACKTOTAL".into(), vec![total.to_string()]);
+                    }
+                }
+            }
+            rows
+        }
         Mode::Paste => edit::table(
             &opts.text,
             &opts
@@ -227,6 +258,8 @@ fn preview(opts: Options, tracks: &[Track], cancel: &Cancel) -> Result<Vec<Chang
 impl State {
     pub fn batch_open(&mut self, tx: &mut Tx) {
         self.batch.active = !self.batch.active;
+        self.batch.set_total = false;
+        self.batch.total = TextEdit::new("");
         self.batch.invalidate();
         self.layout = crate::Layout::Split;
         self.editor.inline = None;
@@ -237,6 +270,7 @@ impl State {
         let b = &self.batch;
         Options {
             mode: b.mode,
+            total: b.set_total.then(|| b.total.text.clone()),
             key: b.field.text.trim().to_ascii_uppercase(),
             text: b.input.text.clone(),
             replacement: b.replacement.text.clone(),

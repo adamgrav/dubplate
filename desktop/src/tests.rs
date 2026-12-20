@@ -286,6 +286,9 @@ fn batch_number_and_rename() {
     rt.frame(DT);
     rt.click("batch");
     wait(&mut rt, |s| s.batch.changes.len() == 5);
+    assert!(!rt.state.batch.changes[2].after.contains("TRACKTOTAL"));
+    rt.click("set-total");
+    wait(&mut rt, |s| s.batch.changes.len() == 5 && s.batch.set_total);
     assert!(rt.state.batch.changes[2].after.contains("TRACKTOTAL"));
     rt.click("stage-batch");
     rt.frame(DT);
@@ -1578,6 +1581,8 @@ fn two_disc_paste_rename_restart_and_export() -> anyhow::Result<()> {
     rt.drop_files(vec![image], Some((400., 300.)));
     wait(&mut rt, |s| !s.artwork.busy());
     choose(&mut rt, "number");
+    rt.click("set-total");
+    rt.frame(DT);
     stage(&mut rt);
     choose(&mut rt, "rename");
     replace(
@@ -1722,4 +1727,30 @@ fn read_only_metadata_offers_conversion_without_an_invalid_save() {
     assert_eq!(rt.state.ops.page, operations::Page::Convert);
     assert_eq!(rt.state.queue.group, operations::Group::Edits);
     assert_eq!(std::fs::read(path).unwrap(), silent_wav());
+}
+
+#[test]
+fn numbering_one_song_preserves_totals_unless_explicitly_set() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.set_field("TRACKTOTAL", vec!["11".into()]);
+    rt.click("batch");
+    wait(&mut rt, |s| !s.batch.changes.is_empty());
+    assert!(!rt.state.batch.changes[0].after.contains("TRACKTOTAL"));
+    rt.click("set-total");
+    rt.frame(DT);
+    rt.click("batch-total");
+    rt.key(KeyEvent::from(Key::Text("0".into())));
+    wait(&mut rt, |s| s.batch.error.is_some());
+    assert!(rt.state.batch.changes.is_empty());
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("12".into())));
+    wait(&mut rt, |s| !s.batch.changes.is_empty());
+    assert!(rt.state.batch.changes[0].after.contains("TRACKTOTAL  12"));
+    rt.click("stage-batch");
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().get("TRACKTOTAL"), "12");
+    rt.click("batch");
+    rt.frame(DT);
+    assert!(!rt.state.batch.set_total);
 }

@@ -31,6 +31,7 @@ pub(super) enum Action {
     Apply,
     Undo,
     Redo,
+    ToggleTotal,
 }
 
 // Calculate each visible row independently of the preview and draft code.
@@ -56,7 +57,9 @@ impl Batch {
                     .filter(|n| *n > 0)?;
                 let disc_count = |ids: &[usize]| ids.iter().filter(|&&id| id % 2 == i % 2).count();
                 next[i].track = format!("{:02}", start + disc_count(&indices[..pos]));
-                next[i].total = (start + disc_count(&indices) - 1).to_string();
+                if s.batch.set_total {
+                    next[i].total = (start + disc_count(&indices) - 1).to_string();
+                }
             }
         }
         Some(next)
@@ -105,7 +108,7 @@ impl Model for Batch {
         if v["rename"] == true {
             moves.push(Number);
         } else {
-            moves.extend([Rename, Seven, Invalid, Number]);
+            moves.extend([Rename, Seven, Invalid, Number, ToggleTotal]);
         }
         if v["undo"] == true {
             moves.push(Undo);
@@ -126,6 +129,7 @@ impl Model for Batch {
         let plan = self.plan();
         let w = &mut self.window;
         match action {
+            ToggleTotal => w.click("set-total")?,
             All => w.key(Key::Command('a')),
             First => w.key(Key::Home),
             Last => w.key(Key::End),

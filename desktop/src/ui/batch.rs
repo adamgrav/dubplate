@@ -37,10 +37,25 @@ pub(super) fn view(s: &State, p: Palette) -> El {
         Mode::Number => {
             controls = controls
                 .child(label("Start", 12., 500., p.muted))
-                .child(input("1").w(70.))
+                .child(input("1").w(53.))
                 .child(label("Digits", 12., 500., p.muted))
-                .child(second("2").w(70.));
-            "Number in table order, restarting for each album and disc. Track totals follow the selection."
+                .child(second("2").w(44.))
+                .child(
+                    pill("set-total", "Set total", b.set_total, p)
+                        .help("Also write the track count for each disc")
+                        .on_press(|s: &mut State| s.batch.set_total = !s.batch.set_total),
+                );
+            if b.set_total {
+                controls = controls.child(
+                    field("batch-total", "Auto", &b.total, p)
+                        .label("Track total")
+                        .w(66.)
+                        .on_edit(|s: &mut State| &mut s.batch.total),
+                );
+                "Auto uses the last selected track number on each disc. Enter a total when numbering part of an album."
+            } else {
+                "Number in table order, restarting for each album and disc. Existing totals stay unchanged."
+            }
         }
         Mode::Parse | Mode::Rename => {
             controls = controls.child(input("{track:02} - {title}").w(0.).grow(1.));
