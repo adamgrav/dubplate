@@ -148,7 +148,7 @@ impl State {
         if key.is_empty() || values.is_empty() {
             return;
         }
-        if let Err(e) = self.editor.rules.check(&key, &values) {
+        if let Err(e) = self.check_field(&key, &values) {
             self.status = e.to_string();
             return;
         }

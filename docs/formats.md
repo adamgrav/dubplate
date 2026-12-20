@@ -10,7 +10,7 @@ save review report format restrictions.
 | --- | --- | --- |
 | FLAC | Vorbis comments and native picture blocks | A single comment block. Untouched comments retain their order, spelling and repeated values. |
 | Ogg Vorbis and Ogg Opus | Vorbis comments and embedded pictures | Single logical stream with supported header pages. Invalid checksums, chains and multiplexed streams stop a write. |
-| MP3 | ID3v2.3 and ID3v2.4 | Keeps the version. ID3v2.3 replacements take one value and a four-digit year. Older or flagged layouts and files with only secondary tags are protected. Tempo is a whole number. |
+| MP3 | ID3v2.3 and ID3v2.4 | Keeps the version. ID3v2.3 replacements take one value and a four-digit year. Older or flagged layouts and files with only secondary tags are protected. Totals require the corresponding track or disc number. Tempo is a whole number. |
 | MPEG-4 AAC and ALAC | iTunes-style metadata | One track, unfragmented container. Track and disc values are numeric, so padding may disappear. One untyped cover role and whole-number tempo. |
 | WAV, AIFF, AIFC, ADTS AAC, WavPack, Monkey’s Audio | Read-only | Inspection depends on decoder support. A pure rename or plain copy can retain the complete original byte stream. |
 

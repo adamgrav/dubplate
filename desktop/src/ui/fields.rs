@@ -116,7 +116,7 @@ pub(super) fn picker(s: &State, p: Palette) -> El {
     let issue = if key.is_empty() {
         None
     } else {
-        e.rules.check(&key, &values).err()
+        s.check_field(&key, &values).err()
     };
     let ready = !values.is_empty() && !key.is_empty() && issue.is_none();
     let value = field("extra-value", "Value", &e.custom_value, p)

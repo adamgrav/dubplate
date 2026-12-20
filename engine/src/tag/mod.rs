@@ -81,6 +81,7 @@ pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
     for (k, v) in &changes.fields {
         rules.check(k, v)?;
     }
+    rules.check_numbering(&track.tags, &changes.fields)?;
     if let Some(name) = &changes.name {
         edit::check_relative(name)?;
         ensure!(

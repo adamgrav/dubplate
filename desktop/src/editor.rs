@@ -300,7 +300,7 @@ impl State {
             for (key, values) in &p.fields {
                 rules.check(key, values)?;
             }
-            Ok(())
+            rules.check_numbering(&t.tags, &p.fields)
         })?;
         self.sync_paths(paths, true);
         Ok(())
@@ -311,12 +311,33 @@ impl State {
             self.status = e.to_string();
         }
     }
+    pub fn check_field(&self, key: &str, values: &[String]) -> Result<()> {
+        self.editor.rules.check(key, values)?;
+        if matches!(
+            key,
+            "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL"
+        ) {
+            let change = Tags::from([(key.to_owned(), values.to_vec())]);
+            for &i in &self.library.selected {
+                if let Some(t) = self.library.rows[i].shown() {
+                    edit::FieldRules::for_tracks([t]).check_numbering(&t.tags, &change)?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn update_input(&mut self, index: usize) {
+        let field = &self.editor.fields[index];
+        let values = edit::field_values(&field.key, &field.text.text);
+        let invalid = if field.mixed && values.is_empty() {
+            None
+        } else {
+            self.check_field(&field.key, &values).err()
+        };
         let e = &mut self.editor;
         let f = &mut e.fields[index];
         f.last = f.text.text.clone();
         let key = &f.key;
-        let values = edit::field_values(key, &f.last);
         let tracks = e
             .bound
             .iter()
@@ -324,7 +345,6 @@ impl State {
         // A valid prefix (e.g. 2026-02) must not survive as a draft if
         // the complete typed value (2026-02-29) is invalid. Preserve the
         // pre-edit value separately for each track while the error is shown.
-        let invalid = e.rules.check(key, &values).err();
         let result = e.history.edit(tracks, Some(key), |n, t, p| {
             if invalid.is_some() || f.mixed && values.is_empty() {
                 match e.initial[n].as_ref().and_then(|tags| tags.get(key)) {
@@ -335,7 +355,7 @@ impl State {
                         p.fields.remove(key);
                     }
                 }
-                Ok(())
+                edit::FieldRules::for_tracks([t]).check_numbering(&t.tags, &p.fields)
             } else {
                 p.put(&t.tags, key, values.clone())
             }
@@ -373,11 +393,34 @@ impl State {
             }
             changed = true;
         }
+        let mut numbering_changed = false;
         for i in 0..self.editor.fields.len() {
             let field = &self.editor.fields[i];
             if field.last != field.text.text {
+                numbering_changed |= matches!(
+                    field.key.as_str(),
+                    "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL"
+                );
                 self.update_input(i);
                 changed = true;
+            }
+        }
+        // A missing number can be added after typing a total, or the
+        // total cleared after erasing a number. Recheck the visible partner.
+        if numbering_changed {
+            for i in 0..self.editor.fields.len() {
+                let field = &self.editor.fields[i];
+                if field.error.is_some()
+                    && matches!(
+                        field.key.as_str(),
+                        "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL"
+                    )
+                    && self
+                        .check_field(&field.key, &edit::field_values(&field.key, &field.last))
+                        .is_ok()
+                {
+                    self.update_input(i);
+                }
             }
         }
         changed

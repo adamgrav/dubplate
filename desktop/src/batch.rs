@@ -217,6 +217,7 @@ fn preview(opts: Options, tracks: &[Track], cancel: &Cancel) -> Result<Vec<Chang
             for (k, v) in &fields {
                 rules.check(k, v)?;
             }
+            rules.check_numbering(&t.tags, &fields)?;
             fields.retain(|k, v| t.tags.get(k).map(Vec::as_slice).unwrap_or_default() != v);
             let format = |k: &str, v: &[String]| {
                 format!(

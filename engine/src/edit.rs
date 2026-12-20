@@ -112,6 +112,30 @@ impl FieldRules {
             "M4A uses one cover type. Choose Front or exclude M4A tracks from the selection.",
         )
     }
+    /// ID3 stores each number and total in a single frame, e.g. 3/12.
+    /// Check the final pair, including values inherited from disk or a draft.
+    pub fn check_numbering(self, source: &Tags, changes: &Tags) -> Result<()> {
+        if self.id3 {
+            for (number, total, name) in [
+                ("TRACKNUMBER", "TRACKTOTAL", "track"),
+                ("DISCNUMBER", "DISCTOTAL", "disc"),
+            ] {
+                if changes.contains_key(number) || changes.contains_key(total) {
+                    let present = |key: &str| {
+                        changes
+                            .get(key)
+                            .or_else(|| source.get(key))
+                            .is_some_and(|v| v.first().is_some_and(|s| !s.is_empty()))
+                    };
+                    ensure!(
+                        !present(total) || present(number),
+                        "MP3 needs a {name} number with its total. Set the number or clear the total first."
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn protected(self, key: &str) -> bool {
         self.flac && key.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
     }
@@ -145,6 +169,8 @@ impl FieldRules {
     }
     pub fn hint(self, key: &str) -> Option<&'static str> {
         Some(match key {
+            "TRACKTOTAL" if self.id3 => "1–65535 · MP3 requires a track number",
+            "DISCTOTAL" if self.id3 => "1–65535 · MP3 requires a disc number",
             "TRACKNUMBER" | "TRACKTOTAL" | "DISCNUMBER" | "DISCTOTAL" => {
                 "Whole number from 1 to 65535"
             }

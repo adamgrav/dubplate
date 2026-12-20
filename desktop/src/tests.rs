@@ -2373,6 +2373,68 @@ fn field_rules_follow_the_strictest_selected_writer() {
 }
 
 #[test]
+fn id3_checks_pairs_in_the_inspector_and_accepts_a_number_with_its_total() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.click("track-3");
+    loaded(&mut rt);
+    assert_eq!(rt.state.library.track().unwrap().codec, "MP3");
+    rt.click("clear-TRACKNUMBER");
+    rt.frame(DT);
+    rt.click("tag-TRACKTOTAL");
+    rt.key(KeyEvent::from(Key::Text("12".into())));
+    rt.frame(DT);
+    let issue = |s: &State, k: &str| s.editor.fields[s.editor.field(k).unwrap()].error.clone();
+    assert!(issue(&rt.state, "TRACKTOTAL").unwrap().contains("MP3"));
+    assert!(
+        rt.state
+            .library
+            .track()
+            .unwrap()
+            .get("TRACKTOTAL")
+            .is_empty()
+    );
+    rt.click("tag-TRACKNUMBER");
+    rt.key(KeyEvent::from(Key::Text("3".into())));
+    rt.frame(DT);
+    assert!(issue(&rt.state, "TRACKTOTAL").is_none());
+    assert_eq!(rt.state.library.track().unwrap().get("TRACKTOTAL"), "12");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Backspace));
+    rt.frame(DT);
+    assert!(issue(&rt.state, "TRACKNUMBER").is_some());
+    let shown = rt.state.library.track().unwrap();
+    assert!(!shown.get("TRACKNUMBER").is_empty() && shown.get("TRACKTOTAL") == "12");
+    rt.click("tag-TRACKTOTAL");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Backspace));
+    rt.frame(DT);
+    assert!(issue(&rt.state, "TRACKNUMBER").is_none());
+    let shown = rt.state.library.track().unwrap();
+    assert!(shown.get("TRACKNUMBER").is_empty() && shown.get("TRACKTOTAL").is_empty());
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    rt.update(|s, _| {
+        s.library.select(0, false, true);
+        s.refresh();
+    });
+    let before = rt.state.editor.history.pending().clone();
+    rt.state.set_field("TRACKTOTAL", vec!["10".into()]);
+    assert_eq!(rt.state.editor.history.pending(), &before);
+    assert!(rt.state.status.contains("MP3"));
+    rt.state
+        .apply_group(&[0, 3], |_, t, p| {
+            p.put(&t.tags, "TRACKTOTAL", vec!["10".into()])?;
+            p.put(&t.tags, "TRACKNUMBER", vec!["4".into()])
+        })
+        .unwrap();
+    for i in [0, 3] {
+        let t = rt.state.library.rows[i].shown().unwrap();
+        assert_eq!((t.get("TRACKNUMBER"), t.get("TRACKTOTAL")), ("4", "10"));
+    }
+}
+
+#[test]
 fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow::Result<()> {
     use dubplate_engine::convert::{Format, Metadata};
     let temp = tempfile::tempdir()?;
