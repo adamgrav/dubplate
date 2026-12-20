@@ -32,10 +32,8 @@ function prepare() {
     run("cargo", ["build", "--locked", "--release", "--manifest-path", manifest,
         "--target-dir", cliDir, "-p", "tear-cli", "--bin", "tear"]);
     const cli = path.join(cliDir, "release/tear");
-    const lines = run("cargo", [
-        "test", "--locked", "--release", "--no-run", "--message-format=json-render-diagnostics",
-        "-p", "dubplate-desktop", "--bin", "dubplate-desktop",
-    ]).trim().split("\n").map(line => JSON.parse(line));
+    const lines = run("bash", ["scripts/release.sh", "test-host"])
+        .trim().split("\n").map(line => JSON.parse(line));
     const binary = lines.find(m => m.reason === "compiler-artifact" && m.profile.test &&
         m.target.name === "dubplate-desktop" && m.executable);
     if (!binary) throw Error("missing desktop test binary");

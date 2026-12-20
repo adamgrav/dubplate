@@ -9,7 +9,8 @@ license.workspace = true
 rustfft = "6"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Match Tear's feature set so app builds and tests reuse one engine build.
+serde_json = { version = "1", features = ["raw_value"] }
 lofty = "0.26"
 tempfile = "3"
 walkdir = "3"
