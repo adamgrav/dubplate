@@ -235,6 +235,83 @@ impl Accumulator {
         }
         Ok(())
     }
+
+    fn read_pcm(
+        &mut self,
+        mut reader: impl Read,
+        cancel: &Cancel,
+        mut report: impl FnMut(Spectrum),
+    ) -> Result<()> {
+        let mut next = Instant::now() + Duration::from_millis(180);
+        let frame = 4 * self.channels;
+        // The loudness filter and true-peak scanner need every decoded frame
+        // in order, independently of the FFT. Run them alongside it for full
+        // tracks, and recycle a bounded number of blocks. Zooms, multichannel
+        // audio and short clips need no extra thread.
+        let meter = if self.expected >= self.rate as usize {
+            self.meter.take()
+        } else {
+            None
+        };
+        std::thread::scope(|scope| {
+            let (send, blocks) = std::sync::mpsc::sync_channel::<Vec<f32>>(2);
+            let (reuse, recycled) = std::sync::mpsc::channel();
+            let worker = meter.map(|mut meter| {
+                scope.spawn(move || -> Result<_> {
+                    for block in blocks {
+                        meter.add_frames_f32(&block)?;
+                        let _ = reuse.send(block);
+                    }
+                    Ok(meter)
+                })
+            });
+            let mut buffer = vec![0; frame * 4096];
+            let mut floats = Vec::with_capacity(buffer.len() / 4);
+            let mut have = 0;
+            loop {
+                cancel.check()?;
+                let n = reader.read(&mut buffer[have..])?;
+                if n == 0 {
+                    if have != 0 {
+                        bail!("Incomplete audio frame at end of stream")
+                    }
+                    break;
+                }
+                have += n;
+                let boundary = have / frame * frame;
+                floats.clear();
+                floats.extend(
+                    buffer[..boundary]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|v| f32::from_le_bytes(*v)),
+                );
+                if !floats.is_empty() {
+                    self.feed(&floats)?;
+                    if worker.is_some() {
+                        if send.send(floats).is_err() {
+                            // Joining the worker below returns its measurement error.
+                            break;
+                        }
+                        floats = recycled.try_recv().unwrap_or_default();
+                    }
+                }
+                buffer.copy_within(boundary..have, 0);
+                have -= boundary;
+                if Instant::now() >= next {
+                    report(self.snapshot(false));
+                    next = Instant::now() + Duration::from_millis(450);
+                }
+            }
+
+            drop(send);
+            if let Some(worker) = worker {
+                self.meter = Some(worker.join().expect("meter worker panicked")?);
+            }
+            Ok(())
+        })
+    }
     fn transform(&mut self, center: usize) {
         let n = self.request.fft;
         let x = self.column(center);
@@ -361,7 +438,7 @@ pub fn analyze(
     track: &Track,
     request: Request,
     cancel: &Cancel,
-    mut report: impl FnMut(Spectrum),
+    report: impl FnMut(Spectrum),
 ) -> Result<Spectrum> {
     cancel.check()?;
     track.stamp.check(&track.path)?;
@@ -386,43 +463,9 @@ pub fn analyze(
         "f32le",
         "pipe:1",
     ]);
-    let mut next = Instant::now() + Duration::from_millis(180);
-    let frame = 4 * track.channels as usize;
     let timeout = Duration::from_secs((seconds as u64).clamp(60, 86400));
-    tools::stream(&mut cmd, cancel, timeout, |mut reader| {
-        let mut buffer = vec![0; frame * 4096];
-        let mut floats = Vec::with_capacity(buffer.len() / 4);
-        let mut have = 0;
-        loop {
-            cancel.check()?;
-            let n = reader.read(&mut buffer[have..])?;
-            if n == 0 {
-                if have != 0 {
-                    bail!("Incomplete audio frame at end of stream")
-                }
-                break;
-            }
-            have += n;
-            let boundary = have / frame * frame;
-            floats.clear();
-            floats.extend(
-                buffer[..boundary]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|v| f32::from_le_bytes(*v)),
-            );
-            if !floats.is_empty() {
-                acc.feed(&floats)?;
-            }
-            buffer.copy_within(boundary..have, 0);
-            have -= boundary;
-            if Instant::now() >= next {
-                report(acc.snapshot(false));
-                next = Instant::now() + Duration::from_millis(450);
-            }
-        }
-        Ok(())
+    tools::stream(&mut cmd, cancel, timeout, |reader| {
+        acc.read_pcm(reader, cancel, report)
     })?;
     cancel.check()?;
     track.stamp.check(&track.path)?;
@@ -466,6 +509,38 @@ mod tests {
             .map(|i| (TAU * freq * i as f32 / rate as f32).sin() * amplitude)
             .collect()
     }
+    #[test]
+    fn overlapped_meter_matches_serial_analysis_and_drains_on_error() {
+        let rate = 48000;
+        let signal: Vec<f32> = tone(rate, 3.2, 740., 0.9)
+            .into_iter()
+            .flat_map(|x| [x, x * 0.25])
+            .collect();
+        let data: Vec<_> = signal.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let make = || Accumulator::new(rate, 2, 3.2, Request::default()).unwrap();
+        let mut serial = make();
+        for block in signal.chunks(8192) {
+            serial.feed(block).unwrap();
+        }
+        let expected = serial.finish().unwrap();
+        let mut parallel = make();
+        parallel
+            .read_pcm(data.as_slice(), &Cancel::default(), |_| {})
+            .unwrap();
+        let result = parallel.finish().unwrap();
+        assert_eq!(expected.bins, result.bins);
+        assert_eq!(expected.wave, result.wave);
+        assert_eq!(expected.true_peak_db, result.true_peak_db);
+        assert_eq!(expected.lufs, result.lufs);
+        assert_eq!(expected.lra, result.lra);
+        assert_eq!(expected.high_db, result.high_db);
+        let mut bad = make();
+        let error = bad
+            .read_pcm(&data[..data.len() - 1], &Cancel::default(), |_| {})
+            .unwrap_err();
+        assert!(error.to_string().contains("Incomplete audio frame"));
+    }
+
     #[test]
     fn exact_bin_amplitude_and_stereo_phase() {
         let samples: Vec<_> = tone(48000, 1., 3000., 0.5)
