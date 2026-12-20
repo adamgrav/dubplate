@@ -1,5 +1,5 @@
 use super::*;
-use crate::editor::{BASIC, Tab};
+use crate::editor::{BASIC, Tab, TagAccess};
 
 pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
     let f = &s.editor.fields[n];
@@ -184,13 +184,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
         });
     }
     body = body.child(actions);
-    if let Some(t) = s
-        .library
-        .selected
-        .iter()
-        .filter_map(|&i| s.library.rows[i].track.as_ref())
-        .find(|t| !dubplate_engine::tag::supported(t))
-    {
+    if let TagAccess::ConversionOnly(reason) = &editor.access {
         let message = if count == 1 {
             "Tag edits are available for conversion only."
         } else {
@@ -203,13 +197,9 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
                 .font(TextStyle::new(12., 500.))
                 .w_full()
                 .wrap()
-                .help(
-                    t.read_only_reason
-                        .clone()
-                        .unwrap_or_else(|| format!("{} metadata is read-only", t.codec)),
-                ),
+                .help(reason),
         );
-    } else if let Some(reason) = s.library.selection_restriction() {
+    } else if let TagAccess::CopyOnly(reason) = &editor.access {
         body = body.child(
             text(if s.library.demo {
                 "Demo album · Export copies only".to_owned()
@@ -275,10 +265,11 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
             .font(TextStyle::new(11., 450.))
             .color(p.muted),
     );
-    if s.library
-        .selected
-        .iter()
-        .any(|&i| s.library.rows[i].edited.is_some())
+    if !editor.history.pending().is_empty()
+        && s.library
+            .selected
+            .iter()
+            .any(|&i| s.library.rows[i].edited.is_some())
     {
         body = body.child(
             button("discard", "Discard selected drafts", p)

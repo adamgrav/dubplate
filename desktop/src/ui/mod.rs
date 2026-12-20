@@ -220,7 +220,9 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
                 .on_press(State::batch_open),
         )
         .child(
-            if s.library.rows.iter().any(|r| r.edited.is_some()) {
+            if !s.editor.history.pending().is_empty()
+                && s.library.rows.iter().any(|r| r.edited.is_some())
+            {
                 operations::primary("review-button", "Save…", p)
             } else {
                 button("review-button", "Save…", p)
@@ -887,14 +889,9 @@ fn status(s: &State, p: Palette) -> El {
         s.status.clone()
     } else if l.current().is_none() {
         String::new()
-    } else if l
-        .selected
-        .iter()
-        .filter_map(|&i| l.rows[i].track.as_ref())
-        .any(|t| !dubplate_engine::tag::supported(t))
-    {
+    } else if matches!(s.editor.access, crate::editor::TagAccess::ConversionOnly(_)) {
         "Read-only tags · Convert to apply edits".into()
-    } else if let Some(reason) = l.selection_restriction() {
+    } else if let crate::editor::TagAccess::CopyOnly(reason) = &s.editor.access {
         help = Some(reason);
         "Export copies only".into()
     } else {

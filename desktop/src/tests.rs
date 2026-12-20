@@ -217,6 +217,36 @@ fn difference_switches_back_to_originals_and_exports_only_the_measured_view() {
 }
 
 #[test]
+fn mixed_custom_fields_distinguish_missing_and_cleared_values() {
+    use crate::editor::TagAccess;
+    let mut rt = app().headless_runtime_with_on_ready((1190., 755.), Env::new(false, 1.));
+    loaded(&mut rt);
+    let s = &mut rt.state;
+    let values = vec!["One".to_owned(), "Two".to_owned()];
+    let track = s.library.rows[1].track.as_mut().unwrap();
+    track.tags.insert("SESSION".into(), values.clone());
+    track.read_only_reason = Some("Probe only".into());
+    s.library.select(1, true, false);
+    s.refresh();
+    assert_eq!(s.library.selected.len(), 2);
+    assert!(matches!(&s.editor.access, TagAccess::ConversionOnly(reason) if reason=="Probe only"));
+    let name = "SESSION";
+    let field = |e: &crate::editor::Editor| {
+        let f = &e.fields[e.field(name).unwrap()];
+        (f.mixed, f.dirty, f.text.text.clone())
+    };
+    assert_eq!(field(&s.editor), (true, false, String::new()));
+    s.set_field(name, values);
+    assert_eq!(field(&s.editor), (false, true, "One; Two".into()));
+    s.set_field(name, vec![]);
+    assert_eq!(field(&s.editor), (false, true, String::new()));
+    s.library.select(0, false, false);
+    s.refresh();
+    assert!(s.editor.field(name).is_none());
+    assert!(matches!(s.editor.access, TagAccess::CopyOnly(_)));
+}
+
+#[test]
 fn edit_mixed_artist_and_keyboard_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     loaded(&mut rt);

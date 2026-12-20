@@ -13,7 +13,7 @@ use dubplate_engine::{
     tools::Cancel,
 };
 use rune::{TextEdit, Tx};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -61,6 +61,15 @@ pub struct Field {
     pub dirty: bool,
 }
 
+/// Display hints for the bound selection. Save still performs fresh checks.
+#[derive(Default)]
+pub enum TagAccess {
+    #[default]
+    Editable,
+    CopyOnly(String),
+    ConversionOnly(String),
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub history: History,
@@ -70,6 +79,7 @@ pub struct Editor {
     pub inline: Option<String>,
     pub picker: crate::fields::Picker,
     pub rules: edit::FieldRules,
+    pub access: TagAccess,
     pub custom_key: TextEdit,
     pub custom_value: TextEdit,
     pub open_more: bool,
@@ -167,6 +177,21 @@ impl Editor {
         self.custom_key = TextEdit::new("");
         self.custom_value = TextEdit::new("");
         let rows: Vec<_> = self.bound.iter().map(|&i| &lib.rows[i]).collect();
+        self.access = if let Some(t) = rows
+            .iter()
+            .filter_map(|r| r.track.as_ref())
+            .find(|t| !dubplate_engine::tag::supported(t))
+        {
+            TagAccess::ConversionOnly(
+                t.read_only_reason
+                    .clone()
+                    .unwrap_or_else(|| format!("{} metadata is read-only", t.codec)),
+            )
+        } else if let Some(reason) = lib.selection_restriction() {
+            TagAccess::CopyOnly(reason.to_owned())
+        } else {
+            TagAccess::Editable
+        };
         if rows.is_empty() || rows.iter().any(|r| r.track.is_none()) {
             return;
         }
@@ -176,7 +201,9 @@ impl Editor {
             .iter()
             .map(|(k, l)| (k.to_string(), l.to_string()))
             .collect();
-        let mut extra = BTreeSet::new();
+        // Visit only tags that exist. Count tracks that agree with the
+        // first value seen, so an absent tag also makes the field mixed.
+        let mut values: BTreeMap<&str, (&[String], usize)> = BTreeMap::new();
         let mut edited = HashSet::new();
         for row in &rows {
             let original = row.track.as_ref().unwrap();
@@ -187,29 +214,30 @@ impl Editor {
                 .filter(|e| e.stamp == original.stamp);
             self.initial.push(patch.map(|e| e.patch.fields.clone()));
             if let Some(e) = patch {
-                edited.extend(e.patch.fields.keys().cloned());
+                edited.extend(e.patch.fields.keys().map(String::as_str));
             }
-            extra.extend(original.tags.keys().cloned());
+            for (key, value) in &row.shown().unwrap().tags {
+                let (first, count) = values.entry(key).or_insert((value, 0));
+                if *first == value.as_slice() {
+                    *count += 1;
+                }
+            }
         }
-        extra.extend(edited.iter().cloned());
+        // A removed custom field remains available until the draft is saved.
+        let extra: BTreeSet<_> = values.keys().chain(&edited).copied().collect();
         for key in extra {
             if !BASIC.iter().any(|(k, _)| *k == key) {
-                keys.push((key.clone(), key));
+                keys.push((key.to_owned(), key.to_owned()));
             }
         }
         for (key, label) in keys {
-            let first = rows[0].shown().unwrap().tags.get(&key);
-            let mixed = rows
-                .iter()
-                .skip(1)
-                .any(|r| r.shown().unwrap().tags.get(&key) != first);
-            let value = if mixed {
-                String::new()
-            } else {
-                first.map(|v| v.join("; ")).unwrap_or_default()
+            let (value, mixed) = match values.get(key.as_str()) {
+                Some((v, n)) if *n == rows.len() => (v.join("; "), false),
+                Some(_) => (String::new(), true),
+                None => (String::new(), false),
             };
             self.fields.push(Field {
-                dirty: edited.contains(&key),
+                dirty: edited.contains(key.as_str()),
                 key,
                 label,
                 text: TextEdit::new(&value),
