@@ -343,6 +343,17 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
         );
     }
     body = body.child(tabs);
+    let restriction = s.editor.rules.artwork_restriction(kind);
+    if let Some(reason) = restriction {
+        body = body.child(
+            text(reason)
+                .key("artwork-restriction")
+                .w_full()
+                .wrap()
+                .font(TextStyle::new(12., 500.))
+                .color(p.muted),
+        );
+    }
     let pics = s.pictures();
     let pic = pics.iter().find(|p| p.kind == kind);
     let side = width - 30.;
@@ -356,6 +367,8 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
             error
         } else if art.busy() {
             "Reading…"
+        } else if restriction.is_some() {
+            "Front cover only"
         } else {
             "Drop a JPEG or PNG here"
         };
@@ -365,8 +378,13 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
         panel
             .key("image-well")
             .label("Choose artwork")
-            .help("Choose an image or drop a JPEG or PNG onto the window")
-            .cursor(Cursor::Pointer)
+            .help(restriction.unwrap_or("Choose an image or drop a JPEG or PNG onto the window"))
+            .disabled(restriction.is_some())
+            .cursor(if restriction.is_some() {
+                Cursor::Default
+            } else {
+                Cursor::Pointer
+            })
             .on_press(State::choose_image),
     );
     if let Some(preview) = art.preview()
@@ -393,53 +411,55 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
     } else {
         String::new()
     };
-    body = body.child(
-        button("choose-art", &format!("Choose{apply}…"), p)
-            .w_full()
-            .on_press(State::choose_image),
-    );
-    if let Some(pic) = pic.cloned() {
-        if count > 1 {
-            let copy = pic.clone();
+    if restriction.is_none() {
+        body = body.child(
+            button("choose-art", &format!("Choose{apply}…"), p)
+                .w_full()
+                .on_press(State::choose_image),
+        );
+        if let Some(pic) = pic.cloned() {
+            if count > 1 {
+                let copy = pic.clone();
+                body = body.child(
+                    button("apply-art", "Apply to selection", p)
+                        .w_full()
+                        .on_press(move |s: &mut State| s.set_picture(kind, Some(copy.clone()))),
+                );
+            }
+            let resize = button("resize-art", "Resize…", p).grow(1.).on_press(
+                move |_: &mut State, tx: &mut Tx| {
+                    let copy = pic.clone();
+                    let items = [320, 600, 800, 1000, 1200, 1600, 2000]
+                        .into_iter()
+                        .map(|side| (side.to_string(), format!("Fit within {side} px")));
+                    tx.popup_menu(
+                        PopupMenu::picker(items, ""),
+                        "resize-art",
+                        move |s: &mut State, id, _| {
+                            if let Some(n) = id.and_then(|v| v.parse().ok()) {
+                                s.resize_picture(copy.clone(), n);
+                            }
+                        },
+                    )
+                },
+            );
             body = body.child(
-                button("apply-art", "Apply to selection", p)
+                row()
+                    .key("artwork-actions")
                     .w_full()
-                    .on_press(move |s: &mut State| s.set_picture(kind, Some(copy.clone()))),
+                    .gap(5.)
+                    .child(resize)
+                    .child(
+                        button("remove-art", "Remove", p)
+                            .grow(1.)
+                            .on_press(move |s: &mut State| s.set_picture(kind, None)),
+                    ),
             );
         }
-        let resize = button("resize-art", "Resize…", p).grow(1.).on_press(
-            move |_: &mut State, tx: &mut Tx| {
-                let copy = pic.clone();
-                let items = [320, 600, 800, 1000, 1200, 1600, 2000]
-                    .into_iter()
-                    .map(|side| (side.to_string(), format!("Fit within {side} px")));
-                tx.popup_menu(
-                    PopupMenu::picker(items, ""),
-                    "resize-art",
-                    move |s: &mut State, id, _| {
-                        if let Some(n) = id.and_then(|v| v.parse().ok()) {
-                            s.resize_picture(copy.clone(), n);
-                        }
-                    },
-                )
-            },
-        );
         body = body.child(
-            row()
-                .key("artwork-actions")
-                .w_full()
-                .gap(5.)
-                .child(resize)
-                .child(
-                    button("remove-art", "Remove", p)
-                        .grow(1.)
-                        .on_press(move |s: &mut State| s.set_picture(kind, None)),
-                ),
-        );
-    }
-    body = body.child(
         text("Changes replace all images of this type on the selected tracks. Other types stay intact.").key("artwork-policy")
             .font(TextStyle::new(11.,440.)).w_full().wrap().color(p.muted));
+    }
     if !pics.is_empty() {
         body = body
             .child(line(p).key("artwork-divider"))

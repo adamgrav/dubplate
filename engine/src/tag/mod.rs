@@ -99,13 +99,10 @@ pub fn validate(track: &Track, changes: &Patch) -> Result<()> {
         "{} is inspection-only. Choose conversion for a new file.",
         track.codec
     );
-    if media::demuxer(&track.path) == Some("mov") {
-        ensure!(
-            changes.art.keys().all(|k| *k == 3),
-            "M4A stores untyped covers. Only a front image may be applied."
-        );
-    }
     for (&kind, pic) in &changes.art {
+        if let Some(reason) = rules.artwork_restriction(kind) {
+            bail!(reason);
+        }
         if let Some(p) = pic {
             ensure!(
                 kind == p.kind && p.data.len() <= art::MAX_PICTURE_BYTES,

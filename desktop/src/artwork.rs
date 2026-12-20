@@ -108,7 +108,10 @@ impl State {
         }
         self.inspect.pictures.clone()
     }
-    fn targets(&self) -> Result<Target> {
+    fn targets(&self, kind: u8) -> Result<Target> {
+        if let Some(reason) = self.editor.rules.artwork_restriction(kind) {
+            anyhow::bail!(reason);
+        }
         // Sorting changes the display order, never the identity of a drop.
         let ids = &self.library.selected;
         ensure!(!ids.is_empty(), "Choose some tracks first");
@@ -127,7 +130,12 @@ impl State {
         self.artwork.inputs.remove(&kind);
         let ids = self.library.chosen();
         let count = ids.len();
-        self.status = match self.apply_group(&ids, |_, _, p| {
+        self.status = match self.apply_group(&ids, |_, track, p| {
+            if let Some(reason) =
+                dubplate_engine::edit::FieldRules::for_tracks([track]).artwork_restriction(kind)
+            {
+                anyhow::bail!(reason);
+            }
             p.art.insert(kind, pic.clone());
             Ok(())
         }) {
@@ -158,7 +166,7 @@ impl State {
             3
         };
         self.poll_edits();
-        match self.targets() {
+        match self.targets(kind) {
             Ok(targets) => {
                 self.artwork.kind = kind;
                 self.editor.tab = Tab::Artwork;
@@ -181,7 +189,7 @@ impl State {
     }
     pub fn choose_image(&mut self, tx: &mut Tx) {
         let kind = self.artwork.kind;
-        let targets = match self.targets() {
+        let targets = match self.targets(kind) {
             Ok(t) => t,
             Err(e) => {
                 self.status = e.to_string();
@@ -207,7 +215,7 @@ impl State {
         );
     }
     pub fn resize_picture(&mut self, pic: Picture, side: u32) {
-        let targets = match self.targets() {
+        let targets = match self.targets(pic.kind) {
             Ok(t) => t,
             Err(e) => {
                 self.status = e.to_string();
@@ -262,7 +270,7 @@ impl State {
         self.artwork.inputs.retain(|_, slot| slot.is_some());
         for result in results {
             match result {
-                Ok((pic, expected)) if self.targets().is_ok_and(|t| t == expected) => {
+                Ok((pic, expected)) if self.targets(pic.kind).is_ok_and(|t| t == expected) => {
                     self.set_picture(pic.kind, Some(pic));
                 }
                 Ok(_) => self.status = "Selection changed. Choose the artwork again.".into(),

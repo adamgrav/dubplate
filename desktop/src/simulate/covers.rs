@@ -66,8 +66,18 @@ impl Model for Covers {
                     ("back", 4)
                 };
                 w.click(tab)?;
-                self.inputs
-                    .insert(kind, w.rt.state.library.selected.clone());
+                // The third fixture is MPEG-4. A mixed selection supports
+                // only the front role. Never redirect a rejected drop.
+                let restricted = kind != 3 && w.rt.state.library.selected.contains(&2);
+                check(
+                    "cover-eligibility",
+                    w.rt.find("choose-art").is_some(),
+                    !restricted,
+                )?;
+                if !restricted {
+                    self.inputs
+                        .insert(kind, w.rt.state.library.selected.clone());
+                }
                 w.rt.drop_files(
                     vec![library::samples().join("cover.jpg")],
                     Some((400., 280.)),

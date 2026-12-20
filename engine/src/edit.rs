@@ -107,6 +107,11 @@ impl FieldRules {
         }
         rules
     }
+    pub fn artwork_restriction(self, kind: u8) -> Option<&'static str> {
+        (self.mp4 && kind != 3).then_some(
+            "M4A uses one cover type. Choose Front or exclude M4A tracks from the selection.",
+        )
+    }
     pub fn protected(self, key: &str) -> bool {
         self.flac && key.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
     }

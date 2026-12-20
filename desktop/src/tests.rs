@@ -1291,10 +1291,33 @@ fn image_drops_stage_the_selection_without_reopening_the_album() {
     rt.frame(DT);
     assert!(rt.state.artwork.preview().is_none());
     assert_eq!(rt.state.front().unwrap().width, 640);
+    assert!(rt.find("artwork-restriction").is_some());
+    assert!(rt.find("choose-art").is_none());
+    rt.drop_files(vec![image.clone()], at);
+    rt.frame(DT);
+    assert!(!rt.state.artwork.pending() && rt.state.status.contains("M4A"));
+    for e in rt.state.editor.history.pending().values() {
+        assert_eq!(e.patch.art.keys().copied().collect::<Vec<_>>(), [3]);
+    }
+    rt.click("track-0");
+    rt.frame(DT);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods::SHIFT,
+    });
+    rt.frame(DT);
+    assert_eq!(rt.state.library.chosen(), [0, 1]);
+    assert!(rt.find("artwork-restriction").is_none());
+    assert!(rt.find("choose-art").is_some());
     rt.drop_files(vec![image.clone()], at);
     wait(&mut rt, |s| !s.artwork.busy());
-    for e in rt.state.editor.history.pending().values() {
-        assert_eq!(e.patch.art.keys().copied().collect::<Vec<_>>(), [3, 4]);
+    for (path, e) in rt.state.editor.history.pending() {
+        let expected = if path.ends_with("01.flac") || path.ends_with("02.flac") {
+            vec![3, 4]
+        } else {
+            vec![3]
+        };
+        assert_eq!(e.patch.art.keys().copied().collect::<Vec<_>>(), expected);
     }
     rt.key(KeyEvent::from(Key::Command('z')));
     wait(&mut rt, |s| !s.artwork.busy());
