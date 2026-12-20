@@ -44,6 +44,12 @@ Start with a disposable copy. Drop a folder or press **⌘O**. Enable subfolders
 Settings if needed. **⌘F** filters the table, **⌘A** selects the visible rows
 and **⌘R** rereads the files. **⇧⌘O** reopens the most recent folder.
 
+In **Files**, a disclosure arrow lists the contents without opening tracks.
+Click a folder name to load it or an audio filename to select that track.
+**⌘↑** shows neighboring folders while keeping the table intact. Use the
+star to save a favorite. The folder stack toggles **Show folders only**.
+Click the album title for a larger cover or the artwork to edit it.
+
 - Set **Album artist** on the selection. Untouched mixed values retain individual
   credits. Use the × beside a field to clear it across the selection. Separate
   multiple artists, composers or genres with a semicolon and a space.

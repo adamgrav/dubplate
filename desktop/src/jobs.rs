@@ -172,6 +172,7 @@ pub enum Lane {
     Inspect,
     Raster,
     Scan,
+    Browser,
     Output,
     Storage,
     Artwork,
@@ -190,6 +191,7 @@ impl Lane {
         static ARTWORK: OnceLock<Arc<Pool>> = OnceLock::new();
         static STORAGE: OnceLock<Arc<Pool>> = OnceLock::new();
         static OUTPUT: OnceLock<Arc<Pool>> = OnceLock::new();
+        static BROWSER: OnceLock<Arc<Pool>> = OnceLock::new();
         static SCAN: OnceLock<Arc<Pool>> = OnceLock::new();
         match self {
             Self::Raster => RASTER.get_or_init(|| Pool::new(1)),
@@ -200,6 +202,7 @@ impl Lane {
             Self::Artwork => ARTWORK.get_or_init(|| Pool::new(1)),
             Self::Storage => STORAGE.get_or_init(|| Pool::new(1)),
             Self::Output => OUTPUT.get_or_init(|| Pool::new(1)),
+            Self::Browser => BROWSER.get_or_init(|| Pool::new(1)),
             Self::Scan => SCAN.get_or_init(|| Pool::new(1)),
         }
     }

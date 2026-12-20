@@ -24,8 +24,10 @@ impl Workers {
         });
         if let Some((_, task)) = task {
             assert!(
-                matches!(wanted, Lane::Artwork | Lane::Preview | Lane::Storage)
-                    || task.cancel.cancelled()
+                matches!(
+                    wanted,
+                    Lane::Artwork | Lane::Preview | Lane::Storage | Lane::Browser
+                ) || task.cancel.cancelled()
             );
             task.dispatch();
             true

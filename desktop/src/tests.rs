@@ -613,6 +613,17 @@ fn measure_library() {
         wait(&mut rt, |s| s.library.scan.is_none() && !s.inspect.busy());
         let all = opened.elapsed().as_secs_f64() * 1000.;
         assert_eq!(rt.state.library.loaded, 10_000);
+        wait(&mut rt, |s| !s.browser.busy());
+        assert_eq!(rt.state.browser.rows.len(), 10_001);
+        let last = rt.state.browser.rows.last().unwrap().node.key.clone();
+        assert!(rt.find(&last).is_none());
+        rt.key(KeyEvent::from(Key::End));
+        rt.frame(DT);
+        rt.frame(DT);
+        assert!(rt.find(&last).is_some());
+        rt.key(KeyEvent::from(Key::Home));
+        rt.frame(DT);
+        rt.frame(DT);
         assert_eq!(rt.state.library.failed, 0);
         let [x, y, w, h] = rt.presented("viewport").unwrap().0;
         let mut times = vec![];
@@ -1967,4 +1978,133 @@ fn transport_keys_follow_visible_order_and_respect_text_edits() {
     rt.frame(DT);
     assert_eq!(rt.state.transport.position, 5.);
     assert_eq!(rt.state.library.active, Some(4));
+}
+
+fn tree_button(s: &State, action: &str, name: &str) -> String {
+    let entry = s.browser.rows.iter().find(|r| r.node.name == name).unwrap();
+    format!("{action}-{}", entry.node.key)
+}
+
+#[test]
+fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> anyhow::Result<()> {
+    use std::{fs, os::unix::fs::symlink};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let album = root.join("Local recordings");
+    let disc = album.join("Disc 2");
+    let other = album.join("Disc 10");
+    fs::create_dir_all(&disc)?;
+    fs::create_dir_all(&other)?;
+    symlink(&album, album.join("link"))?;
+    fs::create_dir_all(album.join(".skip"))?;
+    fs::write(album.join("notes.txt"), b"")?;
+    for path in [
+        album.join("First.flac"),
+        disc.join("2.flac"),
+        disc.join("10.flac"),
+        other.join("03.flac"),
+    ] {
+        fs::copy(library::samples().join("01.flac"), path)?;
+    }
+    let mut rt = app().headless_runtime((970., 660.), Env::new(true, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![album.clone()], Some((400., 300.)));
+    let ready = |s: &State| s.library.scan.is_none() && !s.browser.busy();
+    wait(&mut rt, ready);
+    assert_eq!(
+        rt.state
+            .browser
+            .rows
+            .iter()
+            .map(|r| r.node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Local recordings", "Disc 2", "Disc 10", "First.flac"]
+    );
+    rt.state.set_field("ALBUM", vec!["Draft title".into()]);
+    rt.frame(DT);
+    rt.click("favorite");
+    rt.frame(DT);
+    assert_eq!(rt.state.prefs.favorites, std::slice::from_ref(&album));
+    rt.click(&tree_button(&rt.state, "toggle", "Disc 2"));
+    wait(&mut rt, ready);
+    assert_eq!(rt.state.browser.rows[2].node.name, "2.flac");
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUM"),
+        "Draft title"
+    );
+    rt.click("folders-only");
+    rt.frame(DT);
+    assert_eq!(rt.state.browser.rows.len(), 3);
+    assert!(rt.state.browser.rows.iter().all(|r| r.node.folder));
+    assert!(rt.state.browser.expanded(&disc));
+    rt.click("folders-only");
+    rt.frame(DT);
+    rt.click(&tree_button(&rt.state, "open", "10.flac"));
+    wait(&mut rt, ready);
+    assert_eq!(rt.state.library.track().unwrap().path, disc.join("10.flac"));
+    assert_eq!(rt.state.library.rows.len(), 2);
+    assert_eq!(rt.state.browser.rows.len(), 6);
+    assert_eq!(rt.state.editor.history.pending().len(), 1);
+    rt.state.search = TextEdit::new("10.flac");
+    rt.frame(DT);
+    rt.click(&tree_button(&rt.state, "open", "2.flac"));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.track().unwrap().path, disc.join("2.flac"));
+    assert!(rt.state.library.query.is_empty());
+    rt.click("favorites-0");
+    wait(&mut rt, ready);
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUM"),
+        "Draft title"
+    );
+    rt.click("parent-folder");
+    wait(&mut rt, ready);
+    assert_eq!(rt.state.browser.rows[0].node.path, root);
+    assert!(rt.state.browser.expanded(&disc));
+    assert_eq!(
+        rt.state.library.track().unwrap().get("ALBUM"),
+        "Draft title"
+    );
+    rt.click("favorite");
+    rt.frame(DT);
+    assert!(rt.state.prefs.favorites.is_empty());
+    rt.click(&tree_button(&rt.state, "toggle", "Disc 2"));
+    rt.frame(DT);
+    assert!(!rt.state.browser.expanded(&disc));
+    rt.key(KeyEvent::from(Key::Right));
+    wait(&mut rt, ready);
+    assert!(rt.state.browser.expanded(&disc));
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    wait(&mut rt, ready);
+    assert_eq!(rt.state.library.track().unwrap().path, disc.join("2.flac"));
+    assert_eq!(rt.state.library.rows.len(), 2);
+    assert!(!rt.state.transport.playing());
+    Ok(())
+}
+
+#[test]
+fn tree_keeps_room_for_files_in_a_compact_window() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    rt.state.library.demo = false;
+    rt.state.set_field("ALBUM", vec!["Draft".into()]);
+    for n in 0..8 {
+        rt.state
+            .prefs
+            .favorites
+            .push(format!("Recordings {n}").into());
+        rt.state.prefs.recent.push(format!("Listening {n}").into());
+    }
+    for large in [true, false] {
+        rt.state.prefs.large_cover = large;
+        for _ in 0..8 {
+            rt.frame(DT);
+        }
+        let [_, _, _, h] = rt.presented("file-tree").unwrap().0;
+        assert!(h >= 77., "tree has {h} points, large cover {large}");
+        let [_, y, _, height] = rt.presented("history").unwrap().0;
+        assert!(y + height < rt.presented("player").unwrap().0[1]);
+    }
 }

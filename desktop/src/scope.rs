@@ -141,9 +141,15 @@ impl State {
         tx.instant();
     }
     pub fn remember_scroll(&mut self, tx: &mut Tx) {
-        if self.ops.page != crate::operations::Page::Library
-            || self.layout == crate::Layout::Spectrum
-        {
+        if self.ops.page != crate::operations::Page::Library || self.scope.conversion.is_some() {
+            return;
+        }
+        tx.read_scroll_offset("file-tree", |s: &mut State, position, _| {
+            if let Some(pos) = position {
+                s.browser.scroll = pos.offset[1];
+            }
+        });
+        if self.layout == crate::Layout::Spectrum {
             return;
         }
         for (axis, name) in ["column-scroll", "viewport"].into_iter().enumerate() {
@@ -155,6 +161,7 @@ impl State {
         }
     }
     pub fn restore_scroll(&self, tx: &mut Tx) {
+        tx.scroll_to_instant("file-tree", 0., self.browser.scroll);
         let [x, y] = self.library.scroll;
         tx.scroll_to_instant("column-scroll", x, 0.);
         tx.scroll_to_instant("viewport", 0., y);

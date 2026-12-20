@@ -46,6 +46,7 @@ No global installation is needed.
 | `batch` | Delayed previews, two-disc numbering and filename changes |
 | `timeline` | Unequal A/B durations, zoom, seeking, loops and silent transport |
 | `covers` | Image jobs completing after selection and page changes |
+| `browser` | Expanding, collapsing and hiding files during pending listings and edits |
 | `scan` | Partial reads, reloads, cancellation and stale replies |
 | `conversion` | Preset changes, destination checks and stopping queued work |
 | `recovery` | Real temporary saves, renames, restore conflicts and cleanup |

@@ -848,6 +848,7 @@ impl State {
                     self.ops.error = failed.then_some(message.clone());
                     self.status = message;
                     self.reload_published(reload);
+                    self.browser.refresh(&self.wake);
                     tx.scroll_to_instant("activity-scroll", 0., 0.);
                 }
             }

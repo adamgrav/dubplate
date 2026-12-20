@@ -19,6 +19,7 @@ mod icons;
 mod operations;
 mod player;
 mod queue;
+mod sidebar;
 mod tags;
 use icons::*;
 
@@ -221,7 +222,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         .gap(8.)
         .fill(p.paper)
         .child(identity)
-        .child(symbol("side", "Toggle album sidebar", &SIDE, p).on_press(
+        .child(symbol("side", "Toggle file browser", &SIDE, p).on_press(
             |s: &mut State, tx: &mut Tx| {
                 s.prefs.show_side = !s.prefs.show_side;
                 tx.instant();
@@ -288,6 +289,10 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
     }
     menu = menu
         .separator()
+        .item(
+            PopupItem::new("folder-view", "Show folders only in Files")
+                .checked(s.prefs.folders_only),
+        )
         .item(PopupItem::new("recursive", "Include subfolders on open").checked(s.prefs.recursive))
         .item(PopupItem::new("resume", "Reopen last folder at launch").checked(s.prefs.resume))
         .item(PopupItem::new("clear", "Clear recent folders"))
@@ -300,6 +305,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
             Some("system") => s.prefs.theme = Theme::System,
             Some("light") => s.prefs.theme = Theme::Light,
             Some("dark") => s.prefs.theme = Theme::Dark,
+            Some("folder-view") => return s.folders_only(tx),
             Some("recursive") => s.prefs.recursive = !s.prefs.recursive,
             Some("resume") => s.prefs.resume = !s.prefs.resume,
             Some("clear") => s.prefs.recent.clear(),
@@ -308,6 +314,7 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
                 s.prefs.sidebar = d.sidebar;
                 s.prefs.inspector = d.inspector;
                 s.prefs.list_height = d.list_height;
+                s.prefs.large_cover = false;
                 s.prefs.show_side = true;
                 s.prefs.show_inspector = true;
                 s.prefs.columns = d.columns;
@@ -318,157 +325,6 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
         }
         s.persist();
     });
-}
-
-fn sidebar(s: &State, p: Palette, width: f32) -> El {
-    let size = width - 32.;
-    let lib = &s.library;
-    let track = lib.track();
-    let folder = lib
-        .roots
-        .first()
-        .and_then(|path| path.file_name())
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
-    let get = |key: &str| track.map(|t| t.get(key)).unwrap_or_default();
-    let mut art = el()
-        .size(size, size)
-        .fill(p.line)
-        .radius(8.)
-        .clip_rounded(8.);
-    if let Some(cover) = s.front() {
-        art = art
-            .pixels_fit(&cover.pixels, rune::SurfaceFit::Fit)
-            .help(format!(
-                "{} × {} · {} embedded",
-                cover.width, cover.height, cover.count
-            ));
-    } else {
-        art = art.center().child(icon(&DISC, 50.).color(p.muted));
-    }
-    let album = if get("ALBUM").is_empty() {
-        folder.to_string()
-    } else {
-        get("ALBUM").into()
-    };
-    let artist = if get("ALBUMARTIST").is_empty() {
-        get("ARTIST")
-    } else {
-        get("ALBUMARTIST")
-    };
-    let mut content = col()
-        .w_full()
-        .padding(16.)
-        .gap(8.)
-        .child(
-            art.key("sidebar-cover")
-                .label("Edit album artwork")
-                .cursor(Cursor::Pointer)
-                .help("Edit artwork")
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.editor.tab = crate::editor::Tab::Artwork;
-                    s.prefs.show_inspector = true;
-                    tx.scroll_to_instant("inspector", 0., 0.);
-                    tx.instant();
-                }),
-        )
-        .child(
-            label(
-                if album.is_empty() { "No album" } else { &album },
-                17.,
-                660.,
-                p.ink,
-            )
-            .w_full()
-            .mt(5.),
-        )
-        .child(label(artist, 13., 540., p.muted).w_full())
-        .child(
-            label(
-                [get("DATE"), get("GENRE")]
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("   ·   "),
-                12.,
-                450.,
-                p.muted,
-            )
-            .w_full(),
-        )
-        .child(line(p).mt(9.).mb(8.))
-        .child(head("Sources", p))
-        .child(
-            click("demo", "Demo album", p)
-                .w_full()
-                .border(0., p.line)
-                .fill(if lib.demo {
-                    p.hover
-                } else {
-                    Color::TRANSPARENT
-                })
-                .on_press(State::demo)
-                .child(icon(&DISC, 15.).color(p.accent))
-                .child(label("Demo album", 12.5, 550., p.ink))
-                .child(spacer()),
-        )
-        .child(
-            click("folders", "Open folder…", p)
-                .w_full()
-                .border(0., p.line)
-                .fill(Color::TRANSPARENT)
-                .on_press(State::choose)
-                .child(icon(&FOLDER, 15.).color(p.muted))
-                .child(label("Open folder…", 12.5, 500., p.ink))
-                .child(spacer()),
-        );
-    let pending = s.editor.history.pending().len();
-    if pending > 0 {
-        content = content.child(
-            button("drafts-page", &format!("Unsaved drafts  ·  {pending}"), p)
-                .w_full()
-                .on_press(State::drafts_page),
-        );
-    }
-    content = content.child(
-        click("history", "History and recovery", p)
-            .w_full()
-            .border(0., p.line)
-            .fill(Color::TRANSPARENT)
-            .on_press(State::history_page)
-            .child(icon(&HISTORY, 15.).color(p.muted))
-            .child(label("History", 12.5, 500., p.ink))
-            .child(spacer()),
-    );
-    if !s.prefs.recent.is_empty() {
-        content = content.child(head("Recent folders", p).mt(11.));
-    }
-    for (i, path) in s.prefs.recent.iter().enumerate() {
-        let folder = path.to_owned();
-        let name = folder
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        content = content.child(
-            click(&format!("recent-{i}"), &name, p)
-                .w_full()
-                .border(0., p.line)
-                .fill(Color::TRANSPARENT)
-                .help(folder.display().to_string())
-                .on_press(move |s: &mut State, tx: &mut Tx| s.open(vec![folder.clone()], false, tx))
-                .child(icon(&FOLDER, 15.).color(p.muted))
-                .child(label(name, 12.5, 450., p.ink).grow(1.).min_w(0.)),
-        );
-    }
-    col()
-        .key("sidebar")
-        .clip_rounded(0.)
-        .w(width)
-        .h_full()
-        .fill(p.panel)
-        .scroll(ScrollSpec::default())
-        .child(content)
 }
 
 fn column_menu(s: &mut State, tx: &mut Tx) {
@@ -774,7 +630,11 @@ fn table(s: &State, p: Palette, width: f32) -> El {
         } else if !l.query.is_empty() {
             "No matching tracks"
         } else {
-            "Drop audio files or a folder here"
+            if l.roots.is_empty() {
+                "Drop audio files or a folder here"
+            } else {
+                "No audio here. Open another folder in Files."
+            }
         };
         col()
             .grow(1.)
@@ -962,7 +822,7 @@ fn splitter(p: Palette, left: bool) -> El {
                 d.data = *side;
             }
             *side = if left {
-                (d.data + d.dx).clamp(170., 320.)
+                (d.data + d.dx).clamp(170., 440.)
             } else {
                 (d.data - d.dx).clamp(236., 440.)
             };
@@ -1104,7 +964,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let left = if s.prefs.show_side {
         s.prefs
             .sidebar
-            .clamp(170., (w - right - 500.).clamp(170., 320.))
+            .clamp(170., (w - right - 500.).clamp(170., 440.))
     } else {
         0.
     };
@@ -1112,7 +972,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         w - right - left - if left > 0. { 5. } else { 0. } - if right > 0. { 5. } else { 0. };
     let mut body = row().key("panes").w_full().grow(1.).min_h(0.);
     if left > 0. {
-        body = body.child(sidebar(s, p, left)).child(splitter(p, true));
+        body = body
+            .child(sidebar::view(s, p, left, h - 145.))
+            .child(splitter(p, true));
     }
     // Keep the table, batch editor and graph in the same subtree when
     // either optional sibling is removed or reinstated.

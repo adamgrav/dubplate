@@ -40,6 +40,9 @@ fn wait(mut ready: impl FnMut() -> bool) {
 fn tracks(s: &mut State) {
     empty(s);
     s.library.demo = true;
+    s.library.roots = vec![library::samples()];
+    s.browser.show(&s.library.roots, true, false, &s.wake);
+    wait(|| s.browser.poll(false));
     let cancel = Cancel::default();
     let mut paths = Vec::new();
     media::discover(&[library::samples()], false, &cancel, |entry| {

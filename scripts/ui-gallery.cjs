@@ -10,7 +10,7 @@ const {spawnSync} = require("node:child_process");
 const target = path.resolve(__dirname, "../target");
 const previous = path.join(target, "ui-gallery");
 const fixtures = {
-    album: ["track-0", "viewport", "tag-TITLE", "graph", "waveform"],
+    album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
     compare: ["graph-a", "graph", "listen-A", "listen-B"],
     table: ["column-scroll", "tag-ALBUMARTIST", "columns"],
     artwork: ["image-well", "choose-art", "front", "back", "leaflet"],

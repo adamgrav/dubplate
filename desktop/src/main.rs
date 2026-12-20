@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod artwork;
 mod batch;
+mod browser;
 mod editor;
 mod inspect;
 mod jobs;
@@ -43,6 +44,7 @@ pub enum Layout {
 
 pub struct State {
     pub library: Library,
+    pub browser: browser::Browser,
     pub queue: queue::Queue,
     pub ops: operations::Operations,
     pub batch: batch::Batch,
@@ -67,6 +69,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            browser: browser::Browser::default(),
             queue: queue::Queue::default(),
             ops: operations::Operations::default(),
             batch: batch::Batch::default(),
@@ -153,17 +156,17 @@ impl State {
         self.batch.active = false;
         self.batch.invalidate();
         self.status.clear();
-        if !demo && let Some(p) = paths.first() {
-            let folder = if p.is_dir() {
-                Some(p.as_path())
-            } else {
-                p.parent()
-            };
-            if let Some(folder) = folder
-                && (paths.len() == 1 || folder != library::samples())
-            {
-                self.prefs.remember(folder.into());
-            }
+        if self
+            .browser
+            .show(&paths, demo, self.prefs.folders_only, &self.wake)
+        {
+            tx.scroll_to_instant("file-tree", 0., 0.);
+        }
+        if !demo
+            && let Some(folder) = &self.browser.current
+            && (paths.len() == 1 || *folder != library::samples())
+        {
+            self.prefs.remember(folder.clone());
         }
         self.editor.bind(&Library::default(), true);
         self.library
@@ -179,6 +182,7 @@ impl State {
         let query = self.search.text.clone();
         let sort = self.library.sort;
         self.open(self.library.roots.clone(), self.library.demo, tx);
+        self.browser.refresh(&self.wake);
         self.library.restore = Some(selection);
         self.library.sort = sort;
         self.library.query = query.clone();
@@ -244,6 +248,7 @@ impl State {
     fn select(&mut self, i: usize, tx: &mut Tx) {
         self.editor.inline = None;
         self.library.select(i, tx.mods().shift, tx.mods().cmd);
+        self.reveal_current(tx);
         self.refresh();
         tx.instant();
     }
@@ -258,6 +263,7 @@ impl State {
                 );
             }
             tx.scroll_into_view(format!("track-{i}"));
+            self.reveal_current(tx);
             self.refresh();
         }
     }
@@ -381,6 +387,7 @@ impl State {
             Key::Command('1') => self.switch_layout(Layout::Split, tx),
             Key::Command('2') => self.switch_layout(Layout::Spectrum, tx),
             Key::Command('3') => self.switch_layout(Layout::Table, tx),
+            Key::Up if ev.mods.cmd => self.parent_folder(tx),
             Key::Up => self.step(-1, ev.mods.shift, tx),
             Key::Down => self.step(1, ev.mods.shift, tx),
             Key::Home => self.step(isize::MIN, ev.mods.shift, tx),
@@ -432,6 +439,20 @@ impl State {
             {
                 self.library.rebuild();
             }
+            if let Some(path) = &self.library.jump {
+                if let Some(&i) = self.library.index.get(path) {
+                    self.library.select(i, false, false);
+                    tx.scroll_to_instant(
+                        "viewport",
+                        0.,
+                        i.saturating_sub(2) as f32 * ui::ROW_HEIGHT,
+                    );
+                } else if self.library.scan.is_none() {
+                    self.library.jump = None;
+                    self.status =
+                        "The selected file is no longer available. Reload the folder.".into();
+                }
+            }
             if self.library.scan.is_none()
                 && let Some(n) = self.library.finish_reload()
             {
@@ -449,6 +470,7 @@ impl State {
         if changed {
             self.refresh();
         }
+        changed |= self.browser.poll(self.prefs.folders_only);
         changed |= self.poll_notice();
         changed |= self.poll_transport();
         changed |= self.poll_edits();

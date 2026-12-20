@@ -263,6 +263,7 @@ pub struct Selection {
 #[derive(Default)]
 pub struct Library {
     pub restore: Option<Selection>,
+    pub jump: Option<PathBuf>,
     pub index: std::collections::HashMap<PathBuf, usize>,
     pub rows: Vec<Row>,
     pub order: Vec<usize>,
@@ -345,9 +346,12 @@ impl Library {
             return;
         }
         self.order.push(i);
-        if self.active.is_none() && self.restore.is_none() {
+        if self.active.is_none() && self.restore.is_none() && self.jump.is_none() {
             self.select(i, false, false);
         }
+    }
+    pub fn focus_on_discovery(&mut self, path: PathBuf) {
+        self.jump = Some(path);
     }
     pub fn prioritize(&mut self, wake: &Waker) {
         let pending = self.active.filter(|&i| {
@@ -404,6 +408,7 @@ impl Library {
             return;
         }
         self.restore = None;
+        self.jump = None;
         if !toggle {
             self.selected.clear();
         }

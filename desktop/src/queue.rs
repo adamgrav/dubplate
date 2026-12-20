@@ -558,6 +558,7 @@ impl State {
         changed || busy != self.queue.busy()
     }
     fn end_queue(&mut self) {
+        self.browser.refresh(&self.wake);
         self.queue.running = false;
         self.queue.finished = true;
         for v in &mut self.queue.statuses {
