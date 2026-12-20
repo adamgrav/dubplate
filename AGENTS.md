@@ -35,7 +35,5 @@ Commit coherent increments using Conventional Commits without seeking
 approval for each commit. Treat the entire Git history as public.
 Do not push or publish without explicit authorization.
 
-## References
-
-- [README.md](README.md) for development and usage.
-- [ROADMAP.md](ROADMAP.md) for product direction and planned work.
+See the [README](README.md) for usage and the [testing guide](docs/testing.md)
+for local checks.

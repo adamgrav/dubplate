@@ -143,8 +143,7 @@ The [Rust engine](engine/src) owns media, edits and file operations. The
 [desktop](desktop/src) uses [Rune](https://github.com/anomalyco/rune) throughout.
 Keep slow work off the UI thread, test changes with generated material, and
 include a focused regression test with a fix. Use Conventional Commits. Reproduce
-reports with synthetic files before sharing traces or screenshots. See the
-[roadmap](ROADMAP.md) for remaining release work.
+reports with synthetic files before sharing traces or screenshots.
 
 ## License
 
