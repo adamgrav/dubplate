@@ -111,6 +111,7 @@ pub fn stream<T>(
         let supervisor = scope.spawn(move || -> Result<_> {
             let started = Instant::now();
             let mut reading = true;
+            let mut exit_poll = Duration::from_micros(100);
             loop {
                 if let Some(status) = child.try_wait()? {
                     return Ok(status);
@@ -126,7 +127,11 @@ pub fn stream<T>(
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
                     }
                 } else {
-                    thread::sleep(Duration::from_millis(10));
+                    // EOF can precede exit by only a few microseconds. A full
+                    // polling interval here stalls many short seeks. Keep a
+                    // bounded backoff for children that close stdout early.
+                    thread::sleep(exit_poll);
+                    exit_poll = (exit_poll * 2).min(Duration::from_millis(10));
                     false
                 };
                 if abort || cancel.cancelled() || timed_out {
@@ -169,4 +174,46 @@ pub fn output(cmd: &mut Command, cancel: &Cancel, limit: u64) -> Result<Vec<u8>>
         );
         Ok(bytes)
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_stdout_does_not_bypass_the_exit_status_or_timeout() {
+        for (command, message) in [
+            ("exec 1>&-; exit 17", "exit status: 17"),
+            ("exec 1>&-; exec sleep 5", "timed out"),
+        ] {
+            let error = stream(
+                Command::new("/bin/sh").args(["-c", command]),
+                &Cancel::default(),
+                Duration::from_millis(100),
+                |mut input| {
+                    assert_eq!(input.read(&mut [0])?, 0);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_child_after_eof() {
+        let cancel = Cancel::default();
+        let error = stream(
+            Command::new("/bin/sh").args(["-c", "exec 1>&-; exec sleep 5"]),
+            &cancel,
+            Duration::from_secs(3),
+            |mut input| {
+                assert_eq!(input.read(&mut [0])?, 0);
+                cancel.cancel();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Cancelled");
+    }
 }
