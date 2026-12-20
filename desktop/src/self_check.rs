@@ -99,6 +99,23 @@ pub fn check() -> Result<()> {
                 "Export metadata mismatch"
             );
         }
+        if matches!(format, convert::Format::Flac | convert::Format::Opus) {
+            let zoom = analysis::Request {
+                start: 14.5,
+                length: Some(2.),
+                ..Default::default()
+            };
+            let delta = analysis::difference::compare(&source, &t, zoom, &cancel, |_| {})?;
+            let m = delta.measures;
+            ensure!(
+                m.correlation.is_some_and(|r| r > 0.95)
+                    && m.identical == (format == convert::Format::Flac)
+                    && (m.duration() - 2.).abs() < 0.001,
+                "Unexpected {} difference",
+                format.label()
+            );
+            println!("{} · decoded difference verified", format.label());
+        }
         let frames = playback::decode(&t, 44100, 1., Some(1.5), &cancel, |_| Ok(()))?;
         ensure!(frames > 20000, "Insufficient audio from {}", format.label());
         println!("{} · verified and reopened", format.label());

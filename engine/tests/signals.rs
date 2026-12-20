@@ -307,3 +307,70 @@ fn residual_at_common_rate_localizes_missing_high_frequencies() -> Result<()> {
     assert!(result.spectrum.level(0.5, 2700.).unwrap() < -70.);
     Ok(())
 }
+
+#[test]
+fn opus_bandwidth_and_zoomed_residual_at_every_stereo_preset() -> Result<()> {
+    use dubplate_engine::{
+        analysis::difference::{self, Alignment},
+        convert::{self, Format, Plan, Settings},
+        edit::Patch,
+        save::Item,
+    };
+    let folder = tempfile::tempdir()?;
+    let token = Cancel::default();
+    let wavefile = folder.path().join("Wide band.wav");
+    let source = folder.path().join("Source.flac");
+    // A wide, non-periodic sweep anchors the delay estimate. The 21 kHz
+    // component is representable in the source but outside fullband Opus.
+    wave(&wavefile, 44100, 7.5, |t| {
+        0.75 * (TAU * (340. * t + 370. * t * t)).sin() + 0.10 * (TAU * 21000. * t).sin()
+    })?;
+    let mut cmd = tools::command("ffmpeg");
+    tools::input(&mut cmd, &wavefile)?;
+    cmd.args(["-ac", "2", "-c:a", "flac", "-sample_fmt", "s16"])
+        .arg(&source);
+    tools::output(&mut cmd, &token, 1024)?;
+    let track = media::read(&source, &token)?;
+    let zoom = Request {
+        start: 5.311,
+        length: Some(0.75),
+        ..Request::default()
+    };
+    let wide = analysis::analyze(&track, zoom, &token, |_| {})?;
+    let strength = |s: &Spectrum| {
+        (0..15)
+            .map(|k| s.level(5.4 + k as f64 * 0.04, 21000.).unwrap())
+            .fold(-150., f32::max)
+    };
+    assert!(strength(&wide) > -36.);
+    assert_eq!(wide.level(5.4, 23000.), None);
+    for &(quality, _) in Format::Opus.choices() {
+        let settings = Settings {
+            quality,
+            template: format!("out-{quality}/{{filename}}"),
+            ..Settings::default()
+        };
+        let item = Item {
+            track: track.clone(),
+            patch: Patch::default(),
+        };
+        let plan = Plan::build(vec![item], folder.path(), settings, &token)?;
+        let dest = convert::convert(&plan, &plan.tasks[0], &token, |_| {})?;
+        let output = media::read(&dest, &token)?;
+        let narrow = analysis::analyze(&output, zoom, &token, |_| {})?;
+        let residual = difference::compare(&track, &output, zoom, &token, |_| {})?;
+        let m = residual.measures;
+        assert_eq!(narrow.rate, 48000);
+        assert!(narrow.level(5.4, 23000.).is_some());
+        assert!(
+            strength(&narrow) < -55.,
+            "{quality} kbps, {} dBFS",
+            strength(&narrow)
+        );
+        assert!(strength(&residual.spectrum) > -42., "{quality} kbps");
+        assert_eq!(m.alignment, Alignment::Matched(0), "{quality} kbps, {m:?}");
+        assert!(m.correlation.unwrap() > 0.93, "{quality} kbps, {m:?}");
+        assert_eq!(m.frames, 36000);
+    }
+    Ok(())
+}
