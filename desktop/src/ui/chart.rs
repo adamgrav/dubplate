@@ -346,13 +346,13 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
     }
     if s.scope.range.is_some() {
         title = title
-            .child(symbol("pan-left", "Earlier  ←", &LEFT, p).on_press(|s: &mut State| s.pan(-1.)))
+            .child(symbol("pan-left", "Earlier  ⇧←", &LEFT, p).on_press(|s: &mut State| s.pan(-1.)))
             .child(
                 button("reset", "Fit", p)
                     .help("Fit full track · ⌘0")
                     .on_press(State::reset_scope),
             )
-            .child(symbol("pan-right", "Later  →", &RIGHT, p).on_press(|s: &mut State| s.pan(1.)));
+            .child(symbol("pan-right", "Later  ⇧→", &RIGHT, p).on_press(|s: &mut State| s.pan(1.)));
     } else if width > 640. {
         title = title.child(
             symbol("zoom-in", "Zoom in · ⌘+  or drag over the plot", &ZOOM, p)
@@ -410,7 +410,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         ))
         .child(
             metric("Full scale", spectrum.hits.to_string(), p)
-                .help("Samples reaching 16-bit full scale across all channels"),
+                .help("Orange waveform bars mark samples reaching 16-bit full scale. They can occur without audible distortion."),
         );
     if s.scope.range.is_none() {
         metrics = metrics

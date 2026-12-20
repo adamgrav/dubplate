@@ -22,6 +22,9 @@ fn slider(
         .on_set_value(move |s: &mut State, v, _| set(s, v))
         .on_key(move |s: &mut State, ev, tx| {
             use rune::Key;
+            if ev.mods != rune::Mods::NONE {
+                return false;
+            }
             match ev.key {
                 Key::Left | Key::Down => set(s, value(s) - STEP),
                 Key::Right | Key::Up => set(s, value(s) + STEP),
@@ -109,17 +112,23 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
                 }),
             );
         }
-        let help = if let Some(g) = s.match_gain() {
+        let adjustment = s.loudness_adjustment();
+        let mut title = "Match loudness".to_string();
+        let help = if let Some((side, db)) = adjustment {
+            if t.matched {
+                title = format!("Matched · {side} {db:.1} dB");
+            }
             format!(
-                "Match loudness by attenuation only · {:+.1} dB on this side",
-                20. * g.log10()
+                "Lower {side} by {:.1} dB for equal loudness during playback. Files and plots stay unchanged.",
+                db.abs()
             )
         } else {
-            "Requires both full-track loudness readings".into()
+            "Needs full-track loudness readings for A and B. Zoom out to measure both.".into()
         };
         bar = bar.child(sides).child(
-            pill("match", "Match", t.matched, p)
-                .w(69.)
+            pill("match", &title, t.matched, p)
+                .w(153.)
+                .disabled(adjustment.is_none() && !t.matched)
                 .help(help)
                 .on_press(|s: &mut State| s.match_levels()),
         );
@@ -139,7 +148,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         - clock_w * 2.
         - 102.
         - 8. * 6.
-        - if linked { 169. } else { 0. })
+        - if linked { 253. } else { 0. })
     .max(40.);
     let at = |time: f64| (((time - start) / length).clamp(0., 1.) as f32) * width;
     let mut timeline = el()
@@ -149,7 +158,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .w(width)
         .h(34.)
         .cursor(Cursor::Crosshair)
-        .help("Click to seek · Drag to loop · Arrow keys skip five seconds")
+        .help("Click to seek · Drag to loop · Orange bars mark full-scale peaks, which can occur without audible distortion.")
         .on_drag(State::wave_drag);
     if let Some(plot) = wave {
         timeline = timeline.pixels(&plot.wave);

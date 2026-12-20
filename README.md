@@ -27,12 +27,15 @@ is for local testing and has no Developer ID signature or notarization.
 1. Open the demo with **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
    A stays pinned while the selection drives B. Compare the energy above 12 kHz.
    A cutoff alone cannot establish a recording’s source or encoding history.
-2. Drag on either plot to zoom both. Use **←** and **→** to pan, **⌘0** to fit
+2. Drag on either plot to zoom both. Use **⇧←** and **⇧→** to pan, **⌘0** to fit
    and **⇧⌘E** to export a labeled PNG. The FFT and Scale menus control detail,
    channel, frequency range and color mapping.
 3. Press **Space** to listen. Click the waveform to seek, drag to loop and press
-   **⌘\\** to switch sources at the same time position. **Match** attenuates
-   the louder side once both full tracks have loudness measurements.
+   **⌘\\** to switch sources at the same time position. **Match loudness**
+   lowers the louder side for playback only. Orange waveform bars mark full-scale
+   peaks. These can occur without audible distortion.
+   **←** and **→** seek five seconds. **⌘←** restarts or, within the first
+   three seconds, goes back one track. **⌘→** advances in visible table order.
 4. Press **⌘1** to return to the split view. **⌘/** opens the offline shortcut guide.
 
 ## Prepare an album

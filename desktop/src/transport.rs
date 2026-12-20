@@ -45,7 +45,7 @@ impl State {
         }
         self.inspected_track().map(|t| (t, &self.inspect))
     }
-    pub fn match_gain(&self) -> Option<f32> {
+    pub fn loudness_adjustment(&self) -> Option<(&'static str, f64)> {
         let a = self
             .scope
             .reference
@@ -55,8 +55,18 @@ impl State {
             .spectrum
             .lufs?;
         let b = self.inspect.overview()?.spectrum.lufs?;
-        let src = if self.transport.reference { a } else { b };
-        Some(10f64.powf((a.min(b) - src) / 20.) as f32)
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
+        Some(if a > b { ("A", b - a) } else { ("B", a - b) })
+    }
+    pub fn match_gain(&self) -> Option<f32> {
+        let (side, db) = self.loudness_adjustment()?;
+        Some(if self.transport.reference == (side == "A") {
+            10f64.powf(db / 20.) as f32
+        } else {
+            1.
+        })
     }
     pub fn adjust_gain(&mut self, volume: f32) {
         self.prefs.volume = volume.clamp(0., 1.);
@@ -151,6 +161,35 @@ impl State {
         if self.transport.playing() {
             self.start_audio();
         }
+    }
+    pub fn skip_track(&mut self, next: bool, tx: &mut Tx) {
+        if self.library.order.is_empty() && self.scope.conversion.is_none() {
+            return;
+        }
+        if !next
+            && (self.transport.position >= 3.
+                || self.scope.conversion.is_some()
+                || self.library.order.first() == self.library.active.as_ref())
+        {
+            self.transport.repeat = None;
+            self.seek(0.);
+            tx.instant();
+            return;
+        }
+        if self.scope.conversion.is_some() {
+            self.status = "Return to tracks to change songs.".into();
+            return;
+        }
+        if next && self.library.order.last() == self.library.active.as_ref() {
+            self.status = "Last track in this view".into();
+            return;
+        }
+        let playing = self.transport.playing();
+        self.step(if next { 1 } else { -1 }, false, tx);
+        if playing {
+            self.start_audio();
+        }
+        tx.instant();
     }
     pub fn seek(&mut self, at: f64) {
         let max = self.listening().map_or(0., |(t, _)| t.duration);

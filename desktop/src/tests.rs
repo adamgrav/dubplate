@@ -1910,3 +1910,61 @@ fn comparing_preserves_filtered_album_scroll_selection_and_drafts() -> anyhow::R
     assert_eq!(rt.scroll_offset_f64("viewport").unwrap().1, pos);
     Ok(())
 }
+
+#[test]
+fn transport_keys_follow_visible_order_and_respect_text_edits() {
+    use rune::Mods;
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.state.library.order = vec![2, 0, 4];
+    rt.key(KeyEvent::from(Key::Right));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 5.);
+    rt.state.transport.repeat = Some((4., 7.));
+    let cmd = |key| KeyEvent {
+        key,
+        mods: Mods::CMD,
+    };
+    rt.key(cmd(Key::Left));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 0.);
+    assert!(rt.state.transport.repeat.is_none());
+    assert_eq!(rt.state.library.active, Some(0));
+    rt.key(cmd(Key::Left));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.active, Some(2));
+    assert!(!rt.state.transport.playing());
+    rt.click("play");
+    rt.frame(DT);
+    rt.key(cmd(Key::Right));
+    rt.frame(DT);
+    assert!(rt.state.transport.playing());
+    assert_eq!(rt.state.library.active, Some(0));
+    rt.click("play");
+    rt.frame(DT);
+    rt.key(cmd(Key::Right));
+    rt.key(cmd(Key::Right));
+    rt.frame(DT);
+    assert_eq!(rt.state.library.active, Some(4));
+    assert!(!rt.state.transport.playing());
+    rt.key(cmd(Key::Command('=')));
+    rt.frame(DT);
+    let initial = rt.state.scope.range.unwrap();
+    rt.key(KeyEvent::from(Key::Right));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 5.);
+    assert_eq!(rt.state.scope.range.unwrap(), initial);
+    rt.key(KeyEvent {
+        key: Key::Left,
+        mods: Mods::SHIFT,
+    });
+    rt.frame(DT);
+    assert!(rt.state.scope.range.unwrap().0 < initial.0);
+    rt.key(cmd(Key::Command('f')));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Left));
+    rt.key(cmd(Key::Left));
+    rt.frame(DT);
+    assert_eq!(rt.state.transport.position, 5.);
+    assert_eq!(rt.state.library.active, Some(4));
+}

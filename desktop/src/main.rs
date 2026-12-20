@@ -324,8 +324,16 @@ impl State {
             Key::Text(ref t) if t == " " => self.play_pause(tx),
             Key::Command('l') => self.toggle_loop(),
             Key::Command('\\') => self.switch_source(),
-            Key::Left if ev.mods.shift => self.seek(self.transport.position - 5.),
-            Key::Right if ev.mods.shift => self.seek(self.transport.position + 5.),
+            Key::Left | Key::Right if ev.mods.cmd && !ev.mods.alt && !ev.mods.shift => {
+                self.skip_track(ev.key == Key::Right, tx)
+            }
+            Key::Left | Key::Right if ev.mods == rune::Mods::SHIFT => {
+                self.pan(if ev.key == Key::Right { 1. } else { -1. })
+            }
+            Key::Left | Key::Right if ev.mods == rune::Mods::NONE => {
+                self.seek(self.transport.position + if ev.key == Key::Right { 5. } else { -5. });
+                tx.instant();
+            }
             Key::Command('e') if ev.mods.shift => self.export_plot(tx),
             Key::Command('e') => self.show_queue(tx),
             Key::Command('d') if ev.mods.shift => self.demo(tx),
@@ -337,8 +345,6 @@ impl State {
             Key::Command('-') => self.zoom(2.),
             Key::Command('0') => self.reset_scope(),
             Key::Command('b') => self.compare(tx),
-            Key::Left if self.scope.range.is_some() => self.pan(-1.),
-            Key::Right if self.scope.range.is_some() => self.pan(1.),
             Key::Command('j') => self.batch_open(tx),
             Key::Escape if self.batch.active => self.batch_open(tx),
             Key::Command('o') if ev.mods.shift => self.reopen(tx),

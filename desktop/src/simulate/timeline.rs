@@ -61,14 +61,14 @@ impl Model for Timeline {
             Last => w.key(Key::End),
             Zoom => w.key(Key::Command('=')),
             Fit => w.key(Key::Command('0')),
-            Earlier => w.key(Key::Left),
-            Later => w.key(Key::Right),
+            Back => w.key(Key::Left),
+            Forward => w.key(Key::Right),
             PlayPause => w.key(Key::Text(" ".into())),
             Stop => w.click("stop")?,
             Loop => w.key(Key::Command('l')),
-            Forward | Back => {
+            Earlier | Later => {
                 w.rt.key(KeyEvent {
-                    key: if matches!(action, Forward) {
+                    key: if matches!(action, Later) {
                         Key::Right
                     } else {
                         Key::Left
