@@ -2931,6 +2931,39 @@ fn measure_workspace() {
 }
 
 #[test]
+fn appearance_changes_keep_the_active_edit_and_analysis() {
+    use crate::prefs::Theme;
+    let mut rt = app().headless_runtime_with_on_ready((1390., 875.), Env::new(false, 2.));
+    loaded(&mut rt);
+    rt.state.set_field("TITLE", vec!["Harbour lights".into()]);
+    rt.frame(DT);
+    let draft = rt.state.editor.history.pending().clone();
+    assert_eq!(draft.len(), 1);
+    let original = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
+    let controls = ["logo", "wordmark", "tag-TITLE", "waveform", "graph"];
+    let positions = controls.map(|k| rt.presented(k).unwrap().0);
+    for (choice, theme) in [
+        ("dark", Theme::Dark),
+        ("light", Theme::Light),
+        ("system", Theme::System),
+    ] {
+        rt.click("settings");
+        rt.resolve_popup(Some(choice)).unwrap();
+        rt.frame(DT);
+        rt.frame(DT);
+        assert_eq!(rt.state.prefs.theme, theme);
+        assert_eq!(rt.state.editor.history.pending(), &draft);
+        assert_eq!(rt.state.library.track().unwrap().title(), "Harbour lights");
+        assert_eq!(positions, controls.map(|k| rt.presented(k).unwrap().0));
+        assert!(!rt.state.inspect.busy());
+        assert!(std::sync::Arc::ptr_eq(
+            &original,
+            &rt.state.inspect.plot.as_ref().unwrap().spectrum
+        ));
+    }
+}
+
+#[test]
 fn palette_switch_reuses_both_analyses_and_keeps_db_scale() {
     use dubplate_engine::raster::{ColorMap, Scale};
     use std::sync::Arc;
