@@ -513,6 +513,35 @@ fn menu(name: &str, key: &str, shortcut: &str, action: fn(&mut State, &mut Tx)) 
         .key_equivalent(shortcut.parse::<Shortcut>().unwrap())
 }
 
+fn about(s: &mut State, _: &mut Tx) {
+    if let Err(error) = rune::AboutPanel::new()
+        .name("Dubplate")
+        .version(env!("CARGO_PKG_VERSION"))
+        .build("")
+        .copyright("© 2026 Dubplate contributors")
+        .credits("MIT License · Built with Rune and FFmpeg.\nHelp → Licenses & Acknowledgements")
+        .icon(include_bytes!("../../icons/icon.png").as_slice())
+        .show()
+    {
+        s.status = error;
+    }
+}
+
+fn licenses(s: &mut State, tx: &mut Tx) {
+    // The local build has its own license beside samples. In the app, reveal
+    // it alongside the generated inventory for this specific build.
+    let samples = library::samples();
+    let Some(root) = samples.parent() else { return };
+    let path = if root.ends_with("Contents/Resources") {
+        root.join("Notices/Dubplate-LICENSE.txt")
+    } else {
+        root.join("LICENSE")
+    };
+    if let Err(error) = tx.reveal_path(&path) {
+        s.status = error.to_string();
+    }
+}
+
 fn app() -> App<State> {
     let spec = AppSpec {
         min_size: Some((970., 660.)),
@@ -525,6 +554,7 @@ fn app() -> App<State> {
     };
     let app = App::new(spec)
         .titlebar(rune::Titlebar::new(ui::TOOLBAR_HEIGHT))
+        .menu_item(MenuItem::about("About Dubplate", about).id("about"))
         .menu_item(menu(
             "Open Files or Folder…",
             "open",
@@ -574,6 +604,11 @@ fn app() -> App<State> {
                 .id("guide")
                 .menu("Help")
                 .key_equivalent("mod+/".parse::<Shortcut>().unwrap()),
+        )
+        .menu_item(
+            MenuItem::new("Licenses & Acknowledgements", licenses)
+                .id("licenses")
+                .menu("Help"),
         )
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, tx| {
