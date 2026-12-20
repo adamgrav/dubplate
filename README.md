@@ -68,8 +68,11 @@ place. Cleanup can permanently remove the retained versions. Keep a separate bac
 
 **⌘E** opens conversion. For FLAC to Opus, choose **Opus**, review the default
 160 kbps VBR at 48 kHz, choose the metadata policy and destination, then start.
-Browse while the queue runs. Compare a finished file with its source or retry
-unfinished jobs. Conversion always creates new files.
+Browse while the queue runs. **Convert** starts a fresh setup when idle.
+**Last results** rechecks the previous batch in this session. Choose **Reconvert**
+to use its original source and reviewed edits. Existing names stay protected.
+**A/B** opens a temporary comparison. Press **Esc** to return to the same album,
+selection and scroll position.
 
 See [formats and verification](docs/formats.md) for supported tags, output
 presets and limitations. Preferences, recent paths, draft metadata, staged artwork

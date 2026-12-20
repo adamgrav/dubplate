@@ -771,8 +771,18 @@ pub fn convert(
     plan: &Plan,
     task: &Task,
     cancel: &Cancel,
-    mut report: impl FnMut(Progress),
+    report: impl FnMut(Progress),
 ) -> Result<PathBuf> {
+    convert_verified(plan, task, cancel, report)?;
+    Ok(task.target.clone())
+}
+/// Record the published file identity for subsequent result checks.
+pub fn convert_verified(
+    plan: &Plan,
+    task: &Task,
+    cancel: &Cancel,
+    mut report: impl FnMut(Progress),
+) -> Result<media::Stamp> {
     cancel.check()?;
     let t = &task.item.track;
     t.stamp.check(&t.path)?;
@@ -798,7 +808,13 @@ pub fn convert(
     t.stamp.check(&t.path)?;
     cancel.check()?;
     ensure!(fs::canonicalize(&dir)? == dir, "Destination folder changed");
+    let before = media::Stamp::read(tmp.path())?;
     storage::publish(tmp.path(), &task.target)?;
     storage::sync_dir(&dir)?;
-    Ok(task.target.clone())
+    let installed = media::Stamp::read(&task.target)?;
+    ensure!(
+        storage::matches(&task.target, before),
+        "Published conversion was replaced"
+    );
+    Ok(installed)
 }

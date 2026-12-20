@@ -187,6 +187,29 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
                 .on_press(move |s: &mut State, tx: &mut Tx| s.switch_layout(mode, tx)),
         );
     }
+    if s.scope.conversion.is_some() {
+        return row()
+            .key("toolbar")
+            .w_full()
+            .h(TOOLBAR_HEIGHT)
+            .window_drag()
+            .pl(chrome_padding(insets.leading))
+            .pr(chrome_padding(insets.trailing))
+            .gap(12.)
+            .items_center()
+            .fill(p.paper)
+            .child(identity)
+            .child(
+                button("back-album", "Back to tracks", p)
+                    .help("Return to your album · Esc")
+                    .on_press(State::end_comparison),
+            )
+            .child(spacer())
+            .child(group)
+            .child(spacer())
+            .child(button("last-results", "Conversion results", p).on_press(State::last_results))
+            .child(button("convert-button", "Convert…", p).on_press(State::show_queue));
+    }
     row()
         .key("toolbar")
         .w_full()
@@ -1060,6 +1083,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::operations::Page::Library => {}
     }
     let (w, h) = cx.window_size();
+    if s.scope.conversion.is_some() {
+        return col().key("comparison").w_full().h_full().fill(p.paper)
+            .child(toolbar(s,p,insets,w)).child(line(p))
+            .child(chart::view(s,p,w,h-145.))
+            .child(line(p)).child(player::view(s,p,w)).child(line(p))
+            .child(row().w_full().h(32.).items_center().px(16.).fill(p.panel)
+               .child(label(if !s.status.is_empty(){ s.status.clone() }
+                 else {format!("Comparing conversion   ·   {} tracks in the original view   ·   Esc to return",s.library.order.len())},11.5,500.,p.muted).w_full()))
+            .on_drop_files(|s:&mut State,files,tx| {
+                s.end_comparison(tx);
+                s.dropped(files,tx);
+            });
+    }
     let right = if s.prefs.show_inspector {
         s.prefs.inspector.clamp(236., (w * 0.34).clamp(236., 440.))
     } else {

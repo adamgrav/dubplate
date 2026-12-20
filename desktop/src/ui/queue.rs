@@ -104,11 +104,20 @@ fn small(v: &str, p: Palette) -> El {
 }
 pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let q = &s.queue;
-    let preset = &s.prefs.encoding;
+    let preset = q
+        .plan
+        .as_ref()
+        .filter(|_| q.running || q.finished)
+        .map_or(&s.prefs.encoding, |plan| &plan.settings);
     let fmt = preset.format;
     let fixed = q.running || q.finished;
     let mut surface = col()
         .key("convert")
+        .on_window_focus(|s: &mut State, focused, _| {
+            if focused {
+                s.refresh_results()
+            }
+        })
         .w_full()
         .h_full()
         .fill(p.paper)
@@ -116,22 +125,45 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             s,
             p,
             insets,
-            "Convert audio",
-            "Each file is verified before it appears at the destination. You can keep browsing.",
+            if q.finished {
+                "Conversion results"
+            } else {
+                "Convert audio"
+            },
+            if fixed {
+                "Compare a verified copy with its source. The album stays open."
+            } else {
+                "New files are checked before they appear at the destination."
+            },
         ))
         .child(line(p));
     let mut controls = col().key("queue-controls").w_full().padding(21.).gap(14.);
     if !fixed {
         let mut group = row().key("queue-source").w_full().gap(5.).items_center();
-        for (k, name, mode) in [
-            ("sel", "Selected", Group::Selection),
-            ("folder", "All tracks", Group::Folder),
-            ("edits", "Edited", Group::Edits),
-        ] {
-            group = group.child(
-                pill(k, name, q.group == mode, p)
-                    .on_press(move |s: &mut State| s.queue.group = mode),
-            );
+        if let Some(item) = &q.original {
+            group = group
+                .child(label("Original", 12., 550., p.muted))
+                .child(
+                    label(item.track.title(), 13., 620., p.ink)
+                        .help(item.track.path.display().to_string())
+                        .w(158.),
+                )
+                .child(button("use-selection", "Use selection", p).on_press(State::new_conversion));
+        } else {
+            for (k, name, mode) in [
+                ("sel", "Selected", Group::Selection),
+                ("folder", "All tracks", Group::Folder),
+                ("edits", "Edited", Group::Edits),
+            ] {
+                group = group.child(
+                    pill(k, name, q.group == mode, p)
+                        .on_press(move |s: &mut State| s.queue.group = mode),
+                );
+            }
+        }
+        if q.previous() {
+            group = group
+                .child(button("last-results", "Last results", p).on_press(State::last_results));
         }
         let folder = q
             .folder
@@ -143,6 +175,23 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 .child(el().w(14.))
                 .child(small(&folder, p))
                 .child(button("destination", "Choose folder…", p).on_press(State::choose_target)),
+        );
+    }
+    if q.finished {
+        controls = controls.child(
+            row()
+                .w_full()
+                .gap(12.)
+                .items_center()
+                .child(primary("again", "New conversion", p).on_press(State::new_conversion))
+                .child(button("refresh-results", "Refresh", p).on_press(State::refresh_results))
+                .child(small(
+                    &q.plan
+                        .as_ref()
+                        .map(|plan| plan.root.display().to_string())
+                        .unwrap_or_default(),
+                    p,
+                )),
         );
     }
     controls = controls.child(
@@ -321,8 +370,18 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                             125.
                         }),
                     );
-                    if matches!(status, Status::Complete) {
-                        let path = t.target.clone();
+                    if matches!(status, Status::Stale(..)) && q.finished {
+                        r = r.child(button(&format!("reconvert-{i}"),"Reconvert…",p)
+                            .help("Review settings for another conversion from the original source")
+                            .on_press(move |s:&mut State,tx:&mut Tx|s.reconvert(i,tx)));
+                    } else if matches!(status, Status::Complete(_)) {
+                        if q.finished {
+                            r = r.child(
+                                button(&format!("reconvert-{i}"), "Reconvert…", p)
+                                    .help("Prepare another conversion of the original")
+                                    .on_press(move |s: &mut State, tx: &mut Tx| s.reconvert(i, tx)),
+                            );
+                        }
                         r = r
                             .child(
                                 button(&format!("ab-{i}"), "A/B", p)
@@ -333,11 +392,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                             )
                             .child(
                                 symbol(&format!("locate-{i}"), "Reveal in Finder", &REVEAL, p)
-                                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                                        if let Err(e) = tx.reveal_path(&path) {
-                                            s.queue.error = Some(e.to_string());
-                                        }
-                                    }),
+                                    .on_press(move |s: &mut State| s.reveal_output(i)),
                             );
                     }
                     r
@@ -386,8 +441,8 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         let mut actions = row()
             .gap(10.)
             .items_center()
-            .child(button("again", "New conversion", p).on_press(|s: &mut State| s.queue.reset()));
-        if q.completed() < q.statuses.len() {
+            .child(button("return-album", "Back to tracks", p).on_press(State::exit_review));
+        if q.retryable() {
             actions = actions.child(
                 primary("retry-queue", "Retry unfinished", p)
                     .help("Reuse the original settings and skip verified files")
@@ -402,7 +457,9 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     } else {
         inactive("start-queue", "Convert", p)
     };
-    let msg = if q.tasks().is_empty() && q.error.is_some() {
+    let msg = if q.checking() {
+        "Checking files…".to_owned()
+    } else if q.tasks().is_empty() && q.error.is_some() {
         "No files queued".to_owned()
     } else {
         q.error.clone().unwrap_or_else(|| q.summary())

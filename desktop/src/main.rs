@@ -142,7 +142,7 @@ impl State {
         self.poll_edits();
         self.transport = Default::default();
         self.exit_review(tx);
-        self.queue.auto_compare = false;
+        self.queue.cancel_validation();
         self.artwork.cancel_imports();
         self.scope.conversion = None;
         self.started = true;
@@ -205,7 +205,13 @@ impl State {
         if let Some(r) = &mut self.scope.reference {
             r.view.start(&r.track, request, &self.wake);
         }
-        if let Some(t) = self.library.track() {
+        if let Some(t) = self
+            .scope
+            .conversion
+            .as_ref()
+            .map(|c| &c.output)
+            .or_else(|| self.library.track())
+        {
             self.inspect.start(t, request, &self.wake);
         } else {
             self.inspect = Inspect::default();
@@ -215,6 +221,9 @@ impl State {
     fn refresh(&mut self) {
         self.library.prioritize(&self.wake);
         self.editor.bind(&self.library, false);
+        if self.scope.conversion.is_some() {
+            return;
+        }
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
             self.transport = Default::default();
             if self.scope.reference.is_none() {
@@ -267,6 +276,12 @@ impl State {
         self.inspect.cancel();
     }
     fn switch_layout(&mut self, layout: Layout, tx: &mut Tx) {
+        if self.scope.conversion.is_some() {
+            if layout == Layout::Spectrum {
+                return;
+            }
+            self.end_comparison(tx);
+        }
         self.poll_edits();
         self.editor.inline = None;
         self.batch.active = false;
@@ -289,6 +304,21 @@ impl State {
                 }
             }
             return true;
+        }
+        if self.scope.conversion.is_some() {
+            match &ev.key {
+                Key::Escape => {
+                    self.end_comparison(tx);
+                    return true;
+                }
+                Key::Left
+                | Key::Right
+                | Key::Text(_)
+                | Key::Command(
+                    'l' | '\\' | 'b' | 'e' | '=' | '+' | '-' | '0' | '1' | '2' | '3' | 'o',
+                ) => {}
+                _ => return true,
+            }
         }
         match ev.key {
             Key::Text(ref t) if t == " " => self.play_pause(tx),
@@ -417,7 +447,9 @@ impl State {
         changed |= self.poll_transport();
         changed |= self.poll_edits();
         changed |= self.poll_scope();
-        changed |= self.poll_art();
+        if self.scope.conversion.is_none() {
+            changed |= self.poll_art();
+        }
         changed |= self.poll_batch();
         changed |= self.poll_queue(tx);
         changed |= self.poll_ops(tx);

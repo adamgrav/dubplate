@@ -317,7 +317,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         .px(16.)
         .py(if compact { 9. } else { 15. })
         .gap(if compact { 7. } else { 10. });
-    let Some(t) = s.library.track() else {
+    let Some(t) = s.inspected_track() else {
         let msg = s
             .library
             .current()

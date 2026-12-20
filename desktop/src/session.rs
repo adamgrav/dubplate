@@ -36,6 +36,7 @@ impl State {
         }
         self.poll_edits();
         self.transport.pause();
+        self.end_comparison(tx);
         self.exit_review(tx);
         self.ops.page = Page::Help;
         tx.scroll_to_instant("help-scroll", 0., 0.);
@@ -47,6 +48,7 @@ impl State {
         }
         self.transport.pause();
         self.poll_edits();
+        self.end_comparison(tx);
         self.exit_review(tx);
         self.ops.page = Page::Drafts;
         self.refresh_drafts();

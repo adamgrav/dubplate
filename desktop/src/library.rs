@@ -281,6 +281,7 @@ pub struct Library {
     pub seconds: f64,
     pub bytes: u64,
     pub query: String,
+    pub scroll: [f32; 2],
 }
 impl Library {
     pub fn open(&mut self, paths: Vec<PathBuf>, recursive: bool, demo: bool, wake: &Waker) {

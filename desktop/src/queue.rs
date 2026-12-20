@@ -4,6 +4,10 @@ use crate::{
     operations::{Group, Page},
 };
 use dubplate_engine::convert::{self, Plan, Progress, Settings};
+use dubplate_engine::{
+    media::{self, Stamp, Track},
+    save::Item,
+};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,7 +18,8 @@ pub enum Status {
     Preview,
     Pending,
     Progress(Progress),
-    Complete,
+    Complete(Stamp),
+    Stale(Stamp, &'static str),
     Error(String),
     Cancelled,
 }
@@ -26,11 +31,22 @@ impl Status {
             Self::Progress(Progress::Encoding(f)) => format!("Encoding  {:.0}%", 100. * f),
             Self::Progress(Progress::Checking) => "Checking audio".into(),
             Self::Progress(Progress::Transferring) => "Metadata".into(),
-            Self::Complete => "Verified".into(),
+            Self::Complete(_) => "Verified".into(),
+            Self::Stale(_, reason) => (*reason).into(),
             Self::Error(e) => e.clone(),
             Self::Cancelled => "Cancelled".into(),
         }
     }
+}
+enum InspectOutput {
+    Refresh,
+    Reveal(usize),
+    Compare(usize),
+}
+enum Validation {
+    Statuses(Vec<(usize, Status)>),
+    Pair(Box<Result<(Track, Track), String>>),
+    Reveal(PathBuf),
 }
 enum Event {
     Preview(Result<Vec<convert::Task>, String>),
@@ -49,11 +65,98 @@ pub struct Queue {
     pub error: Option<String>,
     pub running: bool,
     pub finished: bool,
-    pub auto_compare: bool,
+    last: Option<(Arc<Plan>, Vec<Status>)>,
+    pub original: Option<Item>,
+    validation: Option<Job<Validation>>,
     task: Option<Job<Event>>,
     checked: Option<(Settings, Group, u64, Option<&'static str>)>,
 }
 impl Queue {
+    pub fn previous(&self) -> bool {
+        self.last.is_some()
+    }
+    pub fn checking(&self) -> bool {
+        self.validation.is_some()
+    }
+    pub fn cancel_validation(&mut self) {
+        self.validation = None;
+    }
+    fn save_results(&mut self) {
+        if self.finished
+            && let Some(plan) = self.plan.take()
+        {
+            self.last = Some((plan, std::mem::take(&mut self.statuses)));
+        }
+    }
+    pub fn retryable(&self) -> bool {
+        self.statuses
+            .iter()
+            .any(|v| matches!(v, Status::Error(_) | Status::Cancelled))
+    }
+    // A verification result describes one file identity. Recheck both
+    // endpoints on return to the window and before following either link.
+    fn validate_results(&mut self, wake: &rune::Waker, action: InspectOutput) {
+        let Some(plan) = self.plan.clone() else {
+            return;
+        };
+        let single = match action {
+            InspectOutput::Refresh => None,
+            InspectOutput::Reveal(i) | InspectOutput::Compare(i) => Some(i),
+        };
+        let entries = self
+            .statuses
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| single.is_none_or(|n| n == *i))
+            .filter_map(|(i, s)| match s {
+                Status::Complete(stamp) | Status::Stale(stamp, _) => Some((i, *stamp)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            return;
+        }
+        self.validation = Some(Job::launch(Lane::Preview, wake, move |out| {
+            let mut updates = Vec::new();
+            for (i, stamp) in entries {
+                if out.cancel.cancelled() {
+                    return;
+                }
+                let task = &plan.tasks[i];
+                let original = &task.item.track;
+                let state = match Stamp::read(&task.target) {
+                    Err(_) => Status::Stale(stamp, "Output unavailable"),
+                    Ok(file) if file != stamp => Status::Stale(stamp, "Output changed"),
+                    Ok(_) if original.stamp.check(&original.path).is_err() => {
+                        Status::Stale(stamp, "Source changed")
+                    }
+                    _ => Status::Complete(stamp),
+                };
+                if single.is_some() && matches!(state, Status::Complete(_)) {
+                    match action {
+                        InspectOutput::Compare(_) => {
+                            let result = media::read(&task.target, &out.cancel)
+                                .and_then(|b| {
+                                    stamp.check(&task.target)?;
+                                    original.stamp.check(&original.path)?;
+                                    Ok((original.clone(), b))
+                                })
+                                .map_err(|e| format!("Cannot compare these files. {e:#}"));
+                            out.send(Validation::Pair(Box::new(result)));
+                        }
+                        InspectOutput::Reveal(_) => {
+                            out.send(Validation::Reveal(task.target.clone()));
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                updates.push((i, state));
+            }
+            out.send(Validation::Statuses(updates));
+        }));
+    }
+
     pub fn tasks(&self) -> &[convert::Task] {
         self.plan.as_ref().map_or(&self.preview, |p| &p.tasks)
     }
@@ -69,6 +172,7 @@ impl Queue {
         if self.running {
             return;
         }
+        self.cancel_validation();
         self.checked = None;
         self.task = None;
         self.error = None;
@@ -92,7 +196,7 @@ impl Queue {
     pub fn completed(&self) -> usize {
         self.statuses
             .iter()
-            .filter(|v| matches!(v, Status::Complete))
+            .filter(|v| matches!(v, Status::Complete(_)))
             .count()
     }
     pub fn summary(&self) -> String {
@@ -111,11 +215,27 @@ impl Queue {
                 .iter()
                 .filter(|v| matches!(v, Status::Error(_)))
                 .count();
-            format!(
-                "{} verified   ·   {failed} failed   ·   {} cancelled",
-                self.completed(),
-                count - self.completed() - failed
-            )
+            let stale = self
+                .statuses
+                .iter()
+                .filter(|v| matches!(v, Status::Stale(..)))
+                .count();
+            let cancelled = self
+                .statuses
+                .iter()
+                .filter(|v| matches!(v, Status::Cancelled))
+                .count();
+            let mut msg = format!("{} verified", self.completed());
+            for (n, title) in [
+                (stale, "unavailable"),
+                (failed, "failed"),
+                (cancelled, "cancelled"),
+            ] {
+                if n > 0 {
+                    msg.push_str(&format!("   ·   {n} {title}"));
+                }
+            }
+            msg
         } else if self.busy() && self.folder.is_none() {
             "Previewing filenames…".into()
         } else if self.busy() {
@@ -134,11 +254,20 @@ impl State {
         if self.ops.writing {
             return;
         }
+        if self.scope.conversion.is_none() {
+            self.remember_scroll(tx);
+        }
+        self.end_comparison(tx);
         self.poll_edits();
         self.transport.pause();
         self.ops.page = Page::Convert;
-        if !self.queue.running && !self.queue.finished {
-            self.queue.reset();
+        if !self.queue.running {
+            let finished = self.queue.finished;
+            self.new_conversion(tx);
+            if finished {
+                self.queue.folder = None;
+                self.status.clear();
+            }
             self.queue.pattern = TextEdit::new(&self.prefs.encoding.template);
             self.queue.group = Group::Selection;
         }
@@ -180,7 +309,12 @@ impl State {
         self.queue.reset();
         self.queue.checked = Some(key);
         let folder = self.queue.folder.clone();
-        let items = match self.items(group) {
+        let items = match self
+            .queue
+            .original
+            .clone()
+            .map_or_else(|| self.items(group), |item| Ok(vec![item]))
+        {
             Ok(items) => items,
             Err(e) => {
                 self.queue.error = Some(e.to_string());
@@ -243,6 +377,7 @@ impl State {
         self.prefs.encoding = plan.settings.clone();
         self.queue.error = None;
         self.queue.finished = false;
+        self.queue.cancel_validation();
         self.queue.running = true;
         self.queue.task = Some(Job::launch(Lane::Conversion, &self.wake, move |out| {
             for i in pending {
@@ -251,7 +386,7 @@ impl State {
                     break;
                 }
                 let mut last = Instant::now();
-                let result = convert::convert(&plan, task, &out.cancel, |progress| {
+                let result = convert::convert_verified(&plan, task, &out.cancel, |progress| {
                     if !matches!(progress,Progress::Encoding(f) if f>0.)
                         || last.elapsed().as_millis() >= 100
                     {
@@ -260,7 +395,7 @@ impl State {
                     }
                 });
                 let status = match result {
-                    Ok(_) => Status::Complete,
+                    Ok(stamp) => Status::Complete(stamp),
                     Err(_) if out.cancel.cancelled() => Status::Cancelled,
                     Err(e) => Status::Error(format!("{e:#}")),
                 };
@@ -269,14 +404,108 @@ impl State {
             out.finish(Event::End);
         }));
     }
-    pub fn compare_output(&mut self, index: usize, tx: &mut Tx) {
-        let Some(t) = self.queue.plan.as_ref().and_then(|p| p.tasks.get(index)) else {
+    pub fn last_results(&mut self, tx: &mut Tx) {
+        if self.ops.writing {
+            return;
+        }
+        if self.queue.running {
+            self.show_queue(tx);
+            return;
+        }
+        self.end_comparison(tx);
+        self.transport.pause();
+        if !self.queue.finished {
+            let Some((plan, statuses)) = self.queue.last.take() else {
+                return;
+            };
+            self.queue.reset();
+            self.queue.statuses = statuses;
+            self.queue.plan = Some(plan);
+            self.queue.finished = true;
+        }
+        self.ops.page = Page::Convert;
+        self.queue.error = None;
+        self.refresh_results();
+        tx.blur();
+        tx.instant();
+    }
+    pub fn new_conversion(&mut self, tx: &mut Tx) {
+        if self.queue.running {
+            return;
+        }
+        self.queue.save_results();
+        self.queue.reset();
+        self.queue.original = None;
+        self.queue.group = Group::Selection;
+        tx.blur();
+        tx.instant();
+    }
+    pub fn reconvert(&mut self, index: usize, tx: &mut Tx) {
+        if !self.queue.finished {
+            return;
+        }
+        let Some(plan) = self.queue.plan.clone() else {
             return;
         };
-        let pair = (t.item.track.path.clone(), t.target.clone());
-        self.open(vec![pair.0.clone(), pair.1.clone()], false, tx);
-        self.scope.conversion = Some(pair);
-        self.queue.auto_compare = true;
+        let Some(task) = plan.tasks.get(index) else {
+            return;
+        };
+        self.new_conversion(tx);
+        self.prefs.encoding = plan.settings.clone();
+        self.queue.pattern = TextEdit::new(&plan.settings.template);
+        self.queue.original = Some(task.item.clone());
+        self.queue.folder = Some(plan.root.clone());
+    }
+    pub fn refresh_results(&mut self) {
+        if self.queue.finished && !self.queue.checking() {
+            self.queue
+                .validate_results(&self.wake, InspectOutput::Refresh);
+        }
+    }
+    pub fn compare_output(&mut self, index: usize, tx: &mut Tx) {
+        self.queue.error = None;
+        self.queue
+            .validate_results(&self.wake, InspectOutput::Compare(index));
+        tx.instant();
+    }
+    pub fn reveal_output(&mut self, index: usize) {
+        self.queue.error = None;
+        self.queue
+            .validate_results(&self.wake, InspectOutput::Reveal(index));
+    }
+    fn poll_validation(&mut self, tx: &mut Tx) -> bool {
+        if self.ops.page != Page::Convert {
+            self.queue.cancel_validation();
+            return false;
+        }
+        let originally_busy = self.queue.checking();
+        let mut changed = false;
+        for event in Job::drain(&mut self.queue.validation, 2) {
+            changed = true;
+            match event {
+                Validation::Statuses(entries) => {
+                    for (i, state) in entries {
+                        if let Some(slot) = self.queue.statuses.get_mut(i) {
+                            *slot = state;
+                        }
+                    }
+                }
+                Validation::Pair(pair) => match *pair {
+                    Ok((a, b)) => self.begin_comparison(a, b, tx),
+                    Err(message) => {
+                        self.queue.error = Some(message);
+                        self.queue.cancel_validation();
+                        self.refresh_results();
+                    }
+                },
+                Validation::Reveal(path) => {
+                    if let Err(e) = tx.reveal_path(&path) {
+                        self.queue.error = Some(e.to_string());
+                    }
+                }
+            }
+        }
+        changed || originally_busy != self.queue.checking()
     }
     pub fn poll_queue(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.check_queue();
@@ -325,18 +554,7 @@ impl State {
                 );
             }
         }
-        if self.queue.auto_compare && self.library.scan.is_none() {
-            self.queue.auto_compare = false;
-            if self.library.loaded == 2 && self.library.failed == 0 {
-                self.library.select(0, false, false);
-                self.refresh();
-                self.compare(tx);
-                self.switch_layout(crate::Layout::Spectrum, tx);
-            } else {
-                self.status = "Could not open both comparison tracks".into();
-            }
-            changed = true;
-        }
+        changed |= self.poll_validation(tx);
         changed || busy != self.queue.busy()
     }
     fn end_queue(&mut self) {

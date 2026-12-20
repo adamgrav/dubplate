@@ -315,6 +315,7 @@ impl State {
         }
         self.poll_edits();
         self.transport.pause();
+        self.end_comparison(tx);
         self.ops.page = Page::Review;
         self.ops.by_file = false;
         let dirty = self.artwork.pending() || self.library.rows.iter().any(|r| r.edited.is_some());
@@ -334,6 +335,10 @@ impl State {
             self.editor.confirm_exit = false;
             tx.cancel_quit();
         }
+        if self.ops.page == Page::Convert {
+            self.restore_scroll(tx);
+        }
+        self.queue.cancel_validation();
         self.ops.page = Page::Library;
         self.ops.draft_paths.clear();
         self.ops.reset();
@@ -569,6 +574,7 @@ impl State {
             return;
         }
         self.transport.pause();
+        self.end_comparison(tx);
         self.ops.page = Page::History;
         self.ops.reset();
         self.ops.archive = None;

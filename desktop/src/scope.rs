@@ -18,10 +18,22 @@ pub struct Reference {
     pub view: Inspect,
 }
 
+/// A converted file is a temporary second signal, never a library row.
+/// Keep the album's analysis and paused transport ready for the return trip.
+pub struct Conversion {
+    pub output: Track,
+    previous: Scope,
+    previous_request: Request,
+    resume_analysis: bool,
+    inspect: Inspect,
+    transport: crate::transport::Transport,
+    layout: crate::Layout,
+    status: String,
+}
 #[derive(Default)]
 pub struct Scope {
     pub reference: Option<Reference>,
-    pub conversion: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    pub conversion: Option<Box<Conversion>>,
     /// Absolute start and duration (seconds). None requests the entire track.
     pub range: Option<(f64, f64)>,
     pub drag: Option<(f32, f32)>,
@@ -34,10 +46,14 @@ impl Scope {
             return track.title().into();
         }
         let side = if reference { "A" } else { "B" };
-        let role = match &self.conversion {
-            Some((original, _)) if original == &track.path => "Source · ",
-            Some((_, output)) if output == &track.path => "Converted · ",
-            _ => "",
+        let role = if self.conversion.is_some() {
+            if reference {
+                "Source · "
+            } else {
+                "Converted · "
+            }
+        } else {
+            ""
         };
         if !role.is_empty() {
             format!("{side}    {role}{}    {}", track.codec, track.title())
@@ -67,14 +83,94 @@ impl Scope {
 }
 
 impl State {
+    pub fn inspected_track(&self) -> Option<&Track> {
+        self.scope
+            .conversion
+            .as_ref()
+            .map(|c| &c.output)
+            .or_else(|| self.library.track())
+    }
+    pub fn begin_comparison(&mut self, a: Track, b: Track, tx: &mut Tx) {
+        self.end_comparison(tx);
+        self.exit_review(tx);
+        self.transport.pause();
+        // A suspended decoder must never block a worker with a full
+        // progress pipe. Completed plots can be reused without re-decoding.
+        let resume_analysis =
+            self.inspect.busy() || self.scope.reference.as_ref().is_some_and(|r| r.view.busy());
+        self.inspect.cancel();
+        if let Some(r) = &mut self.scope.reference {
+            r.view.cancel();
+        }
+        let album = Box::new(Conversion {
+            previous_request: self.scope.request(&self.prefs),
+            resume_analysis,
+            output: b,
+            previous: std::mem::take(&mut self.scope),
+            inspect: std::mem::take(&mut self.inspect),
+            transport: std::mem::take(&mut self.transport),
+            layout: self.layout,
+            status: std::mem::take(&mut self.status),
+        });
+        self.scope.reference = Some(Reference {
+            track: a,
+            view: Inspect::default(),
+        });
+        self.scope.conversion = Some(album);
+        self.layout = crate::Layout::Spectrum;
+        self.analyze();
+        tx.instant();
+    }
+    pub fn end_comparison(&mut self, tx: &mut Tx) {
+        let Some(album) = self.scope.conversion.take() else {
+            return;
+        };
+        self.transport = album.transport;
+        self.scope = album.previous;
+        self.inspect = album.inspect;
+        self.layout = album.layout;
+        self.status = album.status;
+        self.refresh();
+        if album.resume_analysis || album.previous_request != self.scope.request(&self.prefs) {
+            self.analyze();
+        } else {
+            self.align();
+        }
+        self.restore_scroll(tx);
+        tx.blur();
+        tx.instant();
+    }
+    pub fn remember_scroll(&mut self, tx: &mut Tx) {
+        if self.ops.page != crate::operations::Page::Library
+            || self.layout == crate::Layout::Spectrum
+        {
+            return;
+        }
+        for (axis, name) in ["column-scroll", "viewport"].into_iter().enumerate() {
+            tx.read_scroll_offset(name, move |s: &mut State, position, _| {
+                if let Some(pos) = position {
+                    s.library.scroll[axis] = pos.offset[axis];
+                }
+            });
+        }
+    }
+    pub fn restore_scroll(&self, tx: &mut Tx) {
+        let [x, y] = self.library.scroll;
+        tx.scroll_to_instant("column-scroll", x, 0.);
+        tx.scroll_to_instant("viewport", 0., y);
+    }
     fn duration(&self) -> f64 {
-        let d = self.library.track().map_or(0., |t| t.duration);
+        let d = self.inspected_track().map_or(0., |t| t.duration);
         self.scope
             .reference
             .as_ref()
             .map_or(d, |r| r.track.duration.max(d))
     }
     pub fn compare(&mut self, tx: &mut Tx) {
+        if self.scope.conversion.is_some() {
+            self.end_comparison(tx);
+            return;
+        }
         self.transport = Default::default();
         if self.scope.reference.take().is_some() {
             self.fit_selection();
@@ -127,7 +223,7 @@ impl State {
         let mut axis = Axis::from_spectra(scale, first, a);
         // Fix axes before either decoder finishes, even for an unmeasured reference.
         if let Some(r) = &self.scope.reference
-            && let Some(t) = self.library.track()
+            && let Some(t) = self.inspected_track()
         {
             axis.length = self.scope.range.map_or_else(|| self.duration(), |v| v.1);
             axis.max_hz = t.rate.max(r.track.rate) as f64 / 2.;
@@ -222,7 +318,7 @@ impl State {
             return;
         }
         let mut panels = vec![];
-        let Some(track) = self.library.track() else {
+        let Some(track) = self.inspected_track() else {
             return;
         };
         let mut add = |track: &Track, inspect: &Inspect, reference: bool| {

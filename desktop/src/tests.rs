@@ -445,6 +445,10 @@ fn encode_and_compare_from_queue() {
     assert!(temp.path().join("01.opus").is_file());
     rt.click("convert-button");
     rt.frame(DT);
+    assert!(!rt.state.queue.finished);
+    assert!(rt.find("destination").is_some());
+    rt.click("last-results");
+    wait(&mut rt, |s| !s.queue.checking() && s.queue.finished);
     rt.click("ab-0");
     rt.frame(DT);
     wait(&mut rt, |s| {
@@ -454,7 +458,9 @@ fn encode_and_compare_from_queue() {
         rt.state.scope.reference.as_ref().unwrap().track.codec,
         "FLAC"
     );
-    assert_eq!(rt.state.library.track().unwrap().codec, "Opus");
+    assert_eq!(rt.state.inspected_track().unwrap().codec, "Opus");
+    assert_eq!(rt.state.library.track().unwrap().codec, "FLAC");
+    assert_eq!(rt.state.library.rows.len(), 5);
     assert!(
         rt.state
             .scope
@@ -464,9 +470,35 @@ fn encode_and_compare_from_queue() {
     assert!(
         rt.state
             .scope
-            .caption(rt.state.library.track().unwrap(), false)
+            .caption(rt.state.inspected_track().unwrap(), false)
             .contains("Converted · Opus")
     );
+    rt.click("split");
+    rt.frame(DT);
+    assert!(rt.state.scope.reference.is_none() && rt.state.scope.conversion.is_none());
+    assert_eq!(rt.state.library.chosen(), [0]);
+    assert!(rt.find("track-4").is_some());
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.click("last-results");
+    wait(&mut rt, |s| s.queue.finished && !s.queue.checking());
+    let output = temp.path().join("01.opus");
+    std::fs::write(&output, b"replaced externally").unwrap();
+    rt.click("ab-0");
+    wait(&mut rt, |s| !s.queue.checking());
+    assert!(rt.state.scope.conversion.is_none());
+    assert_eq!(rt.state.queue.statuses[0].label(), "Output changed");
+    std::fs::remove_file(output).unwrap();
+    rt.click("refresh-results");
+    wait(&mut rt, |s| !s.queue.checking());
+    assert_eq!(rt.state.queue.statuses[0].label(), "Output unavailable");
+    assert_eq!(rt.state.queue.completed(), 0);
+    assert!(rt.find("ab-0").is_none() && rt.find("locate-0").is_none());
+    rt.click("reconvert-0");
+    wait(&mut rt, |s| !s.queue.busy());
+    let t = &rt.state.queue.plan.as_ref().unwrap().tasks[0];
+    assert_eq!(t.item.track.path, library::samples().join("01.flac"));
+    assert!(t.target.ends_with("01.opus"));
 }
 
 #[test]
@@ -1819,4 +1851,62 @@ fn panes_move_as_one_and_covers_stay_in_their_panes_on_every_frame() {
             }
         }
     }
+}
+
+#[test]
+fn comparing_preserves_filtered_album_scroll_selection_and_drafts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    for n in 0..30 {
+        std::fs::write(root.join(format!("Track {n:02}.wav")), silent_wav())?;
+    }
+    std::fs::copy(
+        library::samples().join("01.flac"),
+        root.join("Track 99.flac"),
+    )?;
+    std::fs::write(root.join("other.wav"), silent_wav())?;
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![root.clone()], Some((490., 260.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 32 && s.library.scan.is_none()
+    });
+    rt.click("search");
+    rt.key(KeyEvent::from(Key::Text("Track".into())));
+    rt.frame(DT);
+    rt.click("sort-Time");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::End));
+    wait(&mut rt, |s| !s.inspect.busy());
+    assert_eq!(rt.state.library.track().unwrap().codec, "FLAC");
+    rt.state.set_field("ARTIST", vec!["Unwritten".into()]);
+    rt.state.seek(7.);
+    rt.frame(DT);
+    let pos = rt.scroll_offset_f64("viewport").unwrap().1;
+    assert!(pos > 100.);
+    let chosen = rt.state.library.chosen();
+    let sort = rt.state.library.sort;
+    let original = rt.state.library.track().unwrap().clone();
+    let output =
+        dubplate_engine::media::read(&library::samples().join("02.flac"), &Default::default())?;
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.update(move |s, tx| s.begin_comparison(original, output, tx));
+    rt.frame(DT);
+    assert!(rt.find("back-album").is_some());
+    rt.key(KeyEvent::from(Key::Down));
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.state.scope.conversion.is_none());
+    assert_eq!(rt.state.library.roots, [root]);
+    assert_eq!(rt.state.library.query, "Track");
+    assert_eq!(rt.state.library.order.len(), 31);
+    assert_eq!(rt.state.library.sort, sort);
+    assert_eq!(rt.state.library.chosen(), chosen);
+    assert_eq!(rt.state.editor.history.pending().len(), 1);
+    assert_eq!(rt.state.library.track().unwrap().get("ARTIST"), "Unwritten");
+    assert_eq!(rt.state.transport.position, 7.);
+    assert_eq!(rt.scroll_offset_f64("viewport").unwrap().1, pos);
+    Ok(())
 }

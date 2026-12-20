@@ -43,7 +43,7 @@ impl State {
         {
             return Some((&r.track, &r.view));
         }
-        self.library.track().map(|t| (t, &self.inspect))
+        self.inspected_track().map(|t| (t, &self.inspect))
     }
     pub fn match_gain(&self) -> Option<f32> {
         let a = self
