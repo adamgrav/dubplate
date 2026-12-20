@@ -105,8 +105,8 @@ pub fn local(_path: &Path, apfs: bool) -> Result<()> {
     Ok(())
 }
 pub fn direct(t: &Track) -> Result<()> {
-    t.stamp.check(&t.path)?;
-    let meta = stdfs::symlink_metadata(&t.path)?;
+    // Check permissions and flags on the same metadata as the stamp.
+    let meta = t.stamp.checked_metadata(&t.path)?;
     ensure!(
         meta.nlink() == 1,
         "Multiple filenames share this file. Export a copy to keep those links intact."

@@ -700,6 +700,34 @@ pub(crate) fn silent_wav() -> Vec<u8> {
 }
 
 #[test]
+fn large_scan_keeps_metadata_and_failures_on_their_discovered_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = silent_wav();
+    for i in (0..145).rev() {
+        let data = if i == 102 {
+            &b"broken"[..]
+        } else {
+            wav.as_slice()
+        };
+        std::fs::write(dir.path().join(format!("Track {i}.wav")), data).unwrap();
+    }
+    let mut rt = app().headless_runtime((1120., 720.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![dir.path().to_path_buf()], Some((490., 260.)));
+    wait(&mut rt, |s| s.library.scan.is_none() && !s.inspect.busy());
+    let lib = &rt.state.library;
+    assert_eq!((lib.rows.len(), lib.loaded, lib.failed), (145, 145, 1));
+    for (i, row) in lib.rows.iter().enumerate() {
+        assert_eq!(row.name(), format!("Track {i}.wav"));
+        if i == 102 {
+            assert!(row.error.is_some());
+        } else {
+            assert_eq!(row.track.as_ref().unwrap().path, row.path);
+        }
+    }
+}
+
+#[test]
 #[ignore = "opt-in release measurement with 10,000 synthetic local files"]
 fn measure_library() {
     let dir = tempfile::tempdir().unwrap();

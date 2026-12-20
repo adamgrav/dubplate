@@ -133,24 +133,32 @@ pub struct Stamp {
     pub changed: (i64, i64),
 }
 impl Stamp {
-    pub fn read(path: &Path) -> Result<Self> {
+    fn inspect(path: &Path) -> Result<(Self, fs::Metadata)> {
         let meta = fs::symlink_metadata(path)
             .with_context(|| format!("Cannot inspect {}", path.display()))?;
         ensure!(meta.is_file(), "Expected a regular file, links are skipped");
-        Ok(Self {
+        let stamp = Self {
             device: meta.dev(),
             inode: meta.ino(),
             size: meta.len(),
             modified: (meta.mtime(), meta.mtime_nsec()),
             changed: (meta.ctime(), meta.ctime_nsec()),
-        })
+        };
+        Ok((stamp, meta))
     }
-    pub fn check(&self, path: &Path) -> Result<()> {
+    pub fn read(path: &Path) -> Result<Self> {
+        Self::inspect(path).map(|(stamp, _)| stamp)
+    }
+    pub(crate) fn checked_metadata(&self, path: &Path) -> Result<fs::Metadata> {
+        let (current, meta) = Self::inspect(path)?;
         ensure!(
-            *self == Self::read(path)?,
+            *self == current,
             "The file changed on disk. Reload before continuing."
         );
-        Ok(())
+        Ok(meta)
+    }
+    pub fn check(&self, path: &Path) -> Result<()> {
+        self.checked_metadata(path).map(drop)
     }
 }
 

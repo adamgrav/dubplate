@@ -237,13 +237,29 @@ fn scan(paths: Vec<PathBuf>, recursive: bool, out: Output<Found>) {
     if !batch.is_empty() {
         out.send(Found::Paths(batch));
     }
+    // Discovery fixes the row indices before readers run. Keep small
+    // albums sequential and cap even very large scans at two readers.
+    if files.len() >= 128 {
+        let mid = files.len().div_ceil(2);
+        let tail = files.split_off(mid);
+        std::thread::scope(|scope| {
+            scope.spawn(|| read_range(tail, mid, &out));
+            read_range(files, 0, &out);
+        });
+    } else {
+        read_range(files, 0, &out);
+    }
+}
+
+fn read_range(files: Vec<PathBuf>, offset: usize, out: &Output<Found>) {
+    let mut last = Instant::now();
     let mut tracks = vec![];
     for (i, path) in files.into_iter().enumerate() {
         if out.cancel.cancelled() {
             return;
         }
         let result = read_one(&path, &out.cancel);
-        tracks.push((i, result));
+        tracks.push((offset + i, result));
         if i == 0 || tracks.len() == 64 || last.elapsed().as_millis() > 60 {
             if !out.send(Found::Tracks(std::mem::take(&mut tracks))) {
                 return;
