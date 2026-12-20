@@ -194,6 +194,55 @@ impl Accumulator {
     fn column(&self, frame: usize) -> usize {
         (frame as u128 * COLUMNS as u128 / self.expected as u128).min(COLUMNS as u128 - 1) as usize
     }
+    // The waveform needs a maximum for each time column. Split at its
+    // exact frame boundary once, instead of dividing at every PCM frame.
+    fn measure(&mut self, mut samples: &[f32]) {
+        while !samples.is_empty() {
+            let col = self.column(self.count);
+            let mut frames = samples.len() / self.channels;
+            if col + 1 < COLUMNS {
+                let next =
+                    ((col + 1) as u128 * self.expected as u128).div_ceil(COLUMNS as u128) as usize;
+                frames = frames.min(next - self.count);
+            }
+            let (block, tail) = samples.split_at(frames * self.channels);
+            let mut peak = 0f32;
+            let mut hits = 0u64;
+            let mut silent = 0u64;
+            let mut sample = |v: f32| {
+                let v = v.abs();
+                hits += u64::from(v >= 32767. / 32768.);
+                v
+            };
+            let mut frame = |max: f32| {
+                silent += u64::from(max < 0.00003162278); // -90 dBFS
+                peak = peak.max(max);
+            };
+            match self.channels {
+                1 => {
+                    for &v in block {
+                        frame(sample(v));
+                    }
+                }
+                2 => {
+                    for &[l, r] in block.as_chunks::<2>().0 {
+                        frame(sample(l).max(sample(r)));
+                    }
+                }
+                count => {
+                    for chunk in block.chunks_exact(count) {
+                        frame(chunk.iter().copied().map(&mut sample).fold(0., f32::max));
+                    }
+                }
+            }
+            self.hits += hits;
+            self.silent += silent;
+            self.wave[col] = self.wave[col].max(peak);
+            self.peak = self.peak.max(peak);
+            self.count += frames;
+            samples = tail;
+        }
+    }
     fn feed(&mut self, mut samples: &[f32]) -> Result<()> {
         ensure!(
             samples.len().is_multiple_of(self.channels),
@@ -212,19 +261,7 @@ impl Accumulator {
             let take = frames * self.channels;
             let pos = self.filled * self.channels;
             self.buffer[pos..pos + take].copy_from_slice(&samples[..take]);
-            for frame in samples[..take].chunks_exact(self.channels) {
-                let mut max = 0f32;
-                for sample in frame {
-                    let v = sample.abs();
-                    max = max.max(v);
-                    self.hits += u64::from(v >= 32767. / 32768.);
-                }
-                self.silent += u64::from(max < 0.00003162278); // -90 dBFS
-                self.peak = self.peak.max(max);
-                let col = self.column(self.count);
-                self.wave[col] = self.wave[col].max(max);
-                self.count += 1;
-            }
+            self.measure(&samples[..take]);
             samples = &samples[take..];
             self.filled += frames;
             if self.filled == n {
@@ -265,7 +302,7 @@ impl Accumulator {
                     Ok(meter)
                 })
             });
-            let mut buffer = vec![0; frame * 4096];
+            let mut buffer = vec![0; frame * 8192];
             let mut floats = Vec::with_capacity(buffer.len() / 4);
             let mut have = 0;
             loop {
@@ -335,28 +372,38 @@ impl Accumulator {
         } else {
             1
         };
+        let high_start = (16000 * n).div_ceil(self.rate as usize);
         for ch in 0..channels {
-            for (i, p) in self.data.iter_mut().enumerate() {
-                let j = i * self.channels;
-                let v = match self.request.channel {
-                    Channel::Max => self.buffer[j + ch],
-                    Channel::Left => self.buffer[j],
-                    Channel::Right => self.buffer[j + 1],
-                    Channel::Mid => (self.buffer[j] + self.buffer[j + 1]) * 0.5,
-                    Channel::Side => (self.buffer[j] - self.buffer[j + 1]) * 0.5,
-                };
-                *p = Complex32::new(v * self.window[i], 0.);
+            let input = self.data.iter_mut().zip(&self.window);
+            match self.request.channel {
+                Channel::Mid | Channel::Side => {
+                    let mid = self.request.channel == Channel::Mid;
+                    for ((p, &w), frame) in input.zip(self.buffer.chunks_exact(self.channels)) {
+                        let value = if mid {
+                            frame[0] + frame[1]
+                        } else {
+                            frame[0] - frame[1]
+                        };
+                        *p = Complex32::new(value * 0.5 * w, 0.);
+                    }
+                }
+                channel => {
+                    let lane = if channel == Channel::Right { 1 } else { ch };
+                    let samples = self.buffer[lane..].iter().step_by(self.channels);
+                    for ((p, &w), &v) in input.zip(samples) {
+                        *p = Complex32::new(v * w, 0.);
+                    }
+                }
             }
             self.fft
                 .process_with_scratch(&mut self.data, &mut self.scratch);
-            let col = &mut self.powers;
-            for (i, v) in self.data[..rows].iter().enumerate() {
+            for (i, (v, max)) in self.data[..rows].iter().zip(&mut self.powers).enumerate() {
                 let power = v.norm_sqr();
                 self.total += power as f64;
-                if i * self.rate as usize >= 16000 * n {
+                if i >= high_start {
                     self.high += power as f64
                 }
-                col[i] = col[i].max(if i == 0 { power * 0.25 } else { power });
+                *max = max.max(if i == 0 { power * 0.25 } else { power });
             }
         }
     }
@@ -509,6 +556,57 @@ mod tests {
             .map(|i| (TAU * freq * i as f32 / rate as f32).sin() * amplitude)
             .collect()
     }
+    #[test]
+    fn waveform_agrees_with_per_frame_measurement_across_column_boundaries() {
+        let rate = 48000;
+        for channels in [1, 2, 3, 6, 16] {
+            for frames in [1, 23, 1599, 1600, 1601, 48000, 96011] {
+                let seconds = frames as f64 / rate as f64;
+                let mut a = Accumulator::new(
+                    rate,
+                    channels,
+                    seconds,
+                    Request {
+                        fft: 512,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                // Include short columns, fractional boundaries, exact clipping
+                // and silence thresholds, and samples beyond the expected end.
+                let samples: Vec<_> = (0..(frames + 17) * channels)
+                    .map(|i| match (i / channels) % 13 {
+                        0 => 0.,
+                        1 => 0.00003162278,
+                        2 => -0.00003,
+                        3 => 32767. / 32768.,
+                        4 => -1.25,
+                        _ => ((i * 37) % 199) as f32 / 100. - 1.,
+                    })
+                    .collect();
+                let mut wave = vec![0f32; COLUMNS];
+                let (mut hits, mut silent) = (0, 0);
+                for (i, frame) in samples.chunks_exact(channels).enumerate() {
+                    let col = (i * COLUMNS / frames).min(COLUMNS - 1);
+                    let mut peak = 0f32;
+                    for &value in frame {
+                        peak = peak.max(value.abs());
+                        hits += u64::from(value.abs() >= 32767. / 32768.);
+                    }
+                    wave[col] = wave[col].max(peak);
+                    silent += u64::from(peak < 0.00003162278);
+                }
+                for chunk in samples.chunks(97 * channels) {
+                    a.measure(chunk);
+                }
+                assert_eq!(a.count, frames + 17);
+                assert_eq!(a.wave, wave);
+                assert_eq!(a.peak, wave.into_iter().fold(0., f32::max));
+                assert_eq!((a.hits, a.silent), (hits, silent));
+            }
+        }
+    }
+
     #[test]
     fn overlapped_meter_matches_serial_analysis_and_drains_on_error() {
         let rate = 48000;
