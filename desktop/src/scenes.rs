@@ -1,4 +1,5 @@
-//! Deterministic, read-only states for Rune's capture tools. Scene setup
+//! Deterministic states for Rune's capture tools. The conversion scene
+//! uses a temporary folder, all other scenes are read-only. Setup
 //! waits for the real workers so captures never depend on machine speed.
 use crate::{State, TextEdit, batch, editor, library, operations::Page, scope};
 use dubplate_engine::{edit::History, media, template::Template, tools::Cancel};
@@ -8,6 +9,8 @@ type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
     ("album", album),
     ("compare", compare),
+    ("difference", difference),
+    ("bandwidth", bandwidth),
     ("table", table),
     ("artwork", artwork),
     ("fields", fields),
@@ -82,6 +85,55 @@ fn compare(s: &mut State) {
     });
     s.library.select(1, false, false);
     settle(s);
+}
+
+fn difference(s: &mut State) {
+    compare(s);
+    s.start_difference();
+    settle(s);
+    assert!(s.scope.visible_difference().unwrap().view.plot.is_some());
+}
+
+fn bandwidth(s: &mut State) {
+    use dubplate_engine::{
+        convert::{self, Format, Plan, Settings},
+        edit::Patch,
+        save::Item,
+    };
+    album(s);
+    let temp = tempfile::tempdir().unwrap();
+    let token = Cancel::default();
+    let encode = |track: &media::Track, format: Format, rate: u32| {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.rate = rate;
+        settings.template = "{filename}".into();
+        let item = Item {
+            track: track.clone(),
+            patch: Patch::default(),
+        };
+        let plan = Plan::build(vec![item], temp.path(), settings, &token).unwrap();
+        let output = convert::convert(&plan, &plan.tasks[0], &token, |_| {}).unwrap();
+        media::read(&output, &token).unwrap()
+    };
+    let a = encode(s.library.track().unwrap(), Format::Flac, 44100);
+    let b = encode(&a, Format::Opus, 48000);
+    s.begin_comparison(a, b, &mut rune::Tx::default());
+    settle(s);
+    let a = s
+        .scope
+        .reference
+        .as_ref()
+        .unwrap()
+        .view
+        .plot
+        .as_ref()
+        .unwrap();
+    let b = s.inspect.plot.as_ref().unwrap();
+    assert_eq!(a.axis, b.axis);
+    assert_eq!(a.axis.max_hz, 24000.);
+    assert!(a.spectrum.level(1., 23000.).is_none());
+    assert!(b.spectrum.level(1., 23000.).is_some());
 }
 
 fn fields(s: &mut State) {

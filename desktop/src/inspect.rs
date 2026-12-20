@@ -74,6 +74,12 @@ pub struct Inspect {
     target: Option<Axis>,
 }
 impl Inspect {
+    pub fn measured(spectrum: Spectrum) -> Self {
+        Self {
+            latest: Some(Arc::new(spectrum)),
+            ..Self::default()
+        }
+    }
     pub fn overview(&self) -> Option<&Plot> {
         self.plot
             .as_ref()

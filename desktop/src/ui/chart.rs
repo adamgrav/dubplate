@@ -1,7 +1,10 @@
 use super::*;
 use crate::{State, inspect::Inspect};
 use dubplate_engine::{
-    analysis::{Channel, FFT_SIZES},
+    analysis::{
+        Channel, FFT_SIZES, Spectrum,
+        difference::{Alignment, Measures},
+    },
     media::Track,
 };
 
@@ -77,6 +80,107 @@ fn metric(title: &str, v: String, p: Palette) -> El {
         .child(label(v, 13., 620., p.ink))
 }
 
+fn number(n: f64) -> String {
+    if n.abs() < 0.05 {
+        "0.0".into()
+    } else if n.is_finite() {
+        format!("{n:.1}")
+    } else {
+        "−∞".into()
+    }
+}
+fn paired_metrics(a: &Spectrum, b: &Spectrum, width: f32, p: Palette) -> El {
+    let pair = |x: Option<f64>, y: Option<f64>| {
+        let v = |n: Option<f64>| n.map(number).unwrap_or_else(|| "—".into());
+        format!("{}  →  {}", v(x), v(y))
+    };
+    let mut bar = row().key("paired-metrics").gap(10.).w_full().items_center();
+    if a.request.length.is_none() {
+        bar = bar
+            .child(
+                metric("Loudness · LUFS", pair(a.lufs, b.lufs), p)
+                    .help("Integrated loudness, A → B, before playback adjustments"),
+            )
+            .child(
+                metric("True peak · dBTP", pair(a.true_peak_db, b.true_peak_db), p)
+                    .help("Estimated true peak, A → B"),
+            );
+    }
+    if width > 750. || a.request.length.is_some() {
+        bar = bar.child(
+            metric(
+                "Peak · dBFS",
+                pair(Some(a.peak_db() as f64), Some(b.peak_db() as f64)),
+                p,
+            )
+            .help("Sample peak, A → B"),
+        );
+    }
+    if width > 625. || a.request.length.is_some() {
+        bar = bar.child(
+            metric("Full scale", format!("{}  →  {}", a.hits, b.hits), p)
+                .help("Samples reaching 16-bit full scale, A → B"),
+        );
+    }
+    bar.child(
+        metric("Above 16 kHz · dB", pair(a.high_db, b.high_db), p)
+            .help("Share of the selected signal’s energy above 16 kHz, A → B"),
+    )
+}
+
+fn difference_metrics(m: Measures, width: f32, p: Palette) -> El {
+    let db = |v: Option<f64>| {
+        v.map(|d| format!("{} dB", number(d)))
+            .unwrap_or_else(|| "—".into())
+    };
+    let timing = match m.alignment {
+        Alignment::Matched(0) => "0 ms".into(),
+        Alignment::Matched(_) => format!("{:+.2} ms", m.delay_ms()),
+        Alignment::Uncertain => "Uncertain".into(),
+    };
+    let mut bar = row().key("difference-metrics").w_full().gap(10.)
+        .child(metric("Difference vs A", db(m.relative_db),p)
+            .help("RMS of B − A relative to A. More negative values mean a smaller difference. Undefined if A is silent."))
+        .child(metric("Level change", db(m.level_db),p)
+            .help("RMS of B relative to A over the overlap, with original gain."))
+        .child(metric("Delay in B", timing,p).help(match m.alignment {
+            Alignment::Uncertain => "No reliable delay found within 250 ms. Using the original timestamps.".to_owned(),
+            Alignment::Matched(d) => format!("{d:+} samples at {} Hz. Positive means B arrived later.", m.rate),
+        }));
+    if width > 655. {
+        bar = bar.child(
+            metric("Residual · dBFS", number(m.residual_dbfs), p)
+                .help("RMS level after subtracting the decoded samples of A from B."),
+        );
+    }
+    if width > 805. {
+        bar = bar.child(metric("Correlation", m.correlation.map(|d| format!("{d:.4}")).unwrap_or_else(|| "—".into()),p)
+            .help("Similarity after timing correction. +1 includes pure gain changes and −1 means opposite polarity."));
+    }
+    bar = bar.child(
+        metric("Overlap", format!("{:.2} s", m.duration()), p).help(format!(
+            "{} sample frames compared at {} Hz on A’s timeline",
+            m.frames, m.rate
+        )),
+    );
+    let uncertain = m.alignment == Alignment::Uncertain;
+    let message = if m.identical {
+        "Decoded samples match exactly over the measured overlap."
+    } else if uncertain {
+        "Uncertain alignment. Comparing at the original timestamps."
+    } else if m.correlation.is_some_and(|r| r.abs() < 0.7) {
+        "Weak similarity across this range. Check that the tracks line up."
+    } else if width < 670. {
+        "Brighter colors mean larger differences at the original levels."
+    } else {
+        "Brighter colors mean larger differences at the original levels. Audibility depends on the sound."
+    };
+    col().key("difference-summary").w_full().gap(7.)
+        .child(bar)
+        .child(label(message,11.5,500., if uncertain && !m.identical {p.accent_text} else {p.muted})
+            .w_full().help("Only the overlapping decoded audio is compared, at 32-bit float precision. Resampling and small time or level changes can affect the result."))
+}
+
 fn panel(
     s: &State,
     t: &Track,
@@ -85,8 +189,26 @@ fn panel(
     width: f32,
     compact: bool,
 ) -> El {
-    let key = if reference { "graph-a" } else { "graph" };
-    let name = if s.scope.reference.is_some() {
+    let difference = s.scope.visible_difference();
+    let key = if difference.is_some() {
+        "graph-difference"
+    } else if reference {
+        "graph-a"
+    } else {
+        "graph"
+    };
+    let name = if difference.is_some() {
+        if width > 620.
+            && let Some(m) = difference.and_then(|d| d.measures)
+        {
+            format!(
+                "Difference    ·    B − A    ·    {} kHz",
+                f64::from(m.rate) / 1000.
+            )
+        } else {
+            "Difference    ·    B − A".to_owned()
+        }
+    } else if s.scope.reference.is_some() {
         s.scope.caption(t, reference)
     } else {
         "Spectrogram".into()
@@ -105,7 +227,7 @@ fn panel(
     if let Some(msg) = &inspect.error {
         return panel
             .center()
-            .child(label(msg, 12., 500., lighter).w_full())
+            .child(label(msg, 12., 500., lighter).w_full().wrap())
             .child(
                 button(
                     if reference { "retry-a" } else { "retry" },
@@ -116,8 +238,14 @@ fn panel(
             );
     }
     let Some(plot) = inspect.plot.as_ref() else {
+        let action = match difference {
+            Some(d) if d.measures.is_some() => "Drawing spectrum…".into(),
+            Some(d) if d.progress > 0. => format!("Comparing {:.0}%", d.progress * 100.),
+            Some(_) => "Checking alignment…".into(),
+            None => "Reading audio…".into(),
+        };
         return panel.center().child(label(
-            format!("{name}    /    Reading audio…"),
+            format!("{name}    /    {action}"),
             13.,
             480.,
             lighter,
@@ -189,7 +317,7 @@ fn panel(
             }
         })
         .on_drag(State::chart_drag);
-    let at = (s.transport.position - spectrum.request.start) / axis.length;
+    let at = (s.transport.position - s.chart_offset() - spectrum.request.start) / axis.length;
     if s.transport.position > 0. && (0.0..1.0).contains(&at) {
         graph = graph.child(
             el().absolute_frac(at as f32, 0.)
@@ -205,6 +333,22 @@ fn panel(
                 .border(1., Color::WHITE.alpha(0.62)),
         );
     }
+    let limit = spectrum.max_freq() / 1000.;
+    let rate = spectrum.rate as f64 / 1000.;
+    let hatched = axis.max_hz > spectrum.max_freq();
+    let opus = t.codec == "Opus" && difference.is_none() && axis.max_hz > 20_000.;
+    let hint = if difference.is_some() {
+        "Brighter colors mean a larger difference between decoded samples. Hatching marks time outside the overlap.".into()
+    } else if hatched {
+        format!(
+            "At {rate} kHz, the highest representable frequency is {limit} kHz. Hatching marks the area beyond that limit on the shared scale."
+        )
+    } else if opus {
+        "Fullband Opus encodes up to 20 kHz. A dark band above it is normal, even at high bitrates."
+            .into()
+    } else {
+        "Hatching marks unmeasured areas. Dark colors indicate little energy on this scale.".into()
+    };
     let readout = if let Some((x, y)) = s.scope.pointer {
         let at = spectrum.request.start + axis.length * x as f64;
         let hz = axis.freq(1. - y as f64);
@@ -217,7 +361,17 @@ fn panel(
                     format!("{d:.1} dBFS")
                 }
             })
-            .unwrap_or_else(|| "Unmeasured".into());
+            .unwrap_or_else(|| {
+                if hz >= spectrum.max_freq() {
+                    format!("{limit} kHz limit")
+                } else if difference.is_some() {
+                    "Outside overlap".into()
+                } else if spectrum.complete {
+                    "Outside track".into()
+                } else {
+                    "Unmeasured".into()
+                }
+            });
         graph = graph.child(
             el().key(format!("{key}-time"))
                 .absolute_frac(x, 0.)
@@ -238,8 +392,17 @@ fn panel(
             "Scanning   {:.0}%",
             100. * spectrum.measured / spectrum.length
         )
+    } else if hatched {
+        format!("Hatched above {limit} kHz")
+    } else if opus {
+        "Opus limit · 20 kHz".into()
     } else if spectrum.short {
         "Duration mismatch".into()
+    } else if spectrum.measured + 0.01 < axis.length && difference.is_none() {
+        format!(
+            "Ends at {}",
+            library::time(spectrum.request.start + spectrum.measured)
+        )
     } else {
         format!(
             "{}   /   {}",
@@ -251,10 +414,11 @@ fn panel(
             }
         )
     };
-    let mut legend = row()
-        .gap(6.)
-        .items_center()
-        .child(label(readout, 11., 480., lighter));
+    let mut legend = row().gap(6.).items_center().child(
+        label(readout, 11., 480., lighter)
+            .key(format!("{key}-readout"))
+            .help(hint),
+    );
     if s.scope.pointer.is_none() || width >= 660. {
         let stops = std::array::from_fn::<_, 10, _>(|i| {
             let at = i as f32 / 9.;
@@ -283,7 +447,13 @@ fn panel(
                 .items_center()
                 .child(
                     label(name, 12., 560., Color::WHITE)
-                        .help(t.path.display().to_string())
+                        .help(
+                            if let (Some(_), Some(a)) = (difference, &s.scope.reference) {
+                                format!("{} minus {}", t.path.display(), a.track.path.display())
+                            } else {
+                                t.path.display().to_string()
+                            },
+                        )
                         .w(0.)
                         .min_w(0.)
                         .grow(1.),
@@ -328,10 +498,26 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
             .child(text(msg).w_full().wrap().color(p.muted));
     };
     let linked = s.scope.reference.is_some();
+    let difference = s.scope.visible_difference();
     let mut title = row().key("graph-tools").w_full().items_center().gap(4.);
-    if width > 590. || s.scope.range.is_none() {
+    let show_title = if linked {
+        width > 655. || (width > 540. && s.scope.range.is_none())
+    } else {
+        width > 590. || s.scope.range.is_none()
+    };
+    if show_title {
+        let details = if let Some(r) = &s.scope.reference {
+            if s.scope.conversion.is_some() {
+                format!("{}  →  {}", r.track.format(), t.format())
+            } else {
+                format!("A  {}    /    B  {}", r.track.title(), t.title())
+            }
+        } else {
+            t.format()
+        };
         title = title.child(
             col()
+                .key("scope-name")
                 .w(0.)
                 .min_w(0.)
                 .grow(1.)
@@ -341,28 +527,59 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
                         .w_full()
                         .help(t.title()),
                 )
-                .child(label(t.format(), 11.5, 480., p.muted).w_full()),
+                .child(label(&details, 11.5, 480., p.muted).w_full().help(details)),
         );
     }
     if s.scope.range.is_some() {
-        title = title
-            .child(symbol("pan-left", "Earlier  ⇧←", &LEFT, p).on_press(|s: &mut State| s.pan(-1.)))
-            .child(
-                button("reset", "Fit", p)
-                    .help("Fit full track · ⌘0")
-                    .on_press(State::reset_scope),
-            )
-            .child(symbol("pan-right", "Later  ⇧→", &RIGHT, p).on_press(|s: &mut State| s.pan(1.)));
+        let pan = !linked || width > 550.;
+        if pan {
+            title = title.child(
+                symbol("pan-left", "Earlier  ⇧←", &LEFT, p).on_press(|s: &mut State| s.pan(-1.)),
+            );
+        }
+        title = title.child(
+            button("reset", "Fit", p)
+                .help("Fit full track · ⌘0")
+                .on_press(State::reset_scope),
+        );
+        if pan {
+            title = title.child(
+                symbol("pan-right", "Later  ⇧→", &RIGHT, p).on_press(|s: &mut State| s.pan(1.)),
+            );
+        }
     } else if width > 640. {
         title = title.child(
             symbol("zoom-in", "Zoom in · ⌘+  or drag over the plot", &ZOOM, p)
                 .on_press(|s: &mut State| s.zoom(0.5)),
         );
     }
+    if linked {
+        title = title.child(
+            button(
+                "difference",
+                if difference.is_some() {
+                    "Show A/B"
+                } else {
+                    "Difference"
+                },
+                p,
+            )
+            .help(if difference.is_some() {
+                "Return to the two original spectrograms"
+            } else {
+                "Align the tracks and show the difference between decoded samples"
+            })
+            .on_press(State::toggle_difference),
+        );
+    }
     title = title
         .child(
             button("compare", if linked { "Exit A/B" } else { "A/B" }, p)
-                .help("Pin a reference and compare tracks · ⌘B")
+                .help(if linked {
+                    "End comparison · ⌘B"
+                } else {
+                    "Pin a reference and compare tracks · ⌘B"
+                })
                 .on_press(State::compare),
         )
         .child(
@@ -377,6 +594,15 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         )
         .child(symbol("png", "Export spectrogram · ⇧⌘E", &EXPORT, p).on_press(State::export_plot));
     surface = surface.child(title);
+    if let Some(d) = difference {
+        surface = surface.child(panel(s, t, &d.view, false, width, height < 345.));
+        if let Some(m) = d.measures
+            && d.view.error.is_none()
+        {
+            surface = surface.child(difference_metrics(m, width, p));
+        }
+        return surface;
+    }
     let small = linked && height < 615. || height < 315.;
     if let Some(r) = &s.scope.reference {
         surface = surface.child(panel(s, &r.track, &r.view, true, width, small));
@@ -396,7 +622,14 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         })
         .unwrap_or_else(|| "—".into())
     };
-    if compact && linked {
+    if let Some(r) = &s.scope.reference {
+        if !compact
+            && let Some(a) = &r.view.plot
+            && a.spectrum.complete
+            && spectrum.complete
+        {
+            surface = surface.child(paired_metrics(&a.spectrum, spectrum, width, p));
+        }
         return surface;
     }
     let mut metrics = row()

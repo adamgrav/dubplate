@@ -26,12 +26,15 @@ is for local testing and has no Developer ID signature or notarization.
 
 1. Open the demo with **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
    A stays pinned while the selection drives B. Compare the energy above 12 kHz.
-   A cutoff alone cannot establish a recording’s source or encoding history.
+   Paired readings run from A to B. Gray hatching marks time or frequencies
+   outside a track’s measured range. Choose **Difference** to see where the
+   decoded signals differ, then **Show A/B** to go back. A cutoff alone cannot
+   establish a recording’s source or encoding history.
 2. Drag on either plot to zoom both. Use **⇧←** and **⇧→** to pan, **⌘0** to fit
    and **⇧⌘E** to export a labeled PNG. The FFT and Scale menus control detail,
    channel, frequency range and color mapping.
 3. Press **Space** to listen. Click the waveform to seek, drag to loop and press
-   **⌘\\** to switch sources at the same time position. **Match loudness**
+   **⌘\\** to switch sources. **Match loudness**
    lowers the louder side for playback only. Orange waveform bars mark full-scale
    peaks. These can occur without audible distortion.
    **←** and **→** seek five seconds. **⌘←** restarts or, within the first
@@ -70,7 +73,8 @@ Click the album title for a larger cover or the artwork to edit it.
 
 ## Save, recover or convert
 
-**⌘S** opens review. Check the files, fields, artwork and names before confirming.
+**⌘S** opens review. Identical changes are grouped. Use **Show individual files**
+to check each track. Verify the files, fields, artwork and names before confirming.
 **Export copies** leaves originals and drafts in place. The demo only allows copies.
 On eligible local APFS files, **Update originals** replaces one verified file at
 a time and retains the old file beside it. An album can finish partially.
@@ -91,7 +95,7 @@ to use its original source and reviewed edits. Existing names stay protected.
 selection and scroll position.
 
 See [formats and verification](docs/formats.md) for supported tags, output
-presets and limitations. Preferences, recent paths, draft metadata, staged artwork
+presets and [how to read Difference](docs/formats.md#comparing-audio). Preferences, recent paths, draft metadata, staged artwork
 and operation history live in `~/Library/Application Support/Dubplate/`.
 
 ## Develop and contribute

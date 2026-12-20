@@ -794,6 +794,7 @@ impl State {
         self.library.rebuild();
         self.inspect = Default::default();
         self.scope.reference = None;
+        self.scope.difference = None;
         self.scope.range = None;
         self.editor.bind(&self.library, true);
         self.refresh();

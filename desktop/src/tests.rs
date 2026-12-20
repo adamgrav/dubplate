@@ -154,6 +154,69 @@ fn compare_zoom_axis_and_export() {
 }
 
 #[test]
+fn difference_switches_back_to_originals_and_exports_only_the_measured_view() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    loaded(&mut rt);
+    let ready = |s: &State| !s.scope.busy() && !s.inspect.busy();
+    rt.click("compare");
+    wait(&mut rt, ready);
+    rt.click("difference");
+    wait(&mut rt, ready);
+    let d = rt.state.scope.visible_difference().unwrap();
+    assert!(d.view.error.is_none(), "{:?}", d.view.error);
+    let m = d.measures.unwrap();
+    assert!(m.correlation.unwrap() > 0.99);
+    assert!((-35. ..-15.).contains(&m.relative_db.unwrap()));
+    assert_eq!(m.delay_ms(), 0.);
+    let snapshot = d.view.plot.as_ref().unwrap().spectrum.clone();
+    assert!(rt.find("graph").is_none());
+    assert!(rt.find("graph-difference").is_some());
+    rt.click("difference");
+    rt.frame(DT);
+    assert!(rt.find("graph-a").is_some() && rt.find("graph").is_some());
+    rt.click("difference");
+    rt.frame(DT);
+    assert!(ready(&rt.state));
+    rt.click("scale");
+    rt.frame(DT);
+    rt.resolve_popup(Some("log")).unwrap();
+    wait(&mut rt, ready);
+    let d = rt.state.scope.visible_difference().unwrap();
+    let plot = d.view.plot.as_ref().unwrap();
+    assert!(plot.axis.scale.logarithmic && std::sync::Arc::ptr_eq(&snapshot, &plot.spectrum));
+    rt.key(KeyEvent::from(Key::Command('=')));
+    wait(&mut rt, ready);
+    let d = rt.state.scope.visible_difference().unwrap();
+    let duration = d.measures.unwrap().duration();
+    assert!((duration - m.duration() / 2.).abs() < 0.01);
+    let [x, _, w, _] = rt.presented("workspace").unwrap().0;
+    let [bx, _, bw, _] = rt.presented("png").unwrap().0;
+    assert!(
+        bx + bw <= x + w,
+        "export goes outside narrow zoomed controls"
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("difference.png");
+    rt.click("png");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(dest.clone())).unwrap();
+    wait(&mut rt, ready);
+    let png = std::fs::read(dest).unwrap();
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 950);
+    rt.click("reset");
+    rt.frame(DT);
+    rt.click("track-2");
+    wait(&mut rt, ready);
+    assert!(rt.state.scope.difference.is_none());
+    assert!(rt.find("graph").is_some() && rt.find("graph-difference").is_none());
+    rt.click("difference");
+    rt.frame(DT);
+    rt.click("compare");
+    rt.frame(DT);
+    assert!(rt.state.scope.difference.is_none() && rt.state.scope.reference.is_none());
+}
+
+#[test]
 fn edit_mixed_artist_and_keyboard_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     loaded(&mut rt);
@@ -473,6 +536,13 @@ fn encode_and_compare_from_queue() {
             .caption(rt.state.inspected_track().unwrap(), false)
             .contains("Converted · Opus")
     );
+    rt.click("difference");
+    wait(&mut rt, |s| !s.scope.busy());
+    let d = rt.state.scope.visible_difference().unwrap();
+    assert!(d.view.error.is_none(), "{:?}", d.view.error);
+    let m = d.measures.unwrap();
+    assert!(m.correlation.unwrap() > 0.95 && !m.identical);
+    assert!(rt.find("graph-difference").is_some());
     rt.click("split");
     rt.frame(DT);
     assert!(rt.state.scope.reference.is_none() && rt.state.scope.conversion.is_none());

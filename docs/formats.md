@@ -65,6 +65,34 @@ Dubplate omits known technical fields such as ReplayGain, R128, channel masks
 and cue sheets. Use **Audio only** to keep private tags out of listening copies.
 Use **Export copies** to retain the encoded audio and its native metadata.
 
+## Comparing audio
+
+**A/B** keeps both native rates on a shared axis. A 44.1 kHz recording
+can represent frequencies up to 22.05 kHz. When paired with a 48 kHz file,
+the area above 22.05 kHz is hatched on the first plot. A dark area within
+the measured range means little energy at the chosen scale. For example,
+[fullband Opus](https://www.rfc-editor.org/rfc/rfc6716#section-2) encodes up
+to 20 kHz even at a high bitrate. This bandwidth limit is distinct from
+waveform peaks reaching full scale.
+
+For two versions of the same recording, choose **Difference**. Dubplate
+decodes both to 32-bit floating point at the higher rate and estimates a
+whole-sample offset within 250 ms. A positive delay means B starts later.
+If the estimate is uncertain, the files retain their original timestamps.
+The plot shows B minus A along A’s timeline. Only overlapping samples in the
+visible range count. The files need matching channel counts up to eight, a
+known matching layout for surround, and a sample rate up to 192 kHz.
+
+- **Difference vs A** compares the RMS level of the difference with A.
+  More negative values mean a smaller difference. **Level change** compares
+  the RMS levels of B and A. Both are undefined when A is silent.
+- **Correlation** near +1 can include a gain change. **Residual** is the
+  absolute RMS level of the difference. An exact match applies only to
+  the compared samples, channels and precision.
+- Resampling, level changes and small timing errors can produce strong
+  differences. These numbers cannot predict what you can hear. **Match
+  loudness** only changes playback volume.
+
 ## What happens on disk
 
 1. Review checks source identity, format limits, destination paths, permissions

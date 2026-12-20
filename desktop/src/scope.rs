@@ -34,6 +34,7 @@ pub struct Conversion {
 pub struct Scope {
     pub reference: Option<Reference>,
     pub conversion: Option<Box<Conversion>>,
+    pub difference: Option<Box<crate::difference::Difference>>,
     /// Absolute start and duration (seconds). None requests the entire track.
     pub range: Option<(f64, f64)>,
     pub drag: Option<(f32, f32)>,
@@ -55,11 +56,12 @@ impl Scope {
         } else {
             ""
         };
-        if !role.is_empty() {
-            format!("{side}    {role}{}    {}", track.codec, track.title())
-        } else {
-            format!("{side}    {}", track.title())
-        }
+        format!(
+            "{side}    {role}{} · {} kHz    {}",
+            track.codec,
+            f64::from(track.rate) / 1000.,
+            track.title()
+        )
     }
     pub fn request(&self, p: &Settings) -> Request {
         Request {
@@ -70,11 +72,16 @@ impl Scope {
         }
     }
     pub fn busy(&self) -> bool {
-        self.export.is_some() || self.reference.as_ref().is_some_and(|r| r.view.busy())
+        self.export.is_some()
+            || self.difference.as_ref().is_some_and(|d| d.busy())
+            || self.reference.as_ref().is_some_and(|r| r.view.busy())
     }
     pub fn cancel(&mut self) {
         if let Some(r) = &mut self.reference {
             r.view.cancel();
+        }
+        if let Some(d) = &mut self.difference {
+            d.cancel();
         }
         if let Some(j) = &self.export {
             j.cancel.cancel();
@@ -96,11 +103,15 @@ impl State {
         self.transport.pause();
         // A suspended decoder must never block a worker with a full
         // progress pipe. Completed plots can be reused without re-decoding.
-        let resume_analysis =
-            self.inspect.busy() || self.scope.reference.as_ref().is_some_and(|r| r.view.busy());
+        let resume_analysis = self.inspect.busy()
+            || self.scope.difference.as_ref().is_some_and(|d| d.busy())
+            || self.scope.reference.as_ref().is_some_and(|r| r.view.busy());
         self.inspect.cancel();
         if let Some(r) = &mut self.scope.reference {
             r.view.cancel();
+        }
+        if let Some(d) = &mut self.scope.difference {
+            d.cancel();
         }
         let album = Box::new(Conversion {
             previous_request: self.scope.request(&self.prefs),
@@ -179,6 +190,7 @@ impl State {
             return;
         }
         self.transport = Default::default();
+        self.scope.difference = None;
         if self.scope.reference.take().is_some() {
             self.fit_selection();
             self.align();
@@ -220,6 +232,9 @@ impl State {
     }
     pub fn align(&mut self) {
         let scale = self.prefs.scale;
+        if let Some(d) = &mut self.scope.difference {
+            d.align(scale, &self.wake);
+        }
         let a = self
             .scope
             .reference
@@ -245,6 +260,9 @@ impl State {
     }
     pub fn poll_scope(&mut self) -> bool {
         let mut changed = self.inspect.poll();
+        if let Some(d) = &mut self.scope.difference {
+            changed |= d.poll();
+        }
         if let Some(r) = &mut self.scope.reference {
             changed |= r.view.poll();
         }
@@ -313,7 +331,7 @@ impl State {
             } else if d.clicks >= 2 {
                 self.reset_scope()
             } else {
-                self.seek(start + len * x as f64);
+                self.seek(start + len * x as f64 + self.chart_offset());
             }
         } else {
             self.scope.drag = Some((x, width));
@@ -328,18 +346,14 @@ impl State {
         let Some(track) = self.inspected_track() else {
             return;
         };
-        let mut add = |track: &Track, inspect: &Inspect, reference: bool| {
+        let mut add = |title: String, inspect: &Inspect| {
             if let Some(p) = &inspect.plot
                 && !inspect.busy()
                 && inspect.error.is_none()
                 && p.spectrum.complete
             {
                 panels.push(Panel {
-                    title: format!(
-                        "{}   ·   {}",
-                        self.scope.caption(track, reference),
-                        track.format()
-                    ),
+                    title,
                     data: p.spectrum.clone(),
                     axis: p.axis,
                 });
@@ -348,21 +362,33 @@ impl State {
                 false
             }
         };
-        if self
-            .scope
-            .reference
-            .as_ref()
-            .is_some_and(|r| !add(&r.track, &r.view, true))
-            || !add(track, &self.inspect, false)
-        {
+        let reference = self.scope.reference.as_ref();
+        let difference = self.scope.visible_difference();
+        let ready = if let (Some(d), Some(r)) = (difference, reference) {
+            add(d.export_title(&r.track, track), &d.view)
+        } else if let Some(r) = reference {
+            add(self.scope.caption(&r.track, true), &r.view)
+                && add(self.scope.caption(track, false), &self.inspect)
+        } else {
+            add(
+                format!("{}   ·   {}", track.title(), track.format()),
+                &self.inspect,
+            )
+        };
+        if !ready {
             self.status = "Wait for analysis to finish before exporting".into();
             return;
         }
+        let suffix = if difference.is_some() {
+            "difference"
+        } else {
+            "spectrum"
+        };
         let stem = track.path.file_stem().unwrap_or_default().to_string_lossy();
         tx.save_file(
             FileDialogOptions {
                 title: "Export spectrogram".into(),
-                file_name: Some(format!("{stem}-spectrum.png")),
+                file_name: Some(format!("{stem}-{suffix}.png")),
                 filters: vec![("PNG".into(), vec!["png".into()])],
                 ..Default::default()
             },

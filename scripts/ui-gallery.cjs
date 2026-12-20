@@ -11,7 +11,9 @@ const target = path.resolve(__dirname, "../target");
 const previous = path.join(target, "ui-gallery");
 const fixtures = {
     album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
-    compare: ["graph-a", "graph", "listen-A", "listen-B"],
+    compare: ["graph-a", "graph", "listen-A", "listen-B", "difference", "paired-metrics"],
+    bandwidth: ["graph-a", "graph", "graph-a-readout", "graph-readout", "back-album", "difference", "last-results"],
+    difference: ["graph-difference", "difference", "difference-summary", "difference-metrics", "listen-A", "listen-B"],
     table: ["column-scroll", "tag-ALBUMARTIST", "columns"],
     fields: ["extra-name","field-list","field-options","suggest-ORIGINALDATE","extra-value","extra-add","field-hint"],
     artwork: ["image-well", "choose-art", "front", "back", "leaflet"],
@@ -64,6 +66,14 @@ function capture(name, width, height, theme, scale) {
         const [x, y, w, h] = e.rect;
         assert(x >= -1 && y >= -1 && w > 0 && h > 0 && x + w <= width + 1 && y + h <= height + 1,
             key + " out of bounds " + e.rect);
+    }
+    if (name === "bandwidth") {
+        assert.match(nodes.get("graph-a-readout").text, /Hatched above 22\.05 kHz/);
+        assert.match(nodes.get("graph-readout").text, /Opus limit · 20 kHz/);
+        for (const key of ["graph-a-readout", "graph-readout"]) {
+            const node = nodes.get(key);
+            assert(node.textSize[0] <= node.rect[2] + 1, "Clipped frequency guide");
+        }
     }
     if (name === "table") {
         // The row viewport spans the full scrollable width. The picker

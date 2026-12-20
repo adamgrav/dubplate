@@ -3,6 +3,7 @@
 mod artwork;
 mod batch;
 mod browser;
+mod difference;
 mod editor;
 mod fields;
 mod inspect;
@@ -153,6 +154,7 @@ impl State {
         self.inspect = Inspect::default();
         self.scope.range = None;
         self.scope.reference = None;
+        self.scope.difference = None;
         self.search = TextEdit::new("");
         self.batch.active = false;
         self.batch.invalidate();
@@ -221,6 +223,11 @@ impl State {
         } else {
             self.inspect = Inspect::default();
         }
+        if self.scope.visible_difference().is_some() {
+            self.start_difference();
+        } else {
+            self.scope.difference = None;
+        }
         self.align();
     }
     fn refresh(&mut self) {
@@ -231,6 +238,7 @@ impl State {
         }
         if self.library.track().map(|t| &t.path) != self.inspect.path.as_ref() {
             self.transport = Default::default();
+            self.scope.difference = None;
             if self.scope.reference.is_none() {
                 self.scope.range = None;
             } else if self.fit_selection() {

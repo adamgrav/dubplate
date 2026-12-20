@@ -148,7 +148,13 @@ impl State {
         if self.scope.reference.is_none() {
             return;
         }
+        let old_offset = self.chart_offset();
         self.transport.reference = !self.transport.reference;
+        let delta = self.chart_offset() - old_offset;
+        self.transport.position = (self.transport.position + delta).max(0.);
+        if let Some((lo, hi)) = self.transport.repeat {
+            self.transport.repeat = (hi + delta > 0.).then_some(((lo + delta).max(0.), hi + delta));
+        }
         let duration = self.listening().map_or(0., |(t, _)| t.duration);
         if self.transport.position >= duration
             || self.transport.repeat.is_some_and(|(_, hi)| hi > duration)
@@ -217,7 +223,13 @@ impl State {
         let max = track.duration;
         if self.transport.repeat.is_none() {
             let (start, length) = self.scope.range.unwrap_or((0., max));
-            let hi = (start + length).min(max);
+            let offset = if self.scope.range.is_some() {
+                self.chart_offset()
+            } else {
+                0.
+            };
+            let hi = (start + length + offset).min(max);
+            let start = (start + offset).max(0.);
             if hi - start < 0.08 {
                 return;
             }

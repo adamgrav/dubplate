@@ -9,10 +9,11 @@ player. Prioritize reasons to reach for another app over additional features.
 
 | Workflow | Available now | Next check |
 | --- | --- | --- |
-| Inspection | Whole-track analysis, linked A/B, zoom, channel selection and PNG export | Check unusual sample rates and longer recordings against independent readers. |
+| Browsing | Lazy file tree, folder-only view, favorites, recents and table filtering | Check large removable drives and paths with limited access. |
+| Inspection | Whole-track analysis, linked A/B, aligned difference, zoom, channel selection and PNG export | Check unusual sample rates and longer recordings against independent readers. |
 | Editing | Table and inspector edits, multiple values, artwork, batch tools, undo and local drafts | Exercise different tagging conventions on disposable album copies. Extend the [format matrix](docs/formats.md) only after preservation tests. |
 | Saving | Verified copies, guarded APFS updates and journaled recovery | Trial interrupted multi-disc operations and external edits on additional volumes. Keep network writes disabled. |
-| Conversion | Nine output presets with progress, cancellation, verification and source comparison | Compare encoder delay, channel layouts and metadata in other players. |
+| Conversion | Nine output formats, guided presets, size estimates and temporary A/B with the original | Compare encoder delay, channel layouts and metadata in other players. |
 | Listening | Explicit Play, seeking, loops, level matching and position-linked A/B | Verify device changes, simultaneous playback, Bluetooth disconnect and sleep on hardware. |
 | Accessibility | Keyboard shortcuts, labeled controls, theme support and window clearance tests | Walk through a full album with VoiceOver and keyboard alone. |
 

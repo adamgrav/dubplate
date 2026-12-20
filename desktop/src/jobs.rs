@@ -170,6 +170,7 @@ impl Pool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
     Inspect,
+    Difference,
     Raster,
     Scan,
     Browser,
@@ -184,6 +185,7 @@ impl Lane {
     fn workers(self) -> &'static Pool {
         use std::sync::{Arc, OnceLock};
         static RASTER: OnceLock<Arc<Pool>> = OnceLock::new();
+        static DIFFERENCE: OnceLock<Arc<Pool>> = OnceLock::new();
         static INTERACTIVE: OnceLock<Arc<Pool>> = OnceLock::new();
         static PLAYBACK: OnceLock<Arc<Pool>> = OnceLock::new();
         static CONVERSION: OnceLock<Arc<Pool>> = OnceLock::new();
@@ -195,6 +197,7 @@ impl Lane {
         static SCAN: OnceLock<Arc<Pool>> = OnceLock::new();
         match self {
             Self::Raster => RASTER.get_or_init(|| Pool::new(1)),
+            Self::Difference => DIFFERENCE.get_or_init(|| Pool::new(1)),
             Self::Inspect => INTERACTIVE.get_or_init(|| Pool::new(2)),
             Self::Playback => PLAYBACK.get_or_init(|| Pool::new(1)),
             Self::Conversion => CONVERSION.get_or_init(|| Pool::new(1)),

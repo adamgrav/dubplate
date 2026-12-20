@@ -63,6 +63,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             &[
                 ("Split view, spectrum or table", "⌘1  ⌘2  ⌘3"),
                 ("Pin a reference or end comparison", "⌘B"),
+                ("Inspect changed audio", "A/B → Difference"),
                 ("Zoom to a time range", "Drag on the plot"),
                 ("Zoom in, out or fit", "⌘+  ⌘−  ⌘0"),
                 ("Pan when zoomed", "⇧←  ⇧→"),
@@ -109,6 +110,18 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 ("Convert audio into new files", "⌘E"),
                 ("Return to tracks or cancel a write", "Esc"),
                 ("Open this guide", "⌘/"),
+            ],
+            p,
+        ))
+        .child(group(
+            "Reading a comparison",
+            &[
+                ("Gray hatching", "Outside measured range"),
+                ("Dark colors", "Little energy at this scale"),
+                ("Opus bandwidth", "Up to 20 kHz"),
+                ("Paired readings", "A → B"),
+                ("Difference", "B minus A at original levels"),
+                ("Uncertain timing", "Original timestamps"),
             ],
             p,
         ))

@@ -116,7 +116,11 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         let mut title = "Match loudness".to_string();
         let help = if let Some((side, db)) = adjustment {
             if t.matched {
-                title = format!("Matched · {side} {db:.1} dB");
+                title = if db.abs() < 0.05 {
+                    "Matched · 0.0 dB".into()
+                } else {
+                    format!("Matched · {side} {db:.1} dB")
+                };
             }
             format!(
                 "Lower {side} by {:.1} dB for equal loudness during playback. Files and plots stay unchanged.",
