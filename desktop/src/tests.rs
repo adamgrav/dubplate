@@ -2028,6 +2028,13 @@ fn panes_move_as_one_and_covers_stay_in_their_panes_on_every_frame() {
     });
     rt.click("batch");
     wait(&mut rt, |s| !s.batch.changes.is_empty());
+    // Identify the actual images even if a stale draw lands under a different
+    // element. The paper tile also has square source dimensions.
+    #[cfg(feature = "snapshots")]
+    let artwork = [
+        rt.state.front().unwrap().pixels.rgba(),
+        rt.state.artwork.preview().unwrap().pixels.rgba(),
+    ];
     for key in [
         "inspect", "inspect", "side", "side", "side", "inspect", "side", "inspect",
     ] {
@@ -2061,11 +2068,10 @@ fn panes_move_as_one_and_covers_stay_in_their_panes_on_every_frame() {
                 for command in &paint.commands {
                     if let rune::PaintCommand::Image {
                         rect: [x, _, w, h],
-                        size_px: [pw, ph],
+                        rgba8,
                         ..
                     } = command
-                        && pw == ph
-                        && *pw >= 100
+                        && artwork.iter().any(|a| a.as_slice() == rgba8.as_ref())
                     {
                         covers += 1;
                         assert!(
@@ -2784,4 +2790,54 @@ fn measure_workspace() {
         "10,000 tagged rows · select all {select:.2} ms · sort title {sort:.2} ms · selected scroll p50 {:.3} p95 {:.3} ms",
         times[120], times[228]
     );
+}
+
+#[test]
+fn palette_switch_reuses_both_analyses_and_keeps_db_scale() {
+    use dubplate_engine::raster::{ColorMap, Scale};
+    use std::sync::Arc;
+    let old: Scale =
+        serde_json::from_str(r#"{"logarithmic":true,"floor":-80,"ceiling":8000}"#).unwrap();
+    assert_eq!(old.palette, ColorMap::Breakwater);
+    let mut rt = app().headless_runtime_with_on_ready((1190., 755.), Env::new(true, 1.));
+    loaded(&mut rt);
+    rt.click("compare");
+    let ready = |s: &State| !s.inspect.busy() && !s.scope.busy();
+    wait(&mut rt, ready);
+    let source = |s: &State| {
+        s.scope
+            .reference
+            .as_ref()
+            .unwrap()
+            .view
+            .plot
+            .as_ref()
+            .unwrap()
+            .spectrum
+            .clone()
+    };
+    let b = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
+    let a = source(&rt.state);
+    let scale = rt.state.prefs.scale;
+    for (name, palette) in [
+        ("classic", ColorMap::Classic),
+        ("breakwater", ColorMap::Breakwater),
+    ] {
+        rt.click("scale");
+        rt.resolve_popup(Some(name)).unwrap();
+        wait(&mut rt, ready);
+        let expected = Scale { palette, ..scale };
+        assert_eq!(rt.state.prefs.scale, expected);
+        assert!(Arc::ptr_eq(&a, &source(&rt.state)));
+        assert!(Arc::ptr_eq(
+            &b,
+            &rt.state.inspect.plot.as_ref().unwrap().spectrum
+        ));
+        for pane in [
+            &rt.state.inspect,
+            &rt.state.scope.reference.as_ref().unwrap().view,
+        ] {
+            assert_eq!(pane.plot.as_ref().unwrap().axis.scale, expected);
+        }
+    }
 }

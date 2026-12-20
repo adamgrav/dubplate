@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub struct Scale {
     pub logarithmic: bool,
     pub floor: i16,
+    pub palette: ColorMap,
     /// 0 uses the signal Nyquist limit, or the largest limit in a comparison.
     pub ceiling: u32,
 }
@@ -15,6 +16,7 @@ impl Default for Scale {
         Self {
             logarithmic: false,
             floor: -108,
+            palette: ColorMap::default(),
             ceiling: 0,
         }
     }
@@ -49,13 +51,74 @@ impl Axis {
     }
 }
 
-pub(crate) fn colour(v: u8, floor: i16) -> [u8; 4] {
-    let low = floor.clamp(-144, -18) as f32;
-    ramp((v as f32 * 0.625 - 150. - low) / -low)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColorMap {
+    #[default]
+    Breakwater,
+    Classic,
 }
 
-/// Shared amplitude ramp. Zero is the chosen noise floor, one is 0 dBFS.
-pub fn ramp(fraction: f32) -> [u8; 4] {
+impl ColorMap {
+    /// Zero is the chosen noise floor, one is 0 dBFS. The desktop, PNG
+    /// export and both legends use the same colours at a given level.
+    pub fn ramp(self, fraction: f32) -> [u8; 4] {
+        let f = fraction.clamp(0., 1.);
+        match self {
+            Self::Classic => classic(f),
+            Self::Breakwater => {
+                static COLORS: std::sync::LazyLock<[[u8; 4]; 256]> =
+                    std::sync::LazyLock::new(|| {
+                        std::array::from_fn(|i| breakwater(i as f32 / 255.))
+                    });
+                COLORS[(255. * f).round() as usize]
+            }
+        }
+    }
+
+    fn colour(self, v: u8, floor: i16) -> [u8; 4] {
+        let low = floor.clamp(-144, -18) as f32;
+        self.ramp((v as f32 * 0.625 - 150. - low) / -low)
+    }
+}
+
+fn linear(v: u8) -> f32 {
+    let v = f32::from(v) / 255.;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn breakwater(fraction: f32) -> [u8; 4] {
+    const STOPS: [[u8; 3]; 7] = [
+        [6, 30, 40],
+        [9, 52, 60],
+        [18, 84, 90],
+        [76, 153, 144],
+        [255, 116, 64],
+        [255, 192, 83],
+        [255, 245, 204],
+    ];
+    let x = fraction.powf(0.86) * 6.;
+    let i = (x as usize).min(5);
+    let mix = |a: f32, b: f32| a + (b - a) * (x - i as f32);
+    let mut out = [255; 4];
+    for (j, p) in out[..3].iter_mut().enumerate() {
+        let (a, b) = (STOPS[i][j], STOPS[i + 1][j]);
+        // The mint-to-vermilion transition gets darker midway in sRGB.
+        // Mix in linear light here so stronger signals always get brighter.
+        let v = if i == 3 {
+            255. * (1.055 * mix(linear(a), linear(b)).powf(1. / 2.4) - 0.055)
+        } else {
+            mix(f32::from(a), f32::from(b))
+        };
+        *p = v.round() as u8;
+    }
+    out
+}
+
+fn classic(fraction: f32) -> [u8; 4] {
     const STOPS: [[u8; 3]; 10] = [
         [8, 11, 27],
         [24, 24, 66],
@@ -79,7 +142,9 @@ pub fn ramp(fraction: f32) -> [u8; 4] {
 }
 
 pub fn render(s: &Spectrum, axis: Axis) -> Vec<u8> {
-    let lookup: Vec<_> = (0..=255).map(|v| colour(v, axis.scale.floor)).collect();
+    let lookup: Vec<_> = (0..=255)
+        .map(|v| axis.scale.palette.colour(v, axis.scale.floor))
+        .collect();
     let mut rgba = vec![0; COLUMNS * ROWS * 4];
     // Integrate all source bins covered by a pixel to retain narrow spectral lines.
     let mut bounds = [None; ROWS];
@@ -154,10 +219,25 @@ mod tests {
     use super::*;
     #[test]
     fn legend_matches_decibel_mapping() {
-        for floor in [-60, -80, -96, -108, -120, -144] {
-            assert_eq!(colour(0, floor), ramp(0.));
-            assert_eq!(colour(240, floor), ramp(1.));
-            assert_eq!(colour(192, floor), ramp(1. - 30. / -floor as f32));
+        for palette in [ColorMap::Breakwater, ColorMap::Classic] {
+            for floor in [-60, -80, -96, -108, -120, -144] {
+                assert_eq!(palette.colour(0, floor), palette.ramp(0.));
+                assert_eq!(palette.colour(240, floor), palette.ramp(1.));
+                assert_eq!(
+                    palette.colour(192, floor),
+                    palette.ramp(1. - 30. / -floor as f32)
+                );
+            }
+        }
+    }
+    #[test]
+    fn breakwater_brightens_through_the_entire_scale() {
+        let mut last = 0.;
+        for i in 0..=255 {
+            let [r, g, b, _] = ColorMap::Breakwater.ramp(i as f32 / 255.);
+            let l = linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+            assert!(l >= last, "brightness fell at step {i}");
+            last = l;
         }
     }
 }

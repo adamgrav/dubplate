@@ -6,6 +6,7 @@ use dubplate_engine::{
         difference::{Alignment, Measures},
     },
     media::Track,
+    raster::ColorMap,
 };
 
 fn fft_menu(s: &mut State, tx: &mut Tx) {
@@ -44,9 +45,29 @@ fn fft_menu(s: &mut State, tx: &mut Tx) {
         s.analyze();
     });
 }
+fn legend_pixels(map: ColorMap) -> &'static rune::Pixels {
+    use std::sync::OnceLock;
+    static CLASSIC: OnceLock<rune::Pixels> = OnceLock::new();
+    static BREAKWATER: OnceLock<rune::Pixels> = OnceLock::new();
+    let cache = match map {
+        ColorMap::Classic => &CLASSIC,
+        ColorMap::Breakwater => &BREAKWATER,
+    };
+    cache.get_or_init(|| {
+        rune::Pixels::from_rgba(
+            256,
+            1,
+            (0..256).flat_map(|i| map.ramp(i as f32 / 255.)).collect(),
+        )
+    })
+}
+
 fn scale_menu(s: &mut State, tx: &mut Tx) {
     let a = s.prefs.scale;
     let mut m = PopupMenu::new()
+        .item(PopupItem::new("breakwater", "Breakwater").checked(a.palette == ColorMap::Breakwater))
+        .item(PopupItem::new("classic", "Classic").checked(a.palette == ColorMap::Classic))
+        .separator()
         .item(PopupItem::new("log", "Logarithmic frequency").checked(a.logarithmic))
         .separator();
     for n in [0, 24000, 20000, 16000, 8000, 4000, 1000] {
@@ -64,6 +85,8 @@ fn scale_menu(s: &mut State, tx: &mut Tx) {
     tx.popup_menu(m, "scale", |s: &mut State, id, _| {
         let a = &mut s.prefs.scale;
         match id {
+            Some("breakwater") => a.palette = ColorMap::Breakwater,
+            Some("classic") => a.palette = ColorMap::Classic,
             Some("log") => a.logarithmic = !a.logarithmic,
             Some(i) if i.starts_with('-') => a.floor = i.parse().unwrap_or(-108),
             Some(i) => a.ceiling = i.parse().unwrap_or_default(),
@@ -420,11 +443,6 @@ fn panel(
             .help(hint),
     );
     if s.scope.pointer.is_none() || width >= 660. {
-        let stops = std::array::from_fn::<_, 10, _>(|i| {
-            let at = i as f32 / 9.;
-            let [r, g, b, _] = dubplate_engine::raster::ramp(at);
-            (at, c(u32::from_be_bytes([0, r, g, b])))
-        });
         legend = legend
             .child(label(
                 format!("    {}", axis.scale.floor),
@@ -436,7 +454,8 @@ fn panel(
                 el().key(format!("{key}-legend"))
                     .size(if width < 580. { 40. } else { 72. }, 7.)
                     .radius(2.)
-                    .linear_gradient(std::f32::consts::FRAC_PI_2, stops),
+                    .role("presentation")
+                    .pixels(legend_pixels(axis.scale.palette)),
             )
             .child(label("0 dBFS", 11., 500., lighter));
     }
@@ -590,7 +609,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         )
         .child(
             menu_button("scale", "Scale", p)
-                .help("Frequency scale and dynamic range")
+                .help("Colour palette, frequency scale and dynamic range")
                 .on_press(scale_menu),
         )
         .child(symbol("png", "Export spectrogram · ⇧⌘E", &EXPORT, p).on_press(State::export_plot));

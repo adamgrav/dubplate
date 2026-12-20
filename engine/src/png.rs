@@ -110,7 +110,7 @@ impl Canvas {
         );
         self.text(&title, 42., y + 922., 24., 1350.);
         for dx in 0..300u32 {
-            let col = raster::ramp(dx as f32 / 299.);
+            let col = axis.scale.palette.ramp(dx as f32 / 299.);
             for j in 0..14 {
                 self.image.put_pixel(1422 + dx, top + 909 + j, Rgba(col))
             }
@@ -206,6 +206,13 @@ mod tests {
         ];
         save(&path, &p, &cancel)?;
         assert_eq!(image::image_dimensions(&path)?, (1760, 1900));
+        let exported = image::open(&path)?.into_rgba8();
+        for x in 0..300 {
+            assert_eq!(
+                exported.get_pixel(1422 + x, 910).0,
+                axis.scale.palette.ramp(x as f32 / 299.)
+            );
+        }
         assert!(save(&path, &p, &cancel).is_err());
         Ok(())
     }

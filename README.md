@@ -35,7 +35,9 @@ is for local testing and has no Developer ID signature or notarization.
    establish a recording’s source or encoding history.
 2. Drag on either plot to zoom both. Use **⇧←** and **⇧→** to pan, **⌘0** to fit
    and **⇧⌘E** to export a labeled PNG. The FFT and Scale menus control detail,
-   channel, frequency range and color mapping.
+   channel, frequency range and color mapping. Choose **Scale → Classic** for
+   the original purple palette. The default **Breakwater** palette follows
+   the same dB scale. Both work in either theme and in PNG exports.
 3. Press **Space** to listen. Click the waveform to seek, drag to loop and press
    **⌘\\** to switch sources. **Match loudness**
    lowers the louder side for playback only. Orange waveform bars mark full-scale
