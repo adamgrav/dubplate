@@ -30,6 +30,7 @@ const fixtures = {
     "save-preset": ["edit-preset","preset-name","cancel-preset","confirm-preset"],
     collision: ["queue-problem", "pattern", "format", "destination"],
     history: ["history", "back"],
+    updates: ["software-updates", "daily-updates", "auto-download", "download-update", "update-notes"],
     help: ["help-scroll", "guide"],
     empty: ["window", "open"],
 };

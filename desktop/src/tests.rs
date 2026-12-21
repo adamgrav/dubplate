@@ -1443,6 +1443,39 @@ fn draft_window(base: &std::path::Path) -> Runtime<State> {
 }
 
 #[test]
+fn update_screen_keeps_drafts_and_defers_restart_after_a_write_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = draft_window(dir.path());
+    std::fs::write(dir.path().join("artwork"), b"occupied").unwrap();
+    rt.state.set_field("TITLE", vec!["Pending edit".into()]);
+    wait(&mut rt, |s| s.editor.storage_error.is_some());
+    rt.state.updates.phase = update::Phase::Ready;
+    rt.state.show_updates(&mut Tx::default());
+    rt.frame(DT);
+    rt.click("daily-updates");
+    rt.frame(DT);
+    rt.click("auto-download");
+    rt.frame(DT);
+    assert!(rt.state.prefs.auto_download);
+    rt.click("daily-updates");
+    rt.frame(DT);
+    assert!(!rt.state.prefs.auto_check && !rt.state.prefs.auto_download);
+    assert!(rt.find("auto-download").is_none());
+    rt.state.updates.restarting = true;
+    assert_eq!(
+        rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Defer
+    );
+    assert!(!rt.state.updates.restarting);
+    assert!(rt.state.updates.detail.contains("drafts"));
+    assert!(rt.state.editor.storage_error.is_some());
+    rt.click("update-close");
+    rt.frame(DT);
+    assert!(!rt.state.updates.visible);
+    assert!(rt.state.editor.storage_error.is_some());
+}
+
+#[test]
 fn failed_draft_write_keeps_the_window_open_and_retries_the_latest_input() {
     use dubplate_engine::drafts::Session;
     use rune::{CloseResponse, QuitReason, QuitResponse};
