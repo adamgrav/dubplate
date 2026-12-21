@@ -34,13 +34,19 @@ fi
 )
 archive=$(nix build --no-link --print-out-paths .#media-sources)
 cp "$archive" "$stage/download/$sources"
+set -- "$zip" "$sources"
+if [[ "$root" == target/notarized ]]; then
+  build=$(/usr/bin/plutil -extract CFBundleVersion raw "$copy/Contents/Info.plist")
+  cargo run --locked -p dubplate-update-sign -- "$version" "$build" "$stage/download"
+  set -- "$@" latest.json
+fi
 (
   cd "$stage/download"
   tar -tzf "$sources" >/dev/null
-  /usr/bin/shasum -a 256 "$zip" "$sources" > SHA256SUMS
+  /usr/bin/shasum -a 256 "$@" > SHA256SUMS
   /usr/bin/shasum -a 256 -c SHA256SUMS
 )
 out="$root/$version"
 mkdir -p "$out"
-mv "$stage/download/$zip" "$stage/download/$sources" "$stage/download/SHA256SUMS" "$out/"
+mv "$stage/download/"* "$out/"
 echo "Verified downloads in $out"

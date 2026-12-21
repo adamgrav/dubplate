@@ -1,11 +1,13 @@
 [package]
 name = "dubplate-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 license.workspace = true
 
 [dependencies]
+rune-update = { workspace = true, features = ["in-app", "ed25519", "net"] }
+data-encoding = "2"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
@@ -21,6 +23,7 @@ objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = 
 rtrb = { version = "0.4.1", default-features = false }
 
 [dev-dependencies]
+rune-update = { workspace = true, features = ["manifest-sign"] }
 tear-host.workspace = true
 
 [features]

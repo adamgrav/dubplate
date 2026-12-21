@@ -126,6 +126,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-foundation"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
+]
+
+[[package]]
+name = "core-foundation-sys"
+version = "0.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
 name = "coreaudio-rs"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -190,15 +206,17 @@ dependencies = [
 
 [[package]]
 name = "dubplate-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "coreaudio-rs",
+ "data-encoding",
  "dubplate-engine",
  "image",
  "objc2-audio-toolbox",
  "rtrb",
  "rune",
+ "rune-update",
  "serde",
  "serde_json",
  "tear-host",
@@ -207,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "dubplate-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -229,6 +247,16 @@ dependencies = [
  "unicode-normalization",
  "walkdir",
  "xattr",
+]
+
+[[package]]
+name = "dubplate-update-sign"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "data-encoding",
+ "rune-update",
+ "security-framework",
 ]
 
 [[package]]
@@ -741,6 +769,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
@@ -905,6 +938,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
+
+[[package]]
 name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
@@ -1010,6 +1048,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-rand"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "rune-render-core"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
@@ -1105,6 +1151,11 @@ dependencies = [
  "rune-runtime",
  "rune-text",
 ]
+
+[[package]]
+name = "rune-sha"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
 
 [[package]]
 name = "rune-shape"
@@ -1264,6 +1315,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
+dependencies = [
+ "libc",
+ "rune-base64",
+ "rune-core",
+ "rune-http",
+ "rune-json",
+ "rune-objc",
+ "rune-rand",
+ "rune-sha",
+ "rune-win32",
+]
+
+[[package]]
 name = "rune-vector"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
@@ -1371,6 +1438,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "security-framework"
+version = "3.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation",
+ "core-foundation-sys",
+ "libc",
+ "security-framework-sys",
+]
+
+[[package]]
+name = "security-framework-sys"
+version = "2.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]
