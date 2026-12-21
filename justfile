@@ -22,6 +22,7 @@ lint:
     nixfmt --check flake.nix nix/*.nix
     bash -n scripts/release.sh
     bash -n scripts/package.sh
+    bash -n scripts/notarize.sh
     bash -n fixtures/generate.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
@@ -45,6 +46,12 @@ bundle:
 
 package: bundle
     bash scripts/package.sh
+
+notarize: bundle
+    bash scripts/notarize.sh
+
+notarize-resume directory:
+    bash scripts/notarize.sh {{quote(directory)}}
 
 check-bundle: bundle ensure-fixtures
     DUBPLATE_FFMPEG="$PWD/target/Dubplate.app/Contents/Helpers" cargo test --locked --workspace
