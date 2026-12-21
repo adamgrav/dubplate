@@ -161,11 +161,12 @@ distribution and isolated media checks. The ZIP in the submission directory
 predates stapling. The files in `target/dist/` are for local testing.
 
 With the previous release ZIP in its own version directory, exercise the
-signed manifest, staging, swap, rollback and installation on temporary
-copies. Set the previous version to match the package being tested.
+signed manifest, staging, swap, rollback and relaunch on temporary
+copies. The test briefly opens and closes an isolated app on the desktop.
+Set the previous version to match the package being tested.
 
 ```sh
-DUBPLATE_PREVIOUS=0.1.1 nix develop -c cargo test --locked -p dubplate-desktop signed_upgrade -- --ignored
+nix develop -c just check-update 0.1.1
 ```
 
 Attach all four files together to the stable GitHub release tagged
