@@ -16,16 +16,19 @@ Update checks are optional and off by default.
 
 ## Install
 
-On an Apple Silicon Mac running macOS 14 or later, download the **macOS-arm64.zip** file
-and **SHA256SUMS** from the same [release](https://github.com/adamgrav/dubplate/releases).
-In Terminal, check the ZIP from the folder where you saved it.
+On an Apple Silicon Mac running macOS 14 or later, download the **macOS-arm64.dmg**
+from the [latest release](https://github.com/adamgrav/dubplate/releases/latest).
+Open the disk image, drag **Dubplate** to Applications and eject the disk image.
+The ZIP contains the same app and is also used for in-app updates.
+
+To verify a download, compare its checksum with the matching entry in
+`SHA256SUMS` from the same release. For example, run this in the download folder.
 
 ```sh
-shasum -a 256 Dubplate-*-macOS-arm64.zip
+shasum -a 256 Dubplate-*-macOS-arm64.dmg
 ```
 
-Compare the result with the ZIP entry in `SHA256SUMS`. If it matches, unzip
-the archive and drag **Dubplate** to Applications. The app includes [FFmpeg](https://ffmpeg.org/)
+The app includes [FFmpeg](https://ffmpeg.org/)
 and ffprobe under LGPL 2.1 or later, plus **Tidal Studies**, an original synthetic demo album.
 The matching media sources are attached to the same release.
 
@@ -35,7 +38,7 @@ If macOS reports a problem, check the version and checksum before opening the ap
 
 ### Software updates
 
-Install 0.1.2 manually if you’re upgrading from 0.1.0 or 0.1.1. From 0.1.2,
+Install the latest version manually if you’re upgrading from 0.1.0 or 0.1.1. From 0.1.2,
 choose **Dubplate → Check for Updates…** to check GitHub for a stable release.
 Choose **Download Update** to prepare a verified copy, then **Restart and
 Update** when you’re ready. Pause playback and finish any active file jobs first.
