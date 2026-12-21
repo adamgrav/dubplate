@@ -32,10 +32,13 @@ pkgs.runCommand "dubplate-media-sources.tar.gz" { } ''
   ${lib.concatMapStringsSep "\n" collect packages}
   cp -R ${pkgs.libopus.models} "$root/opus-models"
   cp ${pkgs.path}/COPYING "$root/Nixpkgs-LICENSE"
-  cp ${./LICENSE} "$root/LICENSE"
+  cp ${../LICENSE} "$root/LICENSE"
   ${lib.concatMapStringsSep "\n" (file: "cp ${file} \"$root/${baseNameOf file}\"") [
-    ./flake.nix
-    ./flake.lock
+    ../flake.nix
+    ../flake.lock
+  ]}
+  mkdir -p "$root/nix"
+  ${lib.concatMapStringsSep "\n" (file: "cp ${file} \"$root/nix/${baseNameOf file}\"") [
     ./media-tools.nix
     ./media-notices.nix
     ./media-sources.nix
@@ -44,7 +47,7 @@ pkgs.runCommand "dubplate-media-sources.tar.gz" { } ''
   On Apple Silicon macOS with Nix flakes enabled, run from this directory
       nix build .#media-tools
   This rebuilds FFmpeg and ffprobe with the locked Nixpkgs inputs. The build
-  fetches its own copies of the enclosed sources. See media-tools.nix for
+  fetches its own copies of the enclosed sources. See nix/media-tools.nix for
   configure flags and flake.lock for the Nixpkgs revision and codec recipes.
   The dubplate-media-tools directory contains upstream FFmpeg without code
   patches. Each source directory is accompanied by its Nix patches and

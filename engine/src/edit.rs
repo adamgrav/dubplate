@@ -670,7 +670,7 @@ mod tests {
     use super::*;
     use crate::{media, template::Template, tools::Cancel};
     fn album() -> Vec<Track> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
         (0..4)
             .map(|i| {
                 let mut t = media::read(

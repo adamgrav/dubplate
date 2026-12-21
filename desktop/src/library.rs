@@ -600,18 +600,16 @@ pub fn samples() -> PathBuf {
             return dir.canonicalize().unwrap_or(dir);
         }
         // Cargo runs unit tests from the package directory. Find fixtures
-        // beside the workspace target without baking a user path into releases.
+        // inside the workspace target without baking a user path into releases.
         for ancestor in p.ancestors().take(4) {
-            if ancestor.ends_with("target")
-                && let Some(root) = ancestor.parent()
-            {
-                return root.join("samples");
+            if ancestor.ends_with("target") {
+                return ancestor.join("samples");
             }
         }
     }
-    Path::new("samples")
+    Path::new("target/samples")
         .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from("samples"))
+        .unwrap_or_else(|_| PathBuf::from("target/samples"))
 }
 #[cfg(test)]
 mod tests {

@@ -165,7 +165,7 @@ mod tests {
     use super::*;
     #[test]
     fn embedded_art_and_decoder_limits() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
         for name in ["01.flac", "03.m4a", "04.mp3"] {
             let pics = embedded(&dir.join(name)).unwrap();
             assert_eq!(pics.len(), 1, "{name}");

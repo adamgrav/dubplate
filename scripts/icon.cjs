@@ -1,6 +1,6 @@
 const fs = require("fs"),
   z = require("zlib");
-fs.mkdirSync("icons/App.iconset", { recursive: true });
+fs.mkdirSync("desktop/assets/icons/App.iconset", { recursive: true });
 function chunk(name, data) {
   const b = Buffer.alloc(data.length + 12);
   b.writeUInt32BE(data.length);
@@ -57,7 +57,7 @@ for (const size of [16, 32, 128, 256, 512])
       chunk("IEND", Buffer.alloc(0)),
     ]);
     fs.writeFileSync(
-      "icons/App.iconset/icon_" +
+      "desktop/assets/icons/App.iconset/icon_" +
         size +
         "x" +
         size +
@@ -65,7 +65,7 @@ for (const size of [16, 32, 128, 256, 512])
         ".png",
       png,
     );
-    if (n === 128) fs.writeFileSync("icons/icon.png", png);
+    if (n === 128) fs.writeFileSync("desktop/assets/icons/icon.png", png);
   }
 // Wrap the PNG representations in an Apple icon container.
 const entries = ["icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10"].map(
@@ -73,7 +73,7 @@ const entries = ["icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10"].map(
     const dim = 16 << i;
     const base = dim === 64 ? 32 : dim === 1024 ? 512 : dim;
     const data = fs.readFileSync(
-      "icons/App.iconset/icon_" +
+      "desktop/assets/icons/App.iconset/icon_" +
         base +
         "x" +
         base +
@@ -89,4 +89,4 @@ const entries = ["icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10"].map(
 const icon = Buffer.concat([Buffer.alloc(8), ...entries]);
 icon.write("icns");
 icon.writeUInt32BE(icon.length, 4);
-fs.writeFileSync("icons/App.icns", icon);
+fs.writeFileSync("desktop/assets/icons/App.icns", icon);

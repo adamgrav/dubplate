@@ -40,7 +40,7 @@ impl Session {
         let path = self.folder.join(name);
         fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../samples")
+                .join("../target/samples")
                 .join(name),
             &path,
         )?;

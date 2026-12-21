@@ -716,7 +716,7 @@ mod tests {
         let cancel = Cancel::default();
         let run = |file: &str, request| {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../samples")
+                .join("../target/samples")
                 .join(file);
             let track = crate::media::read(&path, &cancel)?;
             analyze(&track, request, &cancel, |_| {})

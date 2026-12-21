@@ -14,15 +14,15 @@ in the app. Finder opens the notices for that build in
 - Rune supplies Inter and IBM Plex Mono. Both font licenses are included
   separately from Rune's MIT license.
 - Dubplate invokes FFmpeg and ffprobe as separate programs. The
-  [media build](../media-tools.nix) selects local protocols and a limited codec
+  [media build](../nix/media-tools.nix) selects local protocols and a limited codec
   set. `FFmpeg-build.txt` records the version and configuration. The bundle
-  includes FFmpeg's license files and [upstream notices](../media-notices.nix)
+  includes FFmpeg's license files and [upstream notices](../nix/media-notices.nix)
   for Opus, Ogg, Vorbis, LAME, mpg123 and zlib.
 
 ## Before distributing a binary
 
 Run `nix develop -c just package` to generate the app ZIP, the matching
-[media source archive](../media-sources.nix) and SHA256SUMS together. The
+[media source archive](../nix/media-sources.nix) and SHA256SUMS together. The
 archive includes the upstream sources, patches, build instructions and the
 locked Nix configuration for the media tools. Keep these downloads together
 on the same release.

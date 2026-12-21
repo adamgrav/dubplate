@@ -8,7 +8,7 @@ use dubplate_engine::{
 };
 use std::path::{Path, PathBuf};
 fn samples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples")
 }
 
 fn encode(dir: &Path, ext: &str, codec: &str, extra: &[&str]) -> Result<PathBuf> {

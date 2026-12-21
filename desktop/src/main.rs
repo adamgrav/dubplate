@@ -520,7 +520,7 @@ fn about(s: &mut State, _: &mut Tx) {
         .build("")
         .copyright("© 2026 Dubplate contributors")
         .credits("MIT License · Built with Rune.\nUses FFmpeg under LGPL 2.1 or later.\nHelp → Licenses & Acknowledgements")
-        .icon(include_bytes!("../../icons/icon.png").as_slice())
+        .icon(include_bytes!("../assets/icons/icon.png").as_slice())
         .show()
     {
         s.status = error;

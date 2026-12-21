@@ -12,7 +12,7 @@ fn track(id: usize) -> Track {
     static BASE: OnceLock<Track> = OnceLock::new();
     let mut t = BASE
         .get_or_init(|| {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac");
             media::read(&path, &Cancel::default()).unwrap()
         })
         .clone();

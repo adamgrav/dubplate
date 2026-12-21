@@ -84,7 +84,7 @@ mod tests {
     fn seek_matches_continuous_decode_and_cancellation_reaps_the_child() -> Result<()> {
         let cancel = Cancel::default();
         let track = crate::media::read(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
             &cancel,
         )?;
         let mut linear = vec![];

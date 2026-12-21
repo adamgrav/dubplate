@@ -599,7 +599,7 @@ mod tests {
     fn album_formats_and_tags() {
         for (file, codec) in [("01.flac", "FLAC"), ("03.m4a", "AAC"), ("04.mp3", "MP3")] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../samples")
+                .join("../target/samples")
                 .join(file);
             let cancel = Cancel::default();
             let t = read(&path, &cancel).unwrap();
@@ -614,7 +614,7 @@ mod tests {
     }
     #[test]
     fn ffprobe_recovery_is_always_read_only() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac");
         let reason = anyhow::anyhow!("Synthetic parser error");
         let t = read_probe(
             &path,

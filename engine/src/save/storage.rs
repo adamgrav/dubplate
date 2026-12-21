@@ -259,7 +259,7 @@ mod tests {
         let path = root.join("original.flac");
         let target = root.join("moved.flac");
         stdfs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
             &path,
         )?;
         let original = stdfs::read(&path)?;
@@ -301,7 +301,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("input.flac");
         stdfs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
             &path,
         )?;
         xattr::set(&path, "org.dubplate.test", b"fixture")?;

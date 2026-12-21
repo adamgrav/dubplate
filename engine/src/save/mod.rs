@@ -185,7 +185,7 @@ mod tests {
         let cancel = Cancel::default();
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
-        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
         let mut items = Vec::new();
         for filename in ["01.flac", "02.flac"] {
             let path = root.join(filename);

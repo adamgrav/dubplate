@@ -10,9 +10,9 @@
     in
     {
       packages.${system} = {
-        media-tools = import ./media-tools.nix { inherit pkgs; };
-        media-notices = import ./media-notices.nix { inherit pkgs; };
-        media-sources = import ./media-sources.nix { inherit pkgs; };
+        media-tools = import ./nix/media-tools.nix { inherit pkgs; };
+        media-notices = import ./nix/media-notices.nix { inherit pkgs; };
+        media-sources = import ./nix/media-sources.nix { inherit pkgs; };
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [

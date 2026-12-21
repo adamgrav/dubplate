@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate only the project-owned demo recordings.
 set -euo pipefail
-cd "$(dirname "$0")"
-album=${1:-samples}
+cd "$(dirname "$0")/.."
+album=${1:-target/samples}
 mkdir -p target "$album"
 work=$(mktemp -d target/album.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT

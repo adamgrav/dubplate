@@ -14,7 +14,7 @@ use std::process::Command;
 
 fn album(use_kid3: bool) -> Result<()> {
     let root = tempfile::tempdir()?;
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
     let inputs = root.path().join("unprocessed");
     let exports = root.path().join("result");
     let state = root.path().join("state");

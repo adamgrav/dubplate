@@ -90,7 +90,7 @@ The plot shows B minus A along A’s timeline. Only overlapping samples in the
 visible range count. The files need matching channel counts up to eight, a
 known matching layout for surround, and a sample rate up to 192 kHz.
 
-![Difference between the demo track and its 12 kHz low-pass version](difference.png)
+![Difference between the demo track and its 12 kHz low-pass version](screenshots/difference.png)
 
 - **Difference vs A** compares the RMS level of the difference with A.
   More negative values mean a smaller difference. **Level change** compares

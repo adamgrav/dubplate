@@ -5,8 +5,8 @@ Dubplate opens files directly from Finder. Browsing and analysis are silent. The
 is no library import, account, network lookup or telemetry.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/album-dark.png">
-  <img alt="Tidal Studies with the file tree, tag editor, waveform and spectrogram" src="docs/album.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/album-dark.png">
+  <img alt="Tidal Studies with the file tree, tag editor, waveform and spectrogram" src="docs/screenshots/album.png">
 </picture>
 
 **Apple Silicon · macOS 14+ · [Install](#install)**
@@ -46,7 +46,7 @@ open target/Dubplate.app
 The first build fetches dependencies. The finished app runs without Nix.
 
 Dubplate follows the system appearance. In **View options** at the top right,
-choose [Light](docs/album.png) or [Dark](docs/album-dark.png) to override it.
+choose [Light](docs/screenshots/album.png) or [Dark](docs/screenshots/album-dark.png) to override it.
 
 ## Try a track
 
@@ -70,11 +70,11 @@ choose [Light](docs/album.png) or [Dark](docs/album-dark.png) to override it.
    three seconds, goes back one track. **⌘→** advances in visible table order.
 4. Press **⌘1** to return to the split view. **⌘/** opens the offline shortcut guide.
 
-![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/compare.png)
+![Breakwater and its 12 kHz low-pass version in a linked comparison](docs/screenshots/compare.png)
 
 ## Prepare an album
 
-![The file tree, spectrogram and tag inspector with date field suggestions](docs/fields.png)
+![The file tree, spectrogram and tag inspector with date field suggestions](docs/screenshots/fields.png)
 
 Start with a disposable copy. Drop a folder or press **⌘O**. Enable subfolders in
 Settings if needed. **⌘F** filters the table, **⌘A** selects the visible rows
@@ -122,7 +122,7 @@ place. Cleanup can permanently remove the retained versions. Keep a separate bac
 
 ## Convert audio
 
-![Five conversion presets with estimated audio sizes for the demo album](docs/convert.png)
+![Five conversion presets with estimated audio sizes for the demo album](docs/screenshots/convert.png)
 
 **⌘E** opens conversion. Choose a starting point or adjust the individual
 controls. **Everyday** starts with 256 kbps AAC in M4A. **Efficient** uses

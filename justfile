@@ -2,10 +2,10 @@ default:
     @just --list
 
 fixtures:
-    bash samples.sh
+    bash fixtures/generate.sh
 
 ensure-fixtures:
-    @if [ ! -s samples/cover.jpg ] || [ ! -s samples/03.m4a ] || [ ! -s samples/04.mp3 ] || [ ! -s samples/05.flac ] || [ ! -s samples/01.flac ] || [ ! -s samples/02.flac ] || [ fixtures/cover.rs -nt samples/05.flac ] || [ fixtures/synth.rs -nt samples/05.flac ] || [ samples.sh -nt samples/05.flac ]; then bash samples.sh; fi
+    @if [ ! -s target/samples/cover.jpg ] || [ ! -s target/samples/03.m4a ] || [ ! -s target/samples/04.mp3 ] || [ ! -s target/samples/05.flac ] || [ ! -s target/samples/01.flac ] || [ ! -s target/samples/02.flac ] || [ fixtures/cover.rs -nt target/samples/05.flac ] || [ fixtures/synth.rs -nt target/samples/05.flac ] || [ fixtures/generate.sh -nt target/samples/05.flac ]; then bash fixtures/generate.sh; fi
 
 run: ensure-fixtures
     cargo run --locked -p dubplate-desktop
@@ -19,10 +19,10 @@ test: ensure-fixtures
 lint:
     cargo fmt --all --check
     rustfmt --edition 2024 --check fixtures/*.rs
-    nixfmt --check flake.nix media-tools.nix media-notices.nix media-sources.nix
+    nixfmt --check flake.nix nix/*.nix
     bash -n scripts/release.sh
     bash -n scripts/package.sh
-    bash -n samples.sh
+    bash -n fixtures/generate.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
     node --check scripts/simulate.cjs
@@ -58,7 +58,7 @@ bench: ensure-fixtures
 
 bench-long: ensure-fixtures
     @mkdir -p target/bench
-    @if [ ! -s target/bench/long.flac ]; then ffmpeg -v error -nostdin -stream_loop 187 -i samples/01.flac -map 0:a:0 -vn -t 7200 -map_metadata -1 -c:a flac -compression_level 1 -threads 1 -n target/bench/long.flac; fi
+    @if [ ! -s target/bench/long.flac ]; then ffmpeg -v error -nostdin -stream_loop 187 -i target/samples/01.flac -map 0:a:0 -vn -t 7200 -map_metadata -1 -c:a flac -compression_level 1 -threads 1 -n target/bench/long.flac; fi
     cargo build --release --locked -p dubplate-engine --example profile
     /usr/bin/time -l target/release/examples/profile target/bench/long.flac
 

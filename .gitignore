@@ -1,7 +1,6 @@
 /target/
 /.direnv/
-/samples/
-/icons/App.iconset/
+/desktop/assets/icons/App.iconset/
 *.log
 .DS_Store
 .tear-failures/

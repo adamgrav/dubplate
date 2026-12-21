@@ -160,7 +160,7 @@ mod tests {
     fn linked_seconds_frequency_and_export() -> Result<()> {
         let cancel = Cancel::default();
         let a = media::read(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
             &cancel,
         )?;
         let mut s = analyze(

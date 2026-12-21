@@ -14,7 +14,7 @@ fn item(root: &Path) -> Result<Item> {
 }
 fn item_with_duration(root: &Path, seconds: &str) -> Result<Item> {
     let out = root.join("source.flac");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/01.flac");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac");
     let mut cmd = tools::command("ffmpeg");
     tools::input(&mut cmd, &source)?;
     cmd.args([
@@ -563,7 +563,7 @@ fn measure_conversion() -> Result<()> {
     let mut items = Vec::new();
     for name in ["01.flac", "05.flac"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../samples")
+            .join("../target/samples")
             .join(name)
             .canonicalize()?;
         items.push(Item {

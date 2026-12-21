@@ -259,7 +259,7 @@ mod tests {
     fn restart_and_shared_image_storage() -> Result<()> {
         let cancel = Cancel::default();
         let base = tempfile::tempdir()?;
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
         let tracks = [
             media::read(&dir.join("01.flac"), &cancel)?,
             media::read(&dir.join("02.flac"), &cancel)?,
