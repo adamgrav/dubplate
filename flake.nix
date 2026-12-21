@@ -10,6 +10,7 @@
     in
     {
       packages.${system} = {
+        dmg-tools = pkgs.python3.withPackages (ps: [ ps.dmgbuild ]);
         media-tools = import ./nix/media-tools.nix { inherit pkgs; };
         media-notices = import ./nix/media-notices.nix { inherit pkgs; };
         media-sources = import ./nix/media-sources.nix { inherit pkgs; };

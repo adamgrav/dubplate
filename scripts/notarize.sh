@@ -24,6 +24,7 @@ if [[ $# == 0 ]]; then
   fi
   notary history >/dev/null
   work=$(mktemp -d target/notary.XXXXXXXX)
+  echo "$identity" >"$work/identity"
   app="$work/Dubplate.app"
   /usr/bin/ditto target/Dubplate.app "$app"
   # Sign nested code first. Signing the bundle signs its main executable.
@@ -40,13 +41,28 @@ else
   echo "Usage: bash scripts/notarize.sh [target/notary.XXXXXXXX]" >&2
   exit 2
 fi
-id=$(field id "$work/submission.json")
-echo "Submission $id. Resume with: just notarize-resume $work"
-notary wait "$id" --timeout 30m >"$work/result.json"
-if [[ $(field status "$work/result.json") != Accepted ]]; then
-  echo "Notarization unsuccessful. See $work/result.json and $work/log.json" >&2
-  notary log "$id" >"$work/log.json"
-  exit 1
+finish_submission() {
+  local asset=$1 prefix=$2 id
+  id=$(field id "$work/${prefix}submission.json")
+  echo "Submission $id. Resume with: just notarize-resume $work"
+  notary wait "$id" --timeout 30m >"$work/${prefix}result.json"
+  if [[ $(field status "$work/${prefix}result.json") != Accepted ]]; then
+    notary log "$id" >"$work/${prefix}log.json"
+    echo "Notarization unsuccessful. See $work/${prefix}log.json" >&2
+    exit 1
+  fi
+  apple_tool stapler staple "$asset"
+  apple_tool stapler validate "$asset"
+}
+
+# The updater needs its own stapled app. Build the installer from that same copy.
+image="$work/Dubplate.dmg"
+if [[ ! -s "$work/dmg-submission.json" ]]; then
+  finish_submission "$app" ""
+  identity=$(cat "$work/identity")
+  bash scripts/dmg/build.sh "$app" "$work"
+  /usr/bin/codesign --force --timestamp --sign "$identity" --identifier io.github.adamgrav.Dubplate.dmg "$image"
+  notary submit "$image" >"$work/dmg-submission.json"
 fi
-apple_tool stapler staple "$app"
+finish_submission "$image" "dmg-"
 bash scripts/package.sh --notarized "$app"

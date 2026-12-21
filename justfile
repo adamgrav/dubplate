@@ -22,6 +22,8 @@ lint:
     nixfmt --check flake.nix nix/*.nix
     bash -n scripts/release.sh
     bash -n scripts/package.sh
+    bash -n scripts/dmg/build.sh
+    bash -n scripts/dmg/verify.sh
     bash -n scripts/notarize.sh
     bash -n fixtures/generate.sh
     node --check scripts/icon.cjs
