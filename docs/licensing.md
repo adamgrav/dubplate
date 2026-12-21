@@ -21,7 +21,7 @@ in the app. Finder opens the notices for that build in
 
 ## Before distributing a binary
 
-Run [the notarized build](testing.md#notarized-releases) to generate the app ZIP, the matching
+Run [the notarized build](testing.md#notarized-releases) to generate the DMG, app ZIP, the matching
 [media source archive](../nix/media-sources.nix), signed update manifest
 and SHA256SUMS together. The
 archive includes the upstream sources, patches, build instructions and the

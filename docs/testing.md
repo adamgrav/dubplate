@@ -17,7 +17,7 @@ for the generator. The automated tests do not send sound to an output device.
 | `just ui-gallery` | Rune renders and element trees in compact light and wide dark windows |
 | `just check-kid3` | An independent reader for the mixed-artist, two-disc export. Set `KID3_CLI` if `kid3-cli` is outside PATH. |
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
-| `just package` | Bundle, extract and test the local ad hoc build, then write the ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
+| `just package` | Bundle, extract and test the local ad hoc build, then write the DMG, ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
 
 Open `target/ui-gallery/index.html` to inspect the captures. Split, inline,
@@ -149,16 +149,23 @@ need no release credentials.
 
 Run `nix develop -c just notarize` from the intended release checkout.
 This signs a separate copy with hardened runtime and secure timestamps,
-submits the app to Apple and waits up to 30 minutes. It never publishes
+notarizes and staples the app, then builds, signs and notarizes the disk
+image. Allow up to 30 minutes per submission. It never publishes
 to GitHub. If waiting times out, run the printed `just notarize-resume`
 command inside the development shell. Keep the corresponding
 `target/notary.*` directory intact until verification finishes.
 
-Use only the ZIP, media sources, `latest.json` and `SHA256SUMS` from
+Use only the DMG, ZIP, media sources, `latest.json` and `SHA256SUMS` from
 `target/notarized/<version>/` after the command succeeds. The ZIP is rebuilt
 after stapling. The extracted app must pass signature, ticket, Gatekeeper,
 distribution and isolated media checks. The ZIP in the submission directory
 predates stapling. The files in `target/dist/` are for local testing.
+
+The packaging check mounts the DMG read-only and compares its app with
+the extracted ZIP. It also checks the Applications link, background and
+Finder layout. Open the final DMG in Finder to inspect the text, icon
+positions and footer with the path and status bars visible. Eject it
+before testing the upgrade.
 
 With the previous release ZIP in its own version directory, exercise the
 signed manifest, staging, swap, rollback and relaunch on temporary
@@ -166,10 +173,10 @@ copies. The test briefly opens and closes an isolated app on the desktop.
 Set the previous version to match the package being tested.
 
 ```sh
-nix develop -c just check-update 0.1.1
+nix develop -c just check-update 0.1.2
 ```
 
-Attach all four files together to the stable GitHub release tagged
+Attach all five files together to the stable GitHub release tagged
 `v<version>`. Keep the ZIP filename unchanged. The app reads
 `releases/latest/download/latest.json` and checks the Ed25519 signature
 and ZIP digest before trusting a replacement. A separate opt-in check,
