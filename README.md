@@ -15,12 +15,12 @@ is no library import, account, network lookup or telemetry.
 
 ## Install
 
-On an Apple Silicon Mac running macOS 14 or later, download **Dubplate-0.1.0-macOS-arm64.zip**
+On an Apple Silicon Mac running macOS 14 or later, download the **macOS-arm64.zip** file
 and **SHA256SUMS** from the same [release](https://github.com/adamgrav/dubplate/releases).
 In Terminal, check the ZIP from the folder where you saved it.
 
 ```sh
-shasum -a 256 Dubplate-0.1.0-macOS-arm64.zip
+shasum -a 256 Dubplate-*-macOS-arm64.zip
 ```
 
 Compare the result with the ZIP entry in `SHA256SUMS`. If it matches, unzip
@@ -28,10 +28,9 @@ the archive and drag **Dubplate** to Applications. The app includes [FFmpeg](htt
 and ffprobe under LGPL 2.1 or later, plus **Tidal Studies**, an original synthetic demo album.
 The matching media sources are attached to the same release.
 
-Version 0.1.0 is ad hoc signed. It has no Apple Developer ID signature or
-notarization, so macOS may block the first launch. If you trust the download,
-follow [Apple’s instructions for opening an unverified app](https://support.apple.com/en-us/102445).
-You can also build from source.
+For a Developer ID signed and notarized build, choose version 0.1.1 or later.
+The original 0.1.0 release and local development builds use ad hoc signatures.
+If macOS reports a problem, check the version and checksum before opening the app.
 
 ### Build from source
 

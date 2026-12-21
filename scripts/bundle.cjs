@@ -103,7 +103,7 @@ try {
   const old = join(stage, "previous.app");
   if (fs.existsSync(output)) {
     const id = tool("plutil", "-extract", "CFBundleIdentifier", "raw", join(output, "Contents/Info.plist")).trim();
-    if (!["local.dubplate.app", "local.dubplate.preview"].includes(id)
+    if (!["io.github.adamgrav.Dubplate", "local.dubplate.app", "local.dubplate.preview"].includes(id)
         || fs.lstatSync(output).isSymbolicLink()) throw Error("Unexpected item at " + output);
     fs.renameSync(output, old);
   }
