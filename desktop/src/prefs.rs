@@ -16,6 +16,9 @@ pub enum Theme {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub auto_check: bool,
+    pub auto_download: bool,
+    pub last_check: u64,
     pub theme: Theme,
     pub volume: f32,
     pub encoding: dubplate_engine::convert::Settings,
@@ -44,6 +47,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            auto_check: false,
+            auto_download: false,
+            last_check: 0,
             theme: Theme::System,
             volume: 0.6,
             encoding: Default::default(),

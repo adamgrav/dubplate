@@ -1,8 +1,9 @@
 # Dubplate
 
 Inspect a recording, edit an album and make listening copies in one offline Mac app.
-Dubplate opens files directly from Finder. Browsing and analysis are silent. There
-is no library import, account, network lookup or telemetry.
+Dubplate opens files directly from Finder. Browsing and analysis are silent.
+Your music stays on your Mac. No account, library import or telemetry is involved.
+Update checks are optional and off by default.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/album-dark.png">
@@ -31,6 +32,18 @@ The matching media sources are attached to the same release.
 For a Developer ID signed and notarized build, choose version 0.1.1 or later.
 The original 0.1.0 release and local development builds use ad hoc signatures.
 If macOS reports a problem, check the version and checksum before opening the app.
+
+### Software updates
+
+Install 0.1.2 manually if you’re upgrading from 0.1.0 or 0.1.1. From 0.1.2,
+choose **Dubplate → Check for Updates…** to check GitHub for a stable release.
+Choose **Download Update** to prepare a verified copy, then **Restart and
+Update** when you’re ready. Pause playback and finish any active file jobs first.
+If the app can’t replace itself, use the manual installation steps above.
+
+Open **Software Updates…** in the toolbar settings menu to enable daily
+checks and, optionally, automatic downloads. Dubplate only restarts when
+you ask. You can keep both options off and use the app entirely offline.
 
 ### Build from source
 

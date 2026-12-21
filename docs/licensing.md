@@ -22,7 +22,8 @@ in the app. Finder opens the notices for that build in
 ## Before distributing a binary
 
 Run [the notarized build](testing.md#notarized-releases) to generate the app ZIP, the matching
-[media source archive](../nix/media-sources.nix) and SHA256SUMS together. The
+[media source archive](../nix/media-sources.nix), signed update manifest
+and SHA256SUMS together. The
 archive includes the upstream sources, patches, build instructions and the
 locked Nix configuration for the media tools. Keep these downloads together
 on the same release.

@@ -27,6 +27,7 @@ mod tags;
 use icons::*;
 
 mod theme;
+mod updates;
 use theme::{Browser, Palette, Panel, Paper, Player, Textured};
 fn c(rgb: u32) -> Color {
     Color::srgb(rgb)
@@ -279,9 +280,11 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
         .item(PopupItem::new("clear", "Clear recent folders"))
         .item(PopupItem::new("layout", "Reset layout"))
         .separator()
+        .item(PopupItem::new("updates", "Software Updates…"))
         .item(PopupItem::new("help", "Dubplate Help"));
     tx.popup_menu(menu, "settings", |s: &mut State, pick, tx| {
         match pick {
+            Some("updates") => return s.show_updates(tx),
             Some("help") => return s.help(tx),
             Some("system") => s.prefs.theme = Theme::System,
             Some("light") => s.prefs.theme = Theme::Light,
@@ -855,6 +858,18 @@ fn status(s: &State, p: Palette) -> El {
                 .on_press(State::drafts_page),
         );
     }
+    if matches!(
+        s.updates.phase,
+        crate::update::Phase::Available
+            | crate::update::Phase::Ready
+            | crate::update::Phase::Manual
+    ) {
+        bar = bar.child(
+            button("status-update", "Update available", p)
+                .h(24.)
+                .on_press(State::show_updates),
+        );
+    }
     if s.ops.interrupted.is_some() {
         bar = bar.child(
             button("interrupted", "Review interrupted save", p)
@@ -919,6 +934,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // macOS draws native controls over a full-size content view. Rune
     // provides the current reservation including full-screen transitions.
     let insets = cx.chrome_insets();
+    if s.updates.visible {
+        cx.titlebar_height(TOOLBAR_HEIGHT);
+        return updates::view(s, p, insets);
+    }
     cx.titlebar_height(if s.ops.page == crate::operations::Page::Library {
         TOOLBAR_HEIGHT
     } else {

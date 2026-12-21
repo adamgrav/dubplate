@@ -135,6 +135,18 @@ another. With multiple identities, set `DUBPLATE_SIGNING_IDENTITY` to the
 40-character fingerprint from `security find-identity -v -p codesigning`.
 Keep the private key and password in Keychain.
 
+For each stable release, bump the desktop, engine and update signer versions
+together, refresh Cargo.lock and increment `CFBundleVersion` in
+`scripts/Info.plist`. The build number is the update sequence. Never reuse
+a published sequence for different bytes.
+
+The update signer uses the **Dubplate Update Signing** generic password in
+Keychain. Its account matches the public key in `desktop/update.pub`.
+Keep an encrypted backup of this item separate from the Developer ID identity.
+Restore the same item on a new release machine. Changing the public key
+requires a migration for existing installations. Local builds and tests
+need no release credentials.
+
 Run `nix develop -c just notarize` from the intended release checkout.
 This signs a separate copy with hardened runtime and secure timestamps,
 submits the app to Apple and waits up to 30 minutes. It never publishes
@@ -142,8 +154,24 @@ to GitHub. If waiting times out, run the printed `just notarize-resume`
 command inside the development shell. Keep the corresponding
 `target/notary.*` directory intact until verification finishes.
 
-Use only the ZIP, media sources and SHA256SUMS from
+Use only the ZIP, media sources, `latest.json` and `SHA256SUMS` from
 `target/notarized/<version>/` after the command succeeds. The ZIP is rebuilt
 after stapling. The extracted app must pass signature, ticket, Gatekeeper,
 distribution and isolated media checks. The ZIP in the submission directory
 predates stapling. The files in `target/dist/` are for local testing.
+
+With the previous release ZIP in its own version directory, exercise the
+signed manifest, staging, swap, rollback and relaunch on temporary
+copies. The test briefly opens and closes an isolated app on the desktop.
+Set the previous version to match the package being tested.
+
+```sh
+nix develop -c just check-update 0.1.1
+```
+
+Attach all four files together to the stable GitHub release tagged
+`v<version>`. Keep the ZIP filename unchanged. The app reads
+`releases/latest/download/latest.json` and checks the Ed25519 signature
+and ZIP digest before trusting a replacement. A separate opt-in check,
+`cargo test --locked -p dubplate-desktop public_download_redirects -- --ignored`,
+fetches only the current public release checksums through Rune.

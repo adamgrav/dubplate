@@ -24,6 +24,7 @@ mod simulate;
 mod tests;
 mod transport;
 mod ui;
+mod update;
 #[cfg(feature = "window-bench")]
 mod window_bench;
 use inspect::Inspect;
@@ -56,6 +57,7 @@ pub struct State {
     pub inspect: Inspect,
     pub scope: Scope,
     pub transport: transport::Transport,
+    pub updates: update::Updates,
     pub search: TextEdit,
     pub status: String,
     pub wake: Waker,
@@ -81,6 +83,7 @@ impl Default for State {
             inspect: Inspect::default(),
             scope: Scope::default(),
             transport: Default::default(),
+            updates: Default::default(),
             search: TextEdit::new(""),
             status: String::new(),
             wake: std::sync::Arc::new(|| {}),
@@ -313,6 +316,13 @@ impl State {
         tx.instant();
     }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.updates.visible {
+            if ev.key == Key::Escape {
+                self.updates.visible = false;
+                tx.instant();
+            }
+            return true;
+        }
         if self.ops.page == operations::Page::Drafts && ev.key == Key::Command('z') {
             self.draft_history(ev.mods.shift, tx);
             return true;
@@ -499,6 +509,7 @@ impl State {
         changed |= self.poll_batch();
         changed |= self.poll_queue(tx);
         changed |= self.poll_ops(tx);
+        changed |= self.poll_updates(tx);
         if changed {
             tx.instant();
         }
@@ -554,6 +565,7 @@ fn app() -> App<State> {
     };
     let app = App::new(spec)
         .titlebar(rune::Titlebar::new(ui::TOOLBAR_HEIGHT))
+        .menu_item(MenuItem::new("Check for Updates…", State::check_updates).id("check-updates"))
         .menu_item(MenuItem::about("About Dubplate", about).id("about"))
         .menu_item(menu(
             "Open Files or Folder…",
@@ -612,6 +624,9 @@ fn app() -> App<State> {
         )
         .on_open_files(|s, paths, tx| s.open(paths.to_vec(), false, tx))
         .on_quit_request(|s, tx| {
+            if s.updates.restarting {
+                return s.quit_for_update(tx);
+            }
             if s.ready_to_leave(tx) {
                 rune::QuitResponse::Quit
             } else {
@@ -635,6 +650,10 @@ fn app() -> App<State> {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+        update::supervise();
+    }
+
     #[cfg(not(feature = "snapshots"))]
     if std::env::args_os().skip(1).any(|flag| {
         matches!(

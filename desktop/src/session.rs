@@ -10,6 +10,7 @@ use rune::Tx;
 
 impl State {
     pub fn startup(&mut self, tx: &mut Tx) {
+        self.schedule_check(tx);
         if let Some(base) = self.ops.base.clone() {
             self.ops.notice_job = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
                 out.send(save::latest_interruption(&base).map_err(|e| format!("{e:#}")));

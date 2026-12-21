@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
     ("album", album),
+    ("updates", updates),
     ("spectrum", spectrum),
     ("classic", classic),
     ("inline", inline),
@@ -29,6 +30,14 @@ pub const ALL: &[Scene] = &[
     ("help", help),
     ("empty", empty),
 ];
+
+fn updates(s: &mut State) {
+    empty(s);
+    s.updates.visible = true;
+    s.prefs.auto_check = true;
+    s.updates.phase = crate::update::Phase::Available;
+    s.updates.version = "0.1.3".into();
+}
 
 fn empty(s: &mut State) {
     *s = State {
