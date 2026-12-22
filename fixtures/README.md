@@ -9,6 +9,12 @@ Reserve that directory for fixtures, as regeneration replaces those files.
 - Low Water and Buoy Lines exercise AAC and MP3 playback and tags.
 - Overfall is deliberately clipped. Use a low listening volume.
 
+The app bundle uses `generate.sh <output-directory> --demo` to make four-bar
+(9.6 second) versions of the first three tracks with more compressed cover art.
+The two Breakwater tracks retain the same source for A/B comparison. The bundle
+build checks that the album fits within 2 MiB. Development builds use the full
+five-track set for tests and benchmarks.
+
 No external recordings, samples, or online lookups are needed.
 
 [The cover generator](cover.rs) draws the album's coastal landscape with seeded
