@@ -344,7 +344,7 @@ fn tree(s: &State, p: Palette, width: f32) -> El {
         )
 }
 
-fn bookmarks(s: &State, p: Palette, favorites: bool, cap: usize) -> El {
+pub(super) fn bookmarks(s: &State, p: Palette, favorites: bool, cap: usize) -> El {
     let (key, title, paths, hide) = if favorites {
         (
             "favorites",

@@ -32,7 +32,8 @@ const fixtures = {
     history: ["history", "back"],
     updates: ["software-updates", "daily-updates", "auto-download", "download-update", "update-notes"],
     help: ["help-scroll", "guide"],
-    empty: ["window", "open"],
+    empty: ["welcome", "open", "demo"],
+    recent: ["welcome", "open", "demo", "favorites-0", "recent-0", "recent-4"],
 };
 const sizes = [[970, 660, "light", 1], [1440, 900, "dark", 2]];
 const both = [...sizes, [970, 660, "dark", 1], [1440, 900, "light", 2]];

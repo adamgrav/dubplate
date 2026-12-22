@@ -85,8 +85,11 @@ try {
   // Never pick up local edits, personal artwork or an unrelated file that
   // happens to share a name with one of the developer fixtures.
   const demos = join(stage, "generated");
-  exec("bash", ["fixtures/generate.sh", demos], { stdio: "inherit" });
-  for (const f of ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"]) {
+  exec("bash", ["fixtures/generate.sh", demos, "--demo"], { stdio: "inherit" });
+  const tracks = ["01.flac", "02.flac", "03.m4a"];
+  const size = tracks.reduce((n, f) => n + fs.statSync(join(demos, f)).size, 0);
+  if (size > 2 * 1024 * 1024) throw Error("Demo album exceeds 2 MiB");
+  for (const f of tracks) {
     fs.copyFileSync(join(demos, f), join(resources, "samples", f));
   }
   relocate("target/packaged/dubplate-desktop", binary);

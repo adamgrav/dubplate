@@ -21,7 +21,9 @@ fn main() {
     let mut old = 0.;
     let mut echo = vec![0.; 21600];
     let mut smooth = 0.;
-    let bars = [16, 12, 8, 12][song];
+    let bars = std::env::args()
+        .nth(2)
+        .map_or([16, 12, 8, 12][song], |n| n.parse().unwrap());
     for i in 0..(bars * rate * 24 / 10) {
         let time = i as f64 / rate as f64;
         let beat = time / 0.6;

@@ -63,9 +63,15 @@ The first build fetches dependencies. The finished app runs without Nix.
 Dubplate follows the system appearance. In **View options** at the top right,
 choose [Light](docs/screenshots/album.png) or [Dark](docs/screenshots/album-dark.png) to override it.
 
+## Open your music
+
+Drop audio files or a folder onto the start screen, press **⌘O**, or pick a
+favorite or recent folder. To resume where you left off, enable **Reopen last
+folder at launch** in **View options**. The demo only opens when you choose it.
+
 ## Try a track
 
-1. Open the demo with **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
+1. Choose **Try demo album** or press **⇧⌘D**, select **Breakwater**, then press **⌘B** and **⌘2**.
    A stays pinned while the selection drives B. Compare the energy above 12 kHz.
    Paired readings run from A to B. Gray hatching marks time or frequencies
    outside a track’s measured range. Choose **Difference** to see where the

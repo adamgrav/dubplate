@@ -78,6 +78,8 @@ pub fn scroll(start: Instant, tx: &mut rune::Tx) {
 pub fn run(start: Instant) {
     let app = crate::app().with_state(State::default());
     let control = app.handle();
+    let demo = app.handle();
+    let app = app.on_ready(move |_| demo.update(State::demo));
     let mut first = true;
     let mut rows = false;
     let mut loaded = false;

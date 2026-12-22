@@ -34,7 +34,7 @@ pub fn check() -> Result<()> {
     let mut patch = Patch::default();
     patch.put(&source.tags, "ALBUMARTIST", vec!["Dubplate".into()])?;
     let mut plots = Vec::new();
-    for name in ["01.flac", "02.flac", "03.m4a", "04.mp3", "05.flac"] {
+    for name in ["01.flac", "02.flac", "03.m4a"] {
         let t = media::read(&root.join(name), &cancel)?;
         ensure!(t.get("ALBUM") == "Tidal Studies", "Invalid demo metadata");
         let preview = art::embedded(&t.path)?
@@ -47,7 +47,7 @@ pub fn check() -> Result<()> {
         );
         let s = analysis::analyze(&t, analysis::Request::default(), &cancel, |_| {})?;
         ensure!(
-            s.complete && s.measured > 16.,
+            s.complete && s.measured >= 9.5,
             "Incomplete analysis of {name}"
         );
         if plots.len() < 2 {
@@ -101,7 +101,7 @@ pub fn check() -> Result<()> {
         }
         if matches!(format, convert::Format::Flac | convert::Format::Opus) {
             let zoom = analysis::Request {
-                start: 14.5,
+                start: 2.5,
                 length: Some(2.),
                 ..Default::default()
             };

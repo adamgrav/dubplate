@@ -134,6 +134,47 @@ fn field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
 fn chrome_padding(inset: f32) -> f32 {
     if inset > 0. { inset + 26. } else { 18. }
 }
+fn welcome(s: &State) -> bool {
+    s.library.roots.is_empty() && s.library.rows.is_empty() && s.scope.conversion.is_none()
+}
+
+fn start_page(s: &State, p: Palette) -> El {
+    let mut content = col()
+        .w(390.)
+        .gap(14.)
+        .items_center()
+        .child(icon(&FOLDER, 44.).color(if s.drag_over { p.accent } else { p.brand }))
+        .child(label("Drop audio files or a folder here", 22., 650., p.ink))
+        .child(
+            row()
+                .gap(8.)
+                .pb(10.)
+                .child(
+                    operations::primary("open", "Open files or folders…", p)
+                        .help("Open files or folders · ⌘O")
+                        .on_press(State::choose),
+                )
+                .child(
+                    button("demo", "Try demo album", p)
+                        .help("Open the demo album · ⇧⌘D")
+                        .on_press(State::demo),
+                ),
+        );
+    if !s.prefs.favorites.is_empty() {
+        content = content.child(sidebar::bookmarks(s, p, true, 3));
+    }
+    if !s.prefs.recent.is_empty() {
+        content = content.child(sidebar::bookmarks(s, p, false, 5));
+    }
+    col()
+        .key("welcome")
+        .w_full()
+        .grow(1.)
+        .center()
+        .grain(Paper, p)
+        .child(content)
+}
+
 fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El {
     let show_name = width - insets.leading - insets.trailing >= 988.;
     let logo = icon(&GROOVES, 29.).key("logo").color(p.brand);
@@ -145,6 +186,23 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
     let mut identity = row().items_center().gap(7.).child(logo);
     if show_name {
         identity = identity.child(label("Dubplate", 20., 730., p.ink).key("wordmark"));
+    }
+    if welcome(s) {
+        return row()
+            .key("toolbar")
+            .w_full()
+            .h(TOOLBAR_HEIGHT)
+            .window_drag()
+            .pl(chrome_padding(insets.leading))
+            .pr(chrome_padding(insets.trailing))
+            .items_center()
+            .gap(8.)
+            .grain(Panel, p)
+            .child(identity)
+            .child(spacer())
+            .child(button("history", "History", p).on_press(State::history_page))
+            .child(button("help", "Help", p).on_press(State::help))
+            .child(symbol("settings", "View options", &SETTINGS, p).on_press(settings_menu));
     }
     let mut group = row()
         .padding(3.)
@@ -840,7 +898,9 @@ fn status(s: &State, p: Palette) -> El {
         library::time(l.seconds),
         library::bytes(l.bytes)
     );
-    bar = bar.child(label(summary, 11.5, 480., p.muted));
+    if !welcome(s) {
+        bar = bar.child(label(summary, 11.5, 480., p.muted));
+    }
     if l.selected.len() > 1 {
         bar = bar.child(label(
             format!("{} selected", l.selected.len()),
@@ -888,7 +948,9 @@ fn status(s: &State, p: Palette) -> El {
     }
     let busy = l.scan.is_some() || l.priority.is_some() || s.inspect.busy() || s.scope.busy();
     let mut help = None;
-    let message = if s.drag_over {
+    let message = if s.drag_over && welcome(s) {
+        "Drop to open".into()
+    } else if s.drag_over {
         "Drop audio to open or an image to stage artwork".into()
     } else if l.scan.is_some() {
         format!("Reading tags   {}/{}", l.loaded, l.rows.len())
@@ -965,6 +1027,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.end_comparison(tx);
                 s.dropped(files,tx);
             });
+    }
+    if welcome(s) {
+        return col()
+            .key("window")
+            .w_full()
+            .h_full()
+            .fill(p.paper)
+            .child(toolbar(s, p, insets, w))
+            .child(line(p))
+            .child(start_page(s, p))
+            .child(line(p))
+            .child(status(s, p))
+            .on_drop_hover_within(|s: &mut State, over, _| s.drag_over = over)
+            .on_drop_files(|s: &mut State, files, tx| s.dropped(files, tx));
     }
     let right = if s.prefs.show_inspector {
         s.prefs.inspector.clamp(236., (w * 0.34).clamp(236., 440.))
