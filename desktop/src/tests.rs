@@ -19,6 +19,12 @@ fn wait(rt: &mut Runtime<State>, f: impl Fn(&State) -> bool) {
     }
     rt.frame(DT);
 }
+fn open_demo(rt: &mut Runtime<State>) {
+    rt.frame(DT);
+    rt.click("demo");
+    loaded(rt);
+}
+
 fn loaded(rt: &mut Runtime<State>) {
     wait(rt, |s| {
         s.library.loaded >= 5 && s.library.scan.is_none() && !s.inspect.busy()
@@ -30,9 +36,58 @@ fn loaded(rt: &mut Runtime<State>) {
     );
 }
 #[test]
+fn startup_leaves_recent_folders_closed_until_selected_or_resume_is_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    std::fs::write(folder.join("Recording.wav"), silent_wav()).unwrap();
+    for resume in [false, true] {
+        let mut state = State::default();
+        state.prefs.remember(folder.clone());
+        state.prefs.resume = resume;
+        state.prefs.show_side = false;
+        state.layout = Layout::Spectrum;
+        let mut rt = app()
+            .with_state(state)
+            .headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+        rt.frame(DT);
+        if !resume {
+            assert!(rt.state.library.roots.is_empty() && rt.state.library.scan.is_none());
+            assert!(rt.presented("welcome").is_some());
+            assert!(rt.presented("open").is_some());
+            assert!(rt.presented("demo").is_some());
+            rt.click("recent-0");
+        }
+        wait(&mut rt, |s| {
+            s.library.loaded == 1 && s.library.scan.is_none()
+        });
+        assert_eq!(rt.state.library.roots, std::slice::from_ref(&folder));
+        assert!(!rt.state.library.demo);
+        assert!(rt.presented("welcome").is_none());
+    }
+}
+
+#[test]
+fn resume_without_recent_folders_stays_empty_and_demo_is_optional() {
+    let mut state = State::default();
+    state.prefs.resume = true;
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    rt.frame(DT);
+    assert!(rt.state.library.roots.is_empty() && rt.state.library.scan.is_none());
+    assert!(rt.presented("recent").is_none());
+    rt.key(KeyEvent {
+        key: Key::Command('d'),
+        mods: rune::Mods::SHIFT,
+    });
+    loaded(&mut rt);
+    assert!(rt.state.library.demo && rt.state.prefs.recent.is_empty());
+}
+
+#[test]
 fn browse_and_drop() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     assert!(rt.state.library.demo);
     assert_eq!(rt.state.library.active, Some(0));
     let rect = rt.presented("viewport").unwrap().0;
@@ -87,7 +142,7 @@ fn virtual_table_reaches_last_row() {
 #[test]
 fn compare_zoom_axis_and_export() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("compare");
     loaded(&mut rt);
     let p = rt.state.scope.reference.as_ref().unwrap();
@@ -156,7 +211,7 @@ fn compare_zoom_axis_and_export() {
 #[test]
 fn difference_switches_back_to_originals_and_exports_only_the_measured_view() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let ready = |s: &State| !s.scope.busy() && !s.inspect.busy();
     rt.click("compare");
     wait(&mut rt, ready);
@@ -220,7 +275,7 @@ fn difference_switches_back_to_originals_and_exports_only_the_measured_view() {
 fn mixed_custom_fields_distinguish_missing_and_cleared_values() {
     use crate::editor::TagAccess;
     let mut rt = app().headless_runtime_with_on_ready((1190., 755.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let s = &mut rt.state;
     let values = vec!["One".to_owned(), "Two".to_owned()];
     let track = s.library.rows[1].track.as_mut().unwrap();
@@ -249,7 +304,7 @@ fn mixed_custom_fields_distinguish_missing_and_cleared_values() {
 #[test]
 fn edit_mixed_artist_and_keyboard_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent::from(Key::Command('a')));
     rt.frame(DT);
     assert_eq!(rt.state.library.selected.len(), 5);
@@ -298,7 +353,7 @@ fn edit_mixed_artist_and_keyboard_undo() {
 #[test]
 fn spreadsheet_paste_and_validation() {
     let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent {
         key: Key::Down,
         mods: rune::Mods::SHIFT,
@@ -328,7 +383,7 @@ fn spreadsheet_paste_and_validation() {
 #[test]
 fn artwork_add_export_resize_and_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("art");
     rt.frame(DT);
     rt.click("back");
@@ -374,7 +429,7 @@ fn artwork_add_export_resize_and_undo() {
 #[test]
 fn batch_number_and_rename() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent::from(Key::Command('a')));
     rt.frame(DT);
     rt.click("batch");
@@ -477,7 +532,7 @@ fn demo_exports_copies_only() {
     let temp = tempfile::tempdir().unwrap();
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
     rt.state.ops.base = Some(temp.path().join("ops"));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("review-button");
     rt.frame(DT);
     assert!(!rt.state.ops.direct && !rt.state.can_update());
@@ -502,7 +557,7 @@ fn demo_exports_copies_only() {
 fn encode_and_compare_from_queue() {
     let temp = tempfile::tempdir().unwrap();
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("convert-button");
     wait(&mut rt, |s| !s.queue.busy());
     assert_eq!(rt.state.queue.tasks().len(), 1);
@@ -611,7 +666,7 @@ fn encode_and_compare_from_queue() {
 #[test]
 fn silent_transport_link_loop_pause_and_output_loss() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     assert!(!rt.state.transport.playing());
     rt.click("compare");
     wait(&mut rt, |s| !s.inspect.busy() && !s.scope.busy());
@@ -674,7 +729,7 @@ fn silent_transport_link_loop_pause_and_output_loss() {
 #[test]
 fn text_spaces_do_not_trigger_playback() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent::from(Key::Command('f')));
     rt.frame(DT);
     rt.key(KeyEvent::from(Key::Text(" ".into())));
@@ -796,7 +851,7 @@ fn rss_kib() -> usize {
 #[ignore = "opt-in release measurement with repeated selection and cancellation"]
 fn measure_selections() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let mut rss = vec![rss_kib()];
     let mut selections = Vec::new();
     let mut cancels = Vec::new();
@@ -901,7 +956,7 @@ fn active_row_reads_ahead_of_a_busy_folder_scan() {
 #[test]
 fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let at = rt.presented("columns").unwrap().0;
     let time = rt.presented("sort-Time").unwrap().0;
     assert!(time[0] + time[2] <= at[0]);
@@ -932,7 +987,7 @@ fn narrow_table_keeps_chosen_columns_visible_and_resizable() {
 #[test]
 fn drafts_follow_files_and_can_be_reopened_or_discarded() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.set_field("ALBUMARTIST", vec!["Ensemble".into()]);
     rt.key(KeyEvent::from(Key::Down));
     rt.frame(DT);
@@ -969,7 +1024,7 @@ fn drafts_follow_files_and_can_be_reopened_or_discarded() {
 #[test]
 fn invalid_date_does_not_commit_a_valid_prefix_on_navigation() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.set_field("DATE", vec!["2025-01-03".into()]);
     rt.click("tag-DATE");
     rt.key(KeyEvent::from(Key::Command('a')));
@@ -1034,7 +1089,7 @@ fn stopped_discovery_forgets_a_pending_jump_and_allows_explicit_reads() {
 fn folder_export_does_not_silently_save_a_partial_scan() {
     use operations::Group;
     let mut rt = app().headless_runtime_with_on_ready((1120., 720.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.library.cancelled = true;
     assert!(rt.state.items(Group::Folder).is_err());
     assert_eq!(rt.state.items(Group::Selection).unwrap().len(), 1);
@@ -1048,7 +1103,7 @@ fn folder_export_does_not_silently_save_a_partial_scan() {
 #[test]
 fn returning_to_a_recent_zoom_reuses_its_spectrum_and_pixels() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.focus_range(2., 3.);
     wait(&mut rt, |s| !s.inspect.busy());
     let original = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
@@ -1087,7 +1142,7 @@ fn returning_to_a_recent_zoom_reuses_its_spectrum_and_pixels() {
 #[test]
 fn older_zooms_reuse_measurements_at_the_current_scale() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.focus_range(2., 3.);
     wait(&mut rt, |s| !s.inspect.busy());
     let original = rt.state.inspect.plot.as_ref().unwrap().spectrum.clone();
@@ -1114,6 +1169,8 @@ fn mac_window_buttons_have_room_on_every_page() {
     use operations::Page;
     for width in [970., 1040., 1080., 1280.] {
         let mut rt = app().headless_runtime((width, 720.), Env::new(true, 2.));
+        rt.frame(DT);
+        rt.click("demo");
         for page in [
             Page::Library,
             Page::Review,
@@ -1220,7 +1277,7 @@ fn reload_keeps_filter_order_selection_and_marks_external_edits() {
 #[test]
 fn guide_preserves_the_working_album() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("track-2");
     rt.frame(DT);
     rt.click("settings");
@@ -1236,7 +1293,7 @@ fn guide_preserves_the_working_album() {
 #[test]
 fn copy_and_context_menu_use_edited_rows_and_preserve_selection() {
     let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent {
         key: Key::Down,
         mods: rune::Mods::SHIFT,
@@ -1288,7 +1345,7 @@ fn copy_and_context_menu_use_edited_rows_and_preserve_selection() {
 #[test]
 fn rapid_inspector_input_survives_a_row_change_before_the_next_frame() {
     let mut rt = app().headless_runtime_with_on_ready((1160., 760.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("tag-TITLE");
     rt.key(KeyEvent::from(Key::Command('a')));
     rt.key(KeyEvent::from(Key::Text("Afterglow".into())));
@@ -1319,7 +1376,7 @@ fn retry_queue_keeps_verified_files_and_rechecks_late_collisions() {
     use dubplate_engine::media::Stamp;
     let temp = tempfile::tempdir().unwrap();
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent {
         key: Key::Down,
         mods: rune::Mods::SHIFT,
@@ -1362,7 +1419,7 @@ fn retry_queue_keeps_verified_files_and_rechecks_late_collisions() {
 #[test]
 fn image_drops_stage_the_selection_without_reopening_the_album() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let at = Some((404., 320.));
     let image = library::samples().join("cover.jpg");
     rt.key(KeyEvent::from(Key::Command('a')));
@@ -1438,7 +1495,7 @@ fn draft_window(base: &std::path::Path) -> Runtime<State> {
         ..Default::default()
     });
     let mut rt = rt.headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt
 }
 
@@ -1627,7 +1684,7 @@ fn quitting_with_an_incoming_cover_finishes_the_draft() {
 #[test]
 fn first_edit_marker_keeps_the_inline_field_focused() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent::from(Key::Function(2)));
     rt.frame(DT);
     rt.frame(DT);
@@ -1644,7 +1701,7 @@ fn first_edit_marker_keeps_the_inline_field_focused() {
 #[test]
 fn leaving_an_inline_edit_restores_the_inspector_and_another_keyboard_edit() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     for (n, title) in ["First", "Second", "Third"].into_iter().enumerate() {
         rt.key(KeyEvent::from(Key::Function(2)));
         rt.frame(DT);
@@ -1714,7 +1771,7 @@ fn preview_explains_mono_limits_and_rechecks_when_quality_changes() {
 fn accessibility_exposes_track_positions_and_selection_actions() {
     use rune::rune_a11y::{Action, Role};
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.frame(DT);
     let tree = rt.accessibility_tree();
     let node = |key: &str| {
@@ -1758,7 +1815,7 @@ fn accessibility_exposes_track_positions_and_selection_actions() {
 fn accessibility_can_seek_and_adjust_volume_without_starting_audio() {
     use rune::rune_a11y::{Action, ActionData};
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.frame(DT);
     let initial = rt.state.library.chosen();
     assert!(rt.accessibility_action(
@@ -2069,7 +2126,7 @@ fn a_mixed_selection_explains_copy_only_before_editing() {
 #[test]
 fn shared_edits_collapse_without_losing_the_individual_review() {
     let mut rt = app().headless_runtime_with_on_ready((1120., 720.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.key(KeyEvent::from(Key::Command('a')));
     rt.frame(DT);
     rt.state
@@ -2111,7 +2168,7 @@ fn read_only_metadata_offers_conversion_without_an_invalid_save() {
 #[test]
 fn numbering_one_song_preserves_totals_unless_explicitly_set() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.set_field("TRACKTOTAL", vec!["11".into()]);
     rt.click("batch");
     wait(&mut rt, |s| !s.batch.changes.is_empty());
@@ -2137,7 +2194,7 @@ fn numbering_one_song_preserves_totals_unless_explicitly_set() {
 #[test]
 fn panes_move_as_one_and_covers_stay_in_their_panes_on_every_frame() {
     let mut rt = app().headless_runtime_with_on_ready((1440., 900.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("art");
     wait(&mut rt, |s| {
         s.artwork.preview().is_some() && !s.artwork.busy()
@@ -2268,7 +2325,7 @@ fn comparing_preserves_filtered_album_scroll_selection_and_drafts() -> anyhow::R
 fn transport_keys_follow_visible_order_and_respect_text_edits() {
     use rune::Mods;
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.library.order = vec![2, 0, 4];
     rt.key(KeyEvent::from(Key::Right));
     rt.frame(DT);
@@ -2455,7 +2512,7 @@ fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> an
 fn tree_ranges_follow_filenames_when_the_table_is_sorted() {
     use rune::{Mods, PhysicalInput};
     let mut rt = app().headless_runtime_with_on_ready((1120., 800.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     wait(&mut rt, |s| !s.browser.busy());
     rt.click("sort-Time");
     rt.frame(DT);
@@ -2528,7 +2585,7 @@ fn parent_listing_and_folder_filter_keep_the_album_in_view() -> anyhow::Result<(
 #[test]
 fn tree_keeps_room_for_files_in_a_compact_window() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.library.demo = false;
     rt.state.set_field("ALBUM", vec!["Draft".into()]);
     for n in 0..8 {
@@ -2553,7 +2610,7 @@ fn tree_keeps_room_for_files_in_a_compact_window() {
 #[test]
 fn field_picker_accepts_clicks_keyboard_and_unlisted_names() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("raw");
     rt.frame(DT);
     rt.click("field-list");
@@ -2625,7 +2682,7 @@ fn field_picker_accepts_clicks_keyboard_and_unlisted_names() {
 #[test]
 fn field_rules_follow_the_strictest_selected_writer() {
     let mut rt = app().headless_runtime_with_on_ready((1150., 780.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.set_field("BPM", vec!["128.5".into()]);
     assert_eq!(rt.state.library.track().unwrap().get("BPM"), "128.5");
     rt.state.library.rows[3].track.as_mut().unwrap().tag_types = vec!["ID3v2.3".into()];
@@ -2662,7 +2719,7 @@ fn field_rules_follow_the_strictest_selected_writer() {
 #[test]
 fn id3_checks_pairs_in_the_inspector_and_accepts_a_number_with_its_total() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("track-3");
     loaded(&mut rt);
     assert_eq!(rt.state.library.track().unwrap().codec, "MP3");
@@ -2726,7 +2783,7 @@ fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow
     use dubplate_engine::convert::{Format, Metadata};
     let temp = tempfile::tempdir()?;
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.prefs.encoding.metadata = Metadata::AudioOnly;
     rt.click("convert-button");
     rt.frame(DT);
@@ -2769,7 +2826,7 @@ fn guided_presets_keep_destination_pattern_and_deliberate_tag_policy() -> anyhow
 fn preset_sizes_follow_selection_and_survive_naming_errors() {
     use dubplate_engine::convert::Format;
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("convert-button");
     wait(&mut rt, |s| s.queue.sizes.is_some() && !s.queue.busy());
     let first = rt.state.queue.sizes.clone().unwrap();
@@ -2804,7 +2861,7 @@ fn my_presets_recall_settings_and_default_without_a_destination() {
     }
     let dir = tempfile::tempdir().unwrap();
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("convert-button");
     rt.click("destination");
     rt.resolve_file_dialog(Some(dir.path().to_owned())).unwrap();
@@ -2844,7 +2901,7 @@ fn my_presets_recall_settings_and_default_without_a_destination() {
     let json = serde_json::to_string(&rt.state.prefs).unwrap();
     assert!(!json.contains(&dir.path().to_string_lossy().to_string()));
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.prefs = serde_json::from_str(&json).unwrap();
     rt.click("convert-button");
     wait(&mut rt, |s| !s.queue.busy());
@@ -2868,7 +2925,7 @@ fn tagged_workspace() -> Runtime<State> {
     let mut rt = app()
         .with_state(State::default())
         .headless_runtime_with_on_ready((1280., 820.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     let lib = &mut rt.state.library;
     let source = lib.track().unwrap().clone();
     for i in lib.rows.len()..10_000 {
@@ -2967,7 +3024,7 @@ fn measure_workspace() {
 fn appearance_changes_keep_the_active_edit_and_analysis() {
     use crate::prefs::Theme;
     let mut rt = app().headless_runtime_with_on_ready((1390., 875.), Env::new(false, 2.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.state.set_field("TITLE", vec!["Harbour lights".into()]);
     rt.frame(DT);
     let draft = rt.state.editor.history.pending().clone();
@@ -3004,7 +3061,7 @@ fn palette_switch_reuses_both_analyses_and_keeps_db_scale() {
         serde_json::from_str(r#"{"logarithmic":true,"floor":-80,"ceiling":8000}"#).unwrap();
     assert_eq!(old.palette, ColorMap::Breakwater);
     let mut rt = app().headless_runtime_with_on_ready((1190., 755.), Env::new(true, 1.));
-    loaded(&mut rt);
+    open_demo(&mut rt);
     rt.click("compare");
     let ready = |s: &State| !s.inspect.busy() && !s.scope.busy();
     wait(&mut rt, ready);

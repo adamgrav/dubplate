@@ -16,12 +16,8 @@ impl State {
                 out.send(save::latest_interruption(&base).map_err(|e| format!("{e:#}")));
             }));
         }
-        if !self.started {
-            if self.prefs.resume && !self.prefs.recent.is_empty() {
-                self.reopen(tx);
-            } else {
-                self.demo(tx);
-            }
+        if !self.started && self.prefs.resume && !self.prefs.recent.is_empty() {
+            self.reopen(tx);
         }
     }
     pub fn reopen(&mut self, tx: &mut Tx) {

@@ -29,6 +29,7 @@ pub const ALL: &[Scene] = &[
     ("history", history),
     ("help", help),
     ("empty", empty),
+    ("recent", recent),
 ];
 
 fn updates(s: &mut State) {
@@ -44,6 +45,21 @@ fn empty(s: &mut State) {
         started: true,
         ..State::default()
     };
+}
+
+fn recent(s: &mut State) {
+    empty(s);
+    s.prefs.favorites = vec!["Recordings".into(), "Field notes".into()];
+    s.prefs.recent = [
+        "Tidal Studies",
+        "Winter sessions",
+        "Room tone",
+        "Live sets",
+        "Demos",
+        "Archive",
+    ]
+    .map(Into::into)
+    .into();
 }
 
 fn wait(mut ready: impl FnMut() -> bool) {
