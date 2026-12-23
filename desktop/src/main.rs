@@ -184,7 +184,12 @@ impl State {
         if self.ops.writing || self.library.roots.is_empty() {
             return;
         }
-        let selection = self.library.selection();
+        // A reload that is still running has not brought its selection back yet.
+        let selection = self
+            .library
+            .restore
+            .take()
+            .unwrap_or_else(|| self.library.selection());
         let query = self.search.text.clone();
         let sort = self.library.sort;
         self.open(self.library.roots.clone(), self.library.demo, tx);

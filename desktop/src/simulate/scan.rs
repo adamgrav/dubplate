@@ -3,7 +3,7 @@ use crate::{
     jobs::{Job, Output},
     library::Found,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::PathBuf};
 
 // Deliver the discovery and tag batches separately. A focused read may win
 // against the background scan, and an obsolete producer may reply late.
@@ -15,7 +15,12 @@ pub(super) struct Scan {
     listed: bool,
     next: usize,
     loaded: BTreeSet<usize>,
+    /// What a reload has to bring back once it finishes or is cancelled.
+    kept: Option<Marked>,
 }
+
+/// The active track and every selected track, by path.
+type Marked = (Option<PathBuf>, BTreeSet<PathBuf>);
 
 #[derive(Copy, Clone, Serialize, Deserialize)]
 pub(super) enum Action {
@@ -34,7 +39,17 @@ pub(super) enum Action {
 }
 
 impl Scan {
+    fn marked(&self) -> Marked {
+        let l = &self.window.rt.state.library;
+        let path = |i: usize| l.rows[i].path.clone();
+        (
+            l.active.map(path),
+            l.selected.iter().copied().map(path).collect(),
+        )
+    }
     fn begin(&mut self, reload: bool) {
+        // A second reload keeps what the first one has yet to bring back.
+        self.kept = reload.then(|| self.kept.take().unwrap_or_else(|| self.marked()));
         if self.scan.is_some() {
             self.stale = self.scan.take();
         }
@@ -71,6 +86,7 @@ impl Model for Scan {
             listed: false,
             next: 0,
             loaded: BTreeSet::new(),
+            kept: None,
         };
         model.begin(false);
         Ok(model)
@@ -103,6 +119,7 @@ impl Model for Scan {
 
     fn act(&mut self, action: Action) -> Result<(), Failure> {
         use Action::*;
+        let before = self.marked();
         let w = &mut self.window;
         match action {
             Open | Reload => self.begin(matches!(action, Reload)),
@@ -161,6 +178,16 @@ impl Model for Scan {
             End => w.key(Key::End),
             All => w.key(Key::Command('a')),
             Sort => w.click("sort-Title")?,
+        }
+        match action {
+            // A choice made during a reload replaces the earlier selection.
+            Down | End | All => self.kept = None,
+            Open | Reload | Paths | Sort => {}
+            Tags | Focused | Late | Finish | Cancel => {
+                let ended = matches!(action, Finish | Cancel);
+                let expected = self.kept.take_if(|_| ended).unwrap_or(before);
+                check("selection-kept", self.marked(), expected)?;
+            }
         }
         let s = &self.window.rt.state;
         let l = &s.library;

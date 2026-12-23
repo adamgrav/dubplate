@@ -74,6 +74,19 @@
     ]
   },
   {
+    "model": "scan",
+    "token": "tpbt1_VFBCVAEBm3hcp5UqO_QHAAABAAAAAAACCgAAAAAAAQoAAAAAAAABAAAAAAABCgAAAAAAAAEAAAAAAAgKAAAAAGNIEC4",
+    "steps": [
+      "Paths",
+      "Down",
+      "Reload",
+      "Paths",
+      "Reload",
+      "Paths",
+      "Finish"
+    ]
+  },
+  {
     "model": "inline",
     "token": "tpbt1_VFBCVAEBajZm0dp5dkkCAAQGAAAAAAABBAAAAADe0zI2",
     "steps": [
