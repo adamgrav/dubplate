@@ -95,7 +95,7 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         unavailable = format!("Export copies only · {reason} Originals and drafts stay in place.");
         &unavailable
     } else if ops.direct {
-        "Each verified file replaces its original on local APFS. Originals stay available in History until cleanup."
+        "Each verified file replaces its original. Originals stay available in History until cleanup."
     } else {
         "Write verified copies to a new folder. Existing names are never overwritten."
     };

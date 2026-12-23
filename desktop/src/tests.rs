@@ -468,7 +468,6 @@ fn batch_number_and_rename() {
     assert!(rt.state.editor.history.pending().is_empty());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn save_review_restores_and_cleans() {
     let temp = tempfile::tempdir().unwrap();
@@ -2069,7 +2068,6 @@ fn two_disc_paste_rename_restart_and_export() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn shared_album_artist_and_cover_survive_a_direct_album_save() -> anyhow::Result<()> {
     use dubplate_engine::{

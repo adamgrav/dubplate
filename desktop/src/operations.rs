@@ -109,6 +109,8 @@ pub enum Exit {
     Waiting,
     Ready,
 }
+/// Files put back in place at launch and the name of an interrupted journal.
+pub type Notice = Result<(usize, Option<String>), String>;
 #[derive(Default)]
 pub struct Operations {
     pub page: Page,
@@ -131,7 +133,7 @@ pub struct Operations {
     pub quit: Exit,
     pub revision: u64,
     pub draft_paths: Vec<PathBuf>,
-    pub notice_job: Option<Job<Result<Option<String>, String>>>,
+    pub notice_job: Option<Job<Notice>>,
     pub interrupted: Option<String>,
     task: Option<Job<Result<Event>>>,
     pub base: Option<PathBuf>,
@@ -524,6 +526,9 @@ impl State {
             self.ops.error = Some("Missing local journal directory".into());
             return;
         };
+        if plan.update {
+            self.release_files();
+        }
         self.ops.writing = true;
         self.ops.message = "Preparing verified files…".into();
         self.ops.task = Some(Job::launch(Lane::Output, &self.wake, move |out| {
@@ -692,6 +697,7 @@ impl State {
         let Some(base) = self.ops.base.clone() else {
             return;
         };
+        self.release_files();
         self.ops.writing = true;
         self.ops.error = None;
         self.ops.message = "Checking file identities…".into();
@@ -749,8 +755,23 @@ impl State {
         }));
         tx.instant();
     }
+    /// Windows can't replace a file that a decoder has open.
+    fn release_files(&mut self) {
+        self.transport.pause();
+        if self.inspect.busy() {
+            self.inspect = Default::default();
+        }
+        if let Some(r) = &mut self.scope.reference {
+            r.view.cancel();
+        }
+        if let Some(d) = &mut self.scope.difference {
+            d.cancel();
+        }
+    }
     fn reload_published(&mut self, rows: Vec<Refresh>) {
         if rows.is_empty() {
+            // Resume an analysis that made way for the save.
+            self.refresh();
             return;
         }
         let mut changed = vec![];
@@ -815,6 +836,7 @@ impl State {
                     self.ops.writing = false;
                     self.ops.message.clear();
                     self.ops.error = Some(format!("{e:#}"));
+                    self.refresh();
                 }
                 Ok(Event::Lines(rows)) => {
                     self.ops.grouped = (0..rows.len()).filter(|&i| rows[i].count > 0).collect();

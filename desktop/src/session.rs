@@ -13,7 +13,13 @@ impl State {
         self.schedule_check(tx);
         if let Some(base) = self.ops.base.clone() {
             self.ops.notice_job = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
-                out.send(save::latest_interruption(&base).map_err(|e| format!("{e:#}")));
+                let settled = save::settle(&base);
+                let interrupted = save::latest_interruption(&base);
+                out.send(
+                    settled
+                        .and_then(|count| Ok((count, interrupted?)))
+                        .map_err(|e| format!("{e:#}")),
+                );
             }));
         }
         if !self.started && self.prefs.resume && !self.prefs.recent.is_empty() {
@@ -65,12 +71,17 @@ impl State {
         let events = Job::drain(&mut self.ops.notice_job, 2);
         let changed = !events.is_empty();
         for event in events {
-            match event {
+            if let Ok((count @ 1.., _)) = event {
+                self.status = format!(
+                    "Put {count} files back in place after an interrupted save. Reload the folder to see them."
+                );
+            }
+            match event.map(|(_, name)| name) {
                 Ok(Some(name)) if self.prefs.reviewed.as_ref() != Some(&name) => {
                     self.ops.interrupted = Some(name)
                 }
                 Ok(_) => {}
-                Err(message) => self.status = format!("Cannot read recovery log: {message}"),
+                Err(message) => self.status = format!("Check History. {message}"),
             }
         }
         changed
