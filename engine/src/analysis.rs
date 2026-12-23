@@ -5,7 +5,7 @@ use crate::{
     tools::{self, Cancel},
 };
 use anyhow::{Result, bail, ensure};
-use rustfft::{Fft, FftPlanner, num_complex::Complex32};
+use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::sync::Arc;
@@ -113,9 +113,10 @@ struct Accumulator {
     expected: usize,
     count: usize,
     window: Vec<f32>,
-    fft: Arc<dyn Fft<f32>>,
+    fft: Arc<dyn RealToComplex<f32>>,
     scratch: Vec<Complex32>,
-    data: Vec<Complex32>,
+    data: Vec<f32>,
+    spectrum: Vec<Complex32>,
     // The overlap is interleaved by channel and starts with half a window of silence.
     buffer: Vec<f32>,
     filled: usize,
@@ -154,7 +155,7 @@ impl Accumulator {
             channels > 1 || matches!(request.channel, Channel::Max | Channel::Left),
             "Choose All or Left for mono audio"
         );
-        let fft = FftPlanner::<f32>::new().plan_fft_forward(n);
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(n);
         let meter = if channels <= 2 && request.length.is_none() && request.start == 0. {
             Some(Loudness::new(channels, rate))
         } else {
@@ -169,9 +170,10 @@ impl Accumulator {
             window: (0..n)
                 .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos())
                 .collect(),
-            scratch: vec![Complex32::default(); fft.get_inplace_scratch_len()],
+            scratch: fft.make_scratch_vec(),
+            data: fft.make_input_vec(),
+            spectrum: fft.make_output_vec(),
             fft,
-            data: vec![Complex32::default(); n],
             buffer: vec![0.; n * channels],
             filled: n / 2,
             powers: vec![0.; n / 2],
@@ -380,20 +382,25 @@ impl Accumulator {
                         } else {
                             frame[0] - frame[1]
                         };
-                        *p = Complex32::new(value * 0.5 * w, 0.);
+                        *p = value * 0.5 * w;
                     }
                 }
                 channel => {
                     let lane = if channel == Channel::Right { 1 } else { ch };
                     let samples = self.buffer[lane..].iter().step_by(self.channels);
                     for ((p, &w), &v) in input.zip(samples) {
-                        *p = Complex32::new(v * w, 0.);
+                        *p = v * w;
                     }
                 }
             }
             self.fft
-                .process_with_scratch(&mut self.data, &mut self.scratch);
-            for (i, (v, max)) in self.data[..rows].iter().zip(&mut self.powers).enumerate() {
+                .process_with_scratch(&mut self.data, &mut self.spectrum, &mut self.scratch)
+                .expect("buffers come from this transform");
+            for (i, (v, max)) in self.spectrum[..rows]
+                .iter()
+                .zip(&mut self.powers)
+                .enumerate()
+            {
                 let power = v.norm_sqr();
                 self.total += power as f64;
                 if i >= high_start {
