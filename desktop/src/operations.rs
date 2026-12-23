@@ -755,8 +755,11 @@ impl State {
         }));
         tx.instant();
     }
-    /// Windows can't replace a file that a decoder has open.
+    /// Windows can’t replace a file that a decoder has open.
     fn release_files(&mut self) {
+        if !cfg!(windows) {
+            return;
+        }
         self.transport.pause();
         if self.inspect.busy() {
             self.inspect = Default::default();
@@ -770,8 +773,10 @@ impl State {
     }
     fn reload_published(&mut self, rows: Vec<Refresh>) {
         if rows.is_empty() {
-            // Resume an analysis that made way for the save.
-            self.refresh();
+            if cfg!(windows) {
+                // Resume an analysis that made way for the save.
+                self.refresh();
+            }
             return;
         }
         let mut changed = vec![];
@@ -836,7 +841,9 @@ impl State {
                     self.ops.writing = false;
                     self.ops.message.clear();
                     self.ops.error = Some(format!("{e:#}"));
-                    self.refresh();
+                    if cfg!(windows) {
+                        self.refresh();
+                    }
                 }
                 Ok(Event::Lines(rows)) => {
                     self.ops.grouped = (0..rows.len()).filter(|&i| rows[i].count > 0).collect();
