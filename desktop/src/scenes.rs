@@ -9,6 +9,7 @@ pub const ALL: &[Scene] = &[
     ("album", album),
     ("updates", updates),
     ("spectrum", spectrum),
+    ("reveal", reveal),
     ("classic", classic),
     ("inline", inline),
     ("compare", compare),
@@ -92,10 +93,14 @@ fn tracks(s: &mut State) {
 fn settle(s: &mut State) {
     s.refresh();
     wait(|| {
-        s.poll_scope();
+        s.poll_scope(f64::INFINITY);
         s.poll_art();
         s.poll_batch();
-        !s.inspect.busy() && !s.scope.busy() && !s.artwork.busy() && !s.batch.busy()
+        !s.inspect.busy()
+            && !s.scope.busy()
+            && s.reveal_wake(0.).is_none()
+            && !s.artwork.busy()
+            && !s.batch.busy()
     });
     assert!(s.inspect.error.is_none() && s.batch.error.is_none());
 }
@@ -108,6 +113,11 @@ fn album(s: &mut State) {
 fn spectrum(s: &mut State) {
     album(s);
     s.layout = crate::Layout::Spectrum;
+}
+
+fn reveal(s: &mut State) {
+    album(s);
+    s.inspect.reveal.hold(0.55);
 }
 
 fn classic(s: &mut State) {

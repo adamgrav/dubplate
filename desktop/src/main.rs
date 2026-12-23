@@ -474,7 +474,7 @@ impl State {
         }
         true
     }
-    fn poll(&mut self, _now: f64, tx: &mut Tx) -> bool {
+    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         #[cfg(feature = "window-bench")]
         if let Some(start) = self.measure_scroll {
             window_bench::scroll(start, tx);
@@ -543,7 +543,10 @@ impl State {
         changed |= self.poll_notice();
         changed |= self.poll_transport();
         changed |= self.poll_edits();
-        changed |= self.poll_scope();
+        changed |= self.poll_scope(now);
+        if let Some(wait) = self.reveal_wake(now) {
+            tx.wake_after(std::time::Duration::from_secs_f64(wait));
+        }
         if self.scope.conversion.is_none() {
             changed |= self.poll_art();
         }

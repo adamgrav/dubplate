@@ -258,13 +258,13 @@ impl State {
             r.view.align(axis, &self.wake);
         }
     }
-    pub fn poll_scope(&mut self) -> bool {
-        let mut changed = self.inspect.poll();
+    pub fn poll_scope(&mut self, now: f64) -> bool {
+        let mut changed = self.inspect.poll(now);
         if let Some(d) = &mut self.scope.difference {
-            changed |= d.poll();
+            changed |= d.poll(now);
         }
         if let Some(r) = &mut self.scope.reference {
-            changed |= r.view.poll();
+            changed |= r.view.poll(now);
         }
         if changed {
             self.align();
@@ -275,6 +275,19 @@ impl State {
             changed = true;
         }
         changed || busy && self.scope.export.is_none()
+    }
+    /// Seconds until a spectrum on display needs the next step of its reveal.
+    pub fn reveal_wake(&self, now: f64) -> Option<f64> {
+        let scope = &self.scope;
+        [
+            Some(&self.inspect),
+            scope.difference.as_ref().map(|d| &d.view),
+            scope.reference.as_ref().map(|r| &r.view),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.reveal_wake(now))
+        .reduce(f64::min)
     }
     // The longest visible track can change while comparing or unpinning.
     // Keep the zoom level when it fits, then move the left edge if needed.

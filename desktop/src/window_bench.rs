@@ -92,6 +92,19 @@ pub fn run(start: Instant) {
         sample("Idle begin");
         thread::sleep(Duration::from_secs(4));
         sample("Idle end");
+        // Each track is new to the inspector, so every change measures and draws it.
+        sample("Before track changes");
+        *times.lock().unwrap() = Measurement::default();
+        for n in 1..=8 {
+            control.update(move |s, tx| {
+                s.library.select(n % 5, false, false);
+                s.refresh();
+                tx.instant();
+            });
+            thread::sleep(Duration::from_millis(1000));
+        }
+        times.lock().unwrap().report("Track changes 8 s");
+        sample("After track changes");
         control.update(|s, tx| {
             let Some(template) = s.library.track().cloned() else {
                 return;

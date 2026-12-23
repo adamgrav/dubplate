@@ -1,5 +1,8 @@
 use super::*;
-use crate::{State, inspect::Inspect};
+use crate::{
+    State,
+    inspect::{Inspect, Reveal},
+};
 use dubplate_engine::{
     analysis::{
         Channel, FFT_SIZES, Spectrum,
@@ -204,6 +207,36 @@ fn difference_metrics(m: Measures, width: f32, p: Palette) -> El {
             .w_full().help("Only the overlapping decoded audio is compared, at 32-bit float precision. Resampling and small time or level changes can affect the result."))
 }
 
+/// An image that a moving soft edge uncovers. At rest it draws without a clip.
+pub fn uncover(
+    key: &str,
+    image: &rune::Pixels,
+    motion: Option<(&Reveal, &rune::Live<f32>)>,
+    width: f32,
+) -> El {
+    let glide = rune::Spring::new(0.4, 0.);
+    let mut cover = el()
+        .key(key)
+        .role("presentation")
+        .absolute(0., 0.)
+        .w_full()
+        .h_full();
+    if let Some((reveal, share)) = motion {
+        cover = cover
+            .origin(0., 0.5)
+            .live_w_frac(share.smooth(glide))
+            .live_opacity(reveal.opacity.smooth(rune::Spring::new(0.12, 0.)))
+            .clip_fade_x_edges(0., width * Reveal::EDGE);
+    }
+    cover.child(
+        el().key("pixels")
+            .role("presentation")
+            .w_full()
+            .h_full()
+            .pixels(image),
+    )
+}
+
 fn panel(
     s: &State,
     t: &Track,
@@ -328,7 +361,15 @@ fn panel(
         .grow(1.)
         .min_w(0.)
         .h_full()
-        .pixels(&plot.image)
+        .child(uncover(
+            &format!("{key}-image"),
+            &plot.image,
+            inspect
+                .reveal
+                .moving()
+                .then_some((&inspect.reveal, &inspect.reveal.plot)),
+            width,
+        ))
         .cursor(Cursor::Crosshair)
         .on_pointer_move_local(|s: &mut State, e, tx| {
             s.scope.pointer = Some(((e.x / e.w).clamp(0., 1.), (e.y / e.h).clamp(0., 1.)));

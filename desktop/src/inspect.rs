@@ -7,7 +7,7 @@ use dubplate_engine::{
     media::{Stamp, Track},
     raster::{self, Axis, WAVE_H, WAVE_W},
 };
-use rune::{Pixels, Waker};
+use rune::{Live, Pixels, Waker};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,6 +29,89 @@ pub struct Plot {
     pub image: Pixels,
     pub wave: Pixels,
     pub axis: Axis,
+}
+/// Uncovers a fresh measurement from left to right. The edge glides between
+/// progress reports on the GPU, without rebuilding the view or its images.
+pub struct Reveal {
+    /// Uncovered share of the plot and waveform, up to `Reveal::WHOLE`.
+    pub plot: Live<f32>,
+    pub wave: Live<f32>,
+    pub opacity: Live<f32>,
+    phase: Phase,
+    sweeps_wave: bool,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    /// Nothing moves, so views draw without a clip.
+    Rest,
+    /// A measurement has started and has no plot yet.
+    Waiting,
+    /// The first plot must be drawn covered once before it can move.
+    Covered,
+    Moving,
+    /// The whole plot is available. The motion ends by this time.
+    Landing(f64),
+}
+impl Reveal {
+    /// Width of the soft edge as a share of the plot.
+    pub const EDGE: f32 = 0.12;
+    /// Moves the soft edge out of view.
+    const WHOLE: f32 = 1. + Self::EDGE;
+    /// By then the spring in `uncover` is within 0.2% of its end.
+    const SECONDS: f64 = 0.55;
+
+    pub fn moving(&self) -> bool {
+        !matches!(self.phase, Phase::Rest | Phase::Waiting)
+    }
+    /// Hold the edge still for a picture.
+    #[cfg(any(test, feature = "snapshots"))]
+    pub fn hold(&mut self, share: f32) {
+        self.plot.snap(share);
+        self.wave.snap(share);
+        self.phase = Phase::Moving;
+        self.sweeps_wave = true;
+    }
+    fn wait(&mut self, sweeps_wave: bool) {
+        self.phase = Phase::Waiting;
+        self.sweeps_wave = sweeps_wave;
+    }
+    fn cover(&mut self, s: &Spectrum) {
+        // A zoom that is ready at once only fades.
+        let fade = s.complete && s.request.length.is_some();
+        self.plot.snap(if fade { Self::WHOLE } else { 0. });
+        self.wave.snap(0.);
+        self.opacity.snap(if fade { 0. } else { 1. });
+        self.phase = Phase::Covered;
+    }
+    fn advance(&mut self, plot: &Plot, now: f64) {
+        let s = &plot.spectrum;
+        let share = |length: f64| {
+            if s.complete {
+                Self::WHOLE
+            } else {
+                (s.measured / length).clamp(0., 1.) as f32
+            }
+        };
+        self.plot.set(share(plot.axis.length));
+        self.wave.set(share(s.length));
+        self.opacity.set(1.);
+        self.phase = if s.complete {
+            Phase::Landing(now + Self::SECONDS)
+        } else {
+            Phase::Moving
+        };
+    }
+}
+impl Default for Reveal {
+    fn default() -> Self {
+        Self {
+            plot: Live::new(Self::WHOLE),
+            wave: Live::new(Self::WHOLE),
+            opacity: Live::new(1.),
+            phase: Phase::Rest,
+            sweeps_wave: false,
+        }
+    }
 }
 impl Plot {
     fn new(s: Arc<Spectrum>, axis: Axis) -> Self {
@@ -102,6 +185,7 @@ pub struct Inspect {
     pub pictures: Vec<Picture>,
     artwork_loaded: bool,
     pub plot: Option<Plot>,
+    pub reveal: Reveal,
     overview: Option<Plot>,
     previous: Option<Plot>,
     detail: VecDeque<Arc<Spectrum>>,
@@ -113,10 +197,12 @@ pub struct Inspect {
 }
 impl Inspect {
     pub fn measured(spectrum: Spectrum) -> Self {
-        Self {
+        let mut view = Self {
             latest: Some(Arc::new(spectrum)),
             ..Self::default()
-        }
+        };
+        view.reveal.wait(false);
+        view
     }
     pub fn overview(&self) -> Option<&Plot> {
         self.plot
@@ -126,6 +212,19 @@ impl Inspect {
     }
     pub fn wave_plot(&self) -> Option<&Plot> {
         self.overview().or(self.plot.as_ref())
+    }
+    /// The waveform's motion, unless a complete one is already on display.
+    pub fn wave_reveal(&self) -> Option<&Reveal> {
+        let overview = self.plot.as_ref()?.spectrum.request.length.is_none();
+        (overview && self.reveal.sweeps_wave && self.reveal.moving()).then_some(&self.reveal)
+    }
+    /// When the reveal next needs a poll, in seconds from now.
+    pub fn reveal_wake(&self, now: f64) -> Option<f64> {
+        match self.reveal.phase {
+            Phase::Covered => Some(0.),
+            Phase::Landing(end) => Some((end - now).max(0.)),
+            _ => None,
+        }
     }
     pub fn busy(&self) -> bool {
         self.task.is_some() || self.rendering.is_some()
@@ -171,6 +270,7 @@ impl Inspect {
         self.latest = None;
         self.task = None;
         self.error = None;
+        self.reveal.phase = Phase::Rest;
         // Take hits before inserting the current plot so the oldest
         // reusable measurement can't be evicted during a return.
         let mut cached = self
@@ -198,6 +298,7 @@ impl Inspect {
             self.latest = Some(spectrum);
             return;
         }
+        self.reveal.wait(self.overview.is_none());
         let artwork = !self.artwork_loaded;
         let track = t.clone();
         self.task = Some(Job::bounded(Lane::Inspect, wake, 2, move |out| {
@@ -247,10 +348,24 @@ impl Inspect {
             out.send(Plot::new(spectrum, axis));
         }));
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, now: f64) -> bool {
         let mut changed = false;
+        match (self.reveal.phase, &self.plot) {
+            // The view has drawn the covered plot since the last poll.
+            (Phase::Covered, Some(plot)) => self.reveal.advance(plot, now),
+            (Phase::Landing(end), _) if now >= end => {
+                self.reveal.phase = Phase::Rest;
+                changed = true;
+            }
+            _ => {}
+        }
         if self.rendering.is_some() {
             if let Some(plot) = Job::drain(&mut self.rendering, 2).pop() {
+                match self.reveal.phase {
+                    Phase::Waiting => self.reveal.cover(&plot.spectrum),
+                    Phase::Moving | Phase::Landing(_) => self.reveal.advance(&plot, now),
+                    Phase::Rest | Phase::Covered => {}
+                }
                 self.plot = Some(plot);
                 self.rendering = None;
                 changed = true;

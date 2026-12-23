@@ -168,10 +168,17 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
         .cursor(Cursor::Crosshair)
         .help("Click to seek · Drag to loop · Orange bars mark full-scale peaks, which can occur without audible distortion.")
         .on_drag(State::wave_drag);
-    if let Some(plot) = wave {
-        timeline = timeline.pixels(&plot.wave);
-    } else {
+    let motion = listen.and_then(|(_, v)| v.wave_reveal());
+    if wave.is_none() || motion.is_some() {
         timeline = timeline.child(el().absolute(0., 19.).w_full().h(2.).fill(p.line));
+    }
+    if let Some(plot) = wave {
+        timeline = timeline.child(super::chart::uncover(
+            "waveform-image",
+            &plot.wave,
+            motion.map(|r| (r, &r.wave)),
+            width,
+        ));
     }
     if let Some((lo, hi)) = t.drag.or(t.repeat) {
         timeline = timeline.child(

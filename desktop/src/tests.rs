@@ -3221,3 +3221,66 @@ fn palette_switch_reuses_both_analyses_and_keeps_db_scale() {
         }
     }
 }
+
+#[test]
+fn a_new_spectrum_is_uncovered_and_then_rests() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.click("demo");
+    wait(&mut rt, |s| s.inspect.plot.is_some());
+    let full = rt.presented("graph").unwrap().0[2];
+    for key in ["graph-image", "waveform-image"] {
+        assert!(rt.presented(key).is_none_or(|r| r.0[2] < full * 0.5));
+    }
+    let mut last = 0.;
+    let mut steps = 0;
+    for _ in 0..600 {
+        rt.frame(DT);
+        if !rt.state.inspect.reveal.moving() {
+            break;
+        }
+        let width = rt.presented("graph-image").map_or(0., |r| r.0[2]);
+        assert!(width >= last - 0.5, "moved back from {last} to {width}");
+        steps += usize::from(width > last + 0.5);
+        last = width;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(steps > 5, "{steps} steps");
+    assert!(last >= full, "{last} of {full}");
+    // Afterwards nothing keeps the window drawing, and the images fill their areas.
+    assert!(!rt.state.inspect.reveal.moving());
+    rt.frame(DT);
+    assert_eq!(rt.presented("graph-image").unwrap().0[2], full);
+    // A zoom leaves the complete waveform alone. Going back to the overview,
+    // which is still in memory, shows it at once.
+    rt.state.focus_range(5., 3.);
+    wait(&mut rt, |s| s.inspect.plot.is_some());
+    assert!(rt.state.inspect.wave_reveal().is_none());
+    wait(&mut rt, |s| !s.inspect.reveal.moving());
+    rt.state.reset_scope();
+    rt.frame(DT);
+    assert!(rt.state.inspect.plot.is_some() && !rt.state.inspect.reveal.moving());
+    assert_eq!(rt.presented("graph-image").unwrap().0[2], full);
+    // Another track sweeps.
+    rt.click("track-1");
+    wait(&mut rt, |s| s.inspect.plot.is_some());
+    assert!(rt.state.inspect.reveal.moving());
+}
+
+#[test]
+fn reduced_motion_shows_the_spectrum_without_a_sweep() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(DT);
+    rt.click("demo");
+    let mut widths = Vec::new();
+    wait(&mut rt, |s| s.inspect.plot.is_some());
+    while rt.state.inspect.reveal.moving() {
+        rt.frame(DT);
+        widths.extend(rt.presented("graph-image").map(|r| r.0[2].round() as i32));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    widths.dedup();
+    // One step per progress report at most, with nothing in between.
+    assert!(widths.len() <= 4, "{widths:?}");
+}

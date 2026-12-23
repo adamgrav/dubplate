@@ -61,8 +61,8 @@ impl Difference {
             self.view.error = Some("Comparison cancelled".into());
         }
     }
-    pub fn poll(&mut self) -> bool {
-        let mut changed = self.view.poll();
+    pub fn poll(&mut self, now: f64) -> bool {
+        let mut changed = self.view.poll(now);
         if self.task.is_none() {
             return changed;
         }
