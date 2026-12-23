@@ -321,7 +321,9 @@ pub struct Entry {
     pub stamp: Stamp,
     pub patch: Patch,
 }
-pub type Drafts = BTreeMap<PathBuf, Entry>;
+/// Every keystroke looks up each selected track several times. Ordered maps
+/// compare paths by component, which dominated typing in large selections.
+pub type Drafts = HashMap<PathBuf, Entry>;
 type Diff = Vec<(PathBuf, Option<Entry>)>;
 #[derive(Default)]
 pub struct History {

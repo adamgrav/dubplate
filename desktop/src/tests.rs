@@ -1022,6 +1022,30 @@ fn drafts_follow_files_and_can_be_reopened_or_discarded() {
 }
 
 #[test]
+fn drafts_are_listed_by_path() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
+    open_demo(&mut rt);
+    let source = rt.state.library.track().unwrap().clone();
+    let tracks: Vec<_> = (0..40)
+        .map(|n| dubplate_engine::media::Track {
+            path: format!("/album {}/track {n:02}.flac", n % 3).into(),
+            ..source.clone()
+        })
+        .collect();
+    rt.state
+        .editor
+        .history
+        .edit(tracks.iter().rev(), None, |_, t, patch| {
+            patch.put(&t.tags, "ALBUM", vec!["Ordered".into()])
+        })
+        .unwrap();
+    rt.state.refresh_drafts();
+    let paths = &rt.state.ops.draft_paths;
+    assert_eq!(paths.len(), 40);
+    assert!(paths.is_sorted());
+}
+
+#[test]
 fn invalid_date_does_not_commit_a_valid_prefix_on_navigation() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     open_demo(&mut rt);

@@ -53,7 +53,9 @@ impl State {
         tx.instant();
     }
     pub fn refresh_drafts(&mut self) {
-        self.ops.draft_paths = self.editor.history.pending().keys().cloned().collect();
+        let mut paths: Vec<_> = self.editor.history.pending().keys().cloned().collect();
+        paths.sort_unstable();
+        self.ops.draft_paths = paths;
     }
     pub fn draft_history(&mut self, redo: bool, tx: &mut Tx) {
         self.history(redo, tx);
