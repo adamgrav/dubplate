@@ -90,3 +90,28 @@ const icon = Buffer.concat([Buffer.alloc(8), ...entries]);
 icon.write("icns");
 icon.writeUInt32BE(icon.length, 4);
 fs.writeFileSync("desktop/assets/icons/App.icns", icon);
+// Windows reads the same PNG representations from an ICO directory.
+const sizes = [16, 32, 64, 128, 256];
+const images = sizes.map(dim =>
+  fs.readFileSync(
+    "desktop/assets/icons/App.iconset/icon_" +
+      (dim === 64 ? "32x32@2x" : dim + "x" + dim) +
+      ".png",
+  ),
+);
+const directory = Buffer.alloc(6 + 16 * sizes.length);
+directory.writeUInt16LE(1, 2);
+directory.writeUInt16LE(sizes.length, 4);
+let offset = directory.length;
+sizes.forEach((dim, i) => {
+  const at = 6 + 16 * i;
+  // A byte holds each dimension, so 256 is written as zero.
+  directory.writeUInt8(dim % 256, at);
+  directory.writeUInt8(dim % 256, at + 1);
+  directory.writeUInt16LE(1, at + 4);
+  directory.writeUInt16LE(32, at + 6);
+  directory.writeUInt32LE(images[i].length, at + 8);
+  directory.writeUInt32LE(offset, at + 12);
+  offset += images[i].length;
+});
+fs.writeFileSync("desktop/assets/icons/App.ico", Buffer.concat([directory, ...images]));

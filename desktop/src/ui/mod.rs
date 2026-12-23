@@ -191,7 +191,7 @@ fn start_page(s: &State, p: Palette) -> El {
                 .child(
                     operations::primary("open", "Open files or folders…", p)
                         .help(keys("Open files or folders · ⌘O"))
-                        .on_press(State::choose),
+                        .on_press(|s: &mut State, tx: &mut Tx| s.choose_near("open", tx)),
                 )
                 .child(
                     button("demo", "Try demo album", p)
@@ -308,7 +308,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         .child(
             click("open", "Open… · Files or folders", p)
                 .help(keys("Open files or folders · ⌘O"))
-                .on_press(State::choose)
+                .on_press(|s: &mut State, tx: &mut Tx| s.choose_near("open", tx))
                 .child(icon(&FOLDER, 16.).color(p.ink))
                 .child(label("Open…", 12.5, 550., p.ink)),
         )

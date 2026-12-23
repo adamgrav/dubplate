@@ -57,7 +57,14 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         .child(group(
             "Open and browse",
             &[
-                ("Open files or folders", "⌘O"),
+                (
+                    if cfg!(windows) {
+                        "Open folders"
+                    } else {
+                        "Open files or folders"
+                    },
+                    "⌘O",
+                ),
                 ("Reopen the most recent folder", "⇧⌘O"),
                 ("Open the demo album", "⇧⌘D"),
                 ("Light, dark or system appearance", "View options"),

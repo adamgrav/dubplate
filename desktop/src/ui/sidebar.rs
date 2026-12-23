@@ -297,7 +297,7 @@ fn tree(s: &State, p: Palette, width: f32) -> El {
         .child(
             symbol("folders", "Open files or folders… · ⌘O", &OPEN_FOLDER, p)
                 .w(26.)
-                .on_press(State::choose),
+                .on_press(|s: &mut State, tx: &mut Tx| s.choose_near("folders", tx)),
         );
     let list = col()
         .key("directory-rows")

@@ -34,7 +34,8 @@ use jobs::Job;
 use library::{Found, Library};
 use prefs::Settings;
 use rune::{
-    App, AppSpec, FileDialogOptions, Key, KeyEvent, MenuItem, Shortcut, TextEdit, Tx, Waker,
+    App, AppSpec, FileDialogOptions, Key, KeyEvent, MenuItem, PopupItem, PopupMenu, Shortcut,
+    TextEdit, Tx, Waker,
 };
 use scope::Scope;
 use std::path::PathBuf;
@@ -201,17 +202,49 @@ impl State {
         self.library.query = query.clone();
         self.search = TextEdit::new(&query);
     }
+    /// Windows has no dialog for both files and folders, so its buttons ask which.
+    pub fn choose_near(&mut self, button: &'static str, tx: &mut Tx) {
+        if !cfg!(windows) {
+            return self.choose(tx);
+        }
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("folder", "Open Folder…"))
+            .item(PopupItem::new("files", "Open Files…"));
+        tx.popup_menu(menu, button, |s: &mut State, pick, tx| match pick {
+            Some("folder") => s.choose(tx),
+            Some("files") => s.choose_files(tx),
+            _ => {}
+        });
+    }
     fn choose(&mut self, tx: &mut Tx) {
+        if !cfg!(windows) {
+            return self.choose_files(tx);
+        }
         let options = FileDialogOptions {
-            title: "Open audio files or folders".into(),
-            allow_directories: true,
+            title: "Open folders".into(),
             ..Default::default()
         };
-        tx.open_files(options, |s: &mut State, result, tx| match result {
-            Ok(Some(paths)) => s.open(paths, false, tx),
+        tx.open_folders(options, State::chosen);
+    }
+    fn choose_files(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: if cfg!(windows) {
+                "Open audio files"
+            } else {
+                "Open audio files or folders"
+            }
+            .into(),
+            allow_directories: !cfg!(windows),
+            ..Default::default()
+        };
+        tx.open_files(options, State::chosen);
+    }
+    fn chosen(&mut self, result: rune::FileDialogFilesResult, tx: &mut Tx) {
+        match result {
+            Ok(Some(paths)) => self.open(paths, false, tx),
             Ok(None) => {}
-            Err(e) => s.status = e.to_string(),
-        });
+            Err(e) => self.status = e.to_string(),
+        }
     }
     fn demo(&mut self, tx: &mut Tx) {
         self.open(vec![library::samples()], true, tx);
