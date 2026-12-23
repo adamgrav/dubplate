@@ -43,6 +43,12 @@ pub fn command(name: &str) -> Command {
     let mut cmd = Command::new(binary(name));
     cmd.args(["-v", "error", "-hide_banner"])
         .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW. A console tool started by a desktop app opens one.
+        cmd.creation_flags(0x0800_0000);
+    }
     if name == "ffmpeg" {
         cmd.args(["-nostdin", "-xerror"]);
     }

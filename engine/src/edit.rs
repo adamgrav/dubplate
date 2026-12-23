@@ -326,8 +326,26 @@ pub fn check_relative(name: &Path) -> Result<()> {
                     .any(|c| c.is_control() || ":\\*?\"<>|".contains(c)),
             "Unsafe or hidden name: {s}"
         );
+        ensure!(
+            !cfg!(windows) || !reserved(s),
+            "Windows reserves the name {s}"
+        );
     }
     Ok(())
+}
+
+/// Windows opens a device for these names in any folder, with any extension.
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .and_then(|n| n.parse::<char>().ok());
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || port.is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c))
 }
 
 pub fn collision_key(path: &Path) -> String {

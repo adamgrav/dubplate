@@ -1,0 +1,162 @@
+//! Permission checks, attribute copies and atomic renames on Unix.
+use super::parent;
+use crate::media::Track;
+use anyhow::{Context, Result, ensure};
+use rustix::fs::{self, Access, AtFlags, CWD, RenameFlags};
+use std::fs::{self as stdfs, File};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+pub fn device(path: &Path) -> Result<u64> {
+    Ok(stdfs::metadata(path)?.dev())
+}
+pub fn writable(path: &Path) -> Result<()> {
+    let meta = stdfs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_dir() && meta.mode() & 0o222 != 0,
+        "Folder is read-only"
+    );
+    fs::accessat(
+        CWD,
+        path,
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::empty(),
+    )
+    .context("Folder is not writable")?;
+    Ok(())
+}
+#[cfg(target_os = "macos")]
+pub fn local(path: &Path, apfs: bool) -> Result<()> {
+    let vol = fs::statfs(path)?;
+    ensure!(
+        vol.f_flags & libc::MNT_LOCAL as u32 != 0,
+        "Network volumes are read-only"
+    );
+    ensure!(
+        vol.f_flags & libc::MNT_RDONLY as u32 == 0,
+        "Volume is read-only"
+    );
+    if apfs {
+        let kind: Vec<u8> = vol
+            .f_fstypename
+            .iter()
+            .take_while(|&&v| v != 0)
+            .map(|&v| v as u8)
+            .collect();
+        ensure!(
+            kind == b"apfs",
+            "Direct saves require local APFS. Export a copy instead."
+        );
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn local(_path: &Path, apfs: bool) -> Result<()> {
+    ensure!(
+        !apfs,
+        "Direct saves are only enabled on macOS with local APFS"
+    );
+    Ok(())
+}
+pub fn direct(t: &Track) -> Result<()> {
+    // Check permissions and flags on the same metadata as the stamp.
+    let meta = t.stamp.checked_metadata(&t.path)?;
+    ensure!(
+        meta.nlink() == 1,
+        "Multiple filenames share this file. Export a copy to keep those links intact."
+    );
+    ensure!(
+        meta.mode() & 0o222 != 0,
+        "This file is read-only. Check its permissions in Finder or export a copy."
+    );
+    ensure!(
+        meta.mode() & 0o7000 == 0,
+        "Dubplate cannot preserve these access permissions during replacement. Export a copy."
+    );
+    ensure!(
+        meta.uid() == rustix::process::geteuid().as_raw(),
+        "Only the owner can replace this file"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt as MacMetadataExt;
+        // APFS exchanges document IDs with the names on RENAME_SWAP.
+        // UF_TRACKED alone is common on writable documents. Never clear
+        // flags on an original or whitelist a second flag along with it.
+        let flags = MacMetadataExt::st_flags(&meta);
+        ensure!(
+            flags & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) == 0,
+            "This file is locked. Unlock it in Finder or export a copy."
+        );
+        ensure!(
+            flags & !libc::UF_TRACKED == 0,
+            "Dubplate cannot preserve a macOS file attribute during replacement. Export a copy."
+        );
+    }
+    fs::accessat(CWD, &t.path, Access::WRITE_OK, AtFlags::empty()).context(
+        "No permission to replace this file. Check permissions in Finder or export a copy.",
+    )?;
+    writable(parent(&t.path)?)?;
+    local(&t.path, true)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn copy_metadata(source: &File, dest: &File) -> Result<()> {
+    let state = fs::copyfile_state_alloc()?;
+    // SAFETY: this opaque state was just allocated by copyfile_state_alloc.
+    // The two live descriptors and unique state outlive the synchronous call.
+    // Only metadata is copied. The state is freed exactly once, even on error.
+    let (result, cleanup) = unsafe {
+        let copied = fs::fcopyfile(source, dest, state, fs::CopyfileFlags::METADATA);
+        (copied, fs::copyfile_state_free(state))
+    };
+    result.context("Cannot preserve file metadata")?;
+    cleanup?;
+    Ok(())
+}
+pub fn preserve(t: &Track, tmp: &File) -> Result<()> {
+    let source = File::open(&t.path)?;
+    let meta = source.metadata()?;
+    ensure!(
+        meta.ino() == t.stamp.inode && meta.dev() == t.stamp.device,
+        "Source changed before copying attributes"
+    );
+    #[cfg(target_os = "macos")]
+    copy_metadata(&source, tmp)?;
+    tmp.set_modified(meta.modified()?)?;
+    tmp.sync_all()?;
+    let new = tmp.metadata()?;
+    ensure!(
+        meta.mode() == new.mode() && meta.uid() == new.uid() && meta.gid() == new.gid(),
+        "Could not retain permissions and ownership"
+    );
+    ensure!(
+        new.mtime() == meta.mtime() && new.mtime_nsec() == meta.mtime_nsec(),
+        "Could not retain modification time"
+    );
+    use xattr::FileExt;
+    for name in source.list_xattr()? {
+        ensure!(
+            source.get_xattr(&name)? == tmp.get_xattr(&name)?,
+            "Could not retain extended attribute {}",
+            name.to_string_lossy()
+        );
+    }
+    t.stamp.check(&t.path)
+}
+
+pub fn sync_dir(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+pub fn exchange(a: &Path, b: &Path) -> Result<()> {
+    fs::renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)
+        .context("Cannot atomically exchange files")?;
+    Ok(())
+}
+pub fn publish(a: &Path, b: &Path) -> Result<()> {
+    fs::renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE)
+        .with_context(|| format!("Cannot publish {} without overwriting", b.display()))?;
+    Ok(())
+}

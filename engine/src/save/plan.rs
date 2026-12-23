@@ -8,8 +8,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -42,14 +40,14 @@ fn source_path(file: &Path) -> Result<PathBuf> {
         file.is_absolute() && file.to_str().is_some(),
         "Use absolute Unicode file paths"
     );
-    Ok(fs::canonicalize(parent(file)?)?.join(file.file_name().context("Missing file name")?))
+    Ok(storage::canonicalize(parent(file)?)?.join(file.file_name().context("Missing file name")?))
 }
 
 impl Plan {
     pub fn build(items: Vec<Item>, mode: Mode, cancel: &Cancel) -> Result<Self> {
         ensure!(!items.is_empty(), "Choose tracks with pending edits");
         let output = match mode {
-            Mode::Copies(path) => Some(fs::canonicalize(path)?),
+            Mode::Copies(path) => Some(storage::canonicalize(&path)?),
             Mode::Update => None,
         };
         let update = output.is_none();
@@ -92,7 +90,7 @@ impl Plan {
             }
             let existing = storage::folder(&root, &destination, false)?;
             storage::local(&existing, update)?;
-            let device = fs::metadata(&existing)?.dev();
+            let device = storage::device(&existing)?;
             ensure!(
                 !update || device == track.stamp.device,
                 "Move across devices by exporting copies"

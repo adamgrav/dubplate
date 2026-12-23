@@ -10,7 +10,6 @@ use lofty::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -133,7 +132,13 @@ pub struct Stamp {
     pub changed: (i64, i64),
 }
 impl Stamp {
+    #[cfg(windows)]
     fn inspect(path: &Path) -> Result<(Self, fs::Metadata)> {
+        crate::windows::stamp(path)
+    }
+    #[cfg(unix)]
+    fn inspect(path: &Path) -> Result<(Self, fs::Metadata)> {
+        use std::os::unix::fs::MetadataExt;
         let meta = fs::symlink_metadata(path)
             .with_context(|| format!("Cannot inspect {}", path.display()))?;
         ensure!(meta.is_file(), "Expected a regular file, links are skipped");
@@ -560,6 +565,21 @@ fn read_tags(path: &Path, stamp: Stamp, cancel: &Cancel, adts: bool) -> Result<T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as link_folder;
+    /// Junctions need no special privileges, unlike symbolic links.
+    #[cfg(windows)]
+    fn link_folder(target: &Path, link: impl AsRef<Path>) -> std::io::Result<()> {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link.as_ref())
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        assert!(status.success());
+        Ok(())
+    }
     #[test]
     fn track_names_follow_numeric_order_across_padding_case_and_long_runs() {
         let mut names = [
@@ -641,7 +661,7 @@ mod tests {
         for name in ["file.FLAC", ".hidden.mp3", "disc/a.WAV", "other.md"] {
             fs::write(d.path().join(name), []).unwrap();
         }
-        std::os::unix::fs::symlink(d.path(), sub.join("loop")).unwrap();
+        link_folder(d.path(), sub.join("loop")).unwrap();
         for (deep, expected) in [(true, 2), (false, 1)] {
             let mut found = Vec::new();
             discover(
@@ -666,7 +686,7 @@ mod tests {
         fs::write(album.join("10.flac"), []).unwrap();
         fs::write(album.join("2.flac"), []).unwrap();
         let link = dir.path().join("alias");
-        std::os::unix::fs::symlink(&album, &link).unwrap();
+        link_folder(&album, &link).unwrap();
 
         let mut files = Vec::new();
         discover(&[link, album.clone()], true, &Cancel::default(), |entry| {

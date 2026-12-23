@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -89,7 +89,7 @@ impl Record {
     fn check_paths(&self) -> Result<()> {
         for p in [&self.source, &self.destination] {
             ensure!(
-                p.is_absolute() && fs::canonicalize(parent(p)?)? == parent(p)?,
+                p.is_absolute() && storage::canonicalize(parent(p)?)? == parent(p)?,
                 "Journal folder moved"
             );
         }
@@ -223,7 +223,9 @@ impl Journal {
     fn append(&mut self, index: usize) -> Result<()> {
         let mut bytes = serde_json::to_vec(&self.records[index])?;
         bytes.push(b'\n');
-        let start = self.file.metadata()?.len();
+        // Windows cannot truncate a file opened for appending, so seek instead.
+        // The lock keeps other writers out.
+        let start = self.file.seek(SeekFrom::End(0))?;
         if let Err(e) = self.file.write_all(&bytes) {
             // Do not append a second event to part of a line after a short write.
             self.file.set_len(start)?;
@@ -238,7 +240,7 @@ impl Journal {
     }
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(fs::symlink_metadata(path)?.is_file(), "Not a journal file");
-        let file = OpenOptions::new().read(true).append(true).open(path)?;
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
         file.try_lock().context("Operation is still active")?;
         let mut input = BufReader::new(&file);
         let mut line = Vec::new();
@@ -356,7 +358,7 @@ impl Journal {
             media::extension(name) == media::extension(source),
             "Keep the original file extension"
         );
-        let dir = fs::canonicalize(parent(path)?)?;
+        let dir = storage::canonicalize(parent(path)?)?;
         let target = dir.join(name);
         ensure!(missing(&target)?, "Choose an unused filename");
         storage::writable(&dir)?;
@@ -367,7 +369,7 @@ impl Journal {
         let prepared = Stamp::read(tmp.path())?;
         cancel.check()?;
         stamp.check(source)?;
-        ensure!(fs::canonicalize(&dir)? == dir, "Output folder moved");
+        ensure!(storage::canonicalize(&dir)? == dir, "Output folder moved");
         prepared.check(tmp.path())?;
         tmp.persist_noclobber(&target)
             .context("Cannot publish recovered copy")?

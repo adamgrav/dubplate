@@ -13,8 +13,6 @@ use crate::{
     tools::Cancel,
 };
 use anyhow::{Context, Result, ensure};
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use storage::{matches, parent, sync_dir};
 
@@ -46,7 +44,7 @@ fn perform(
     let folder = storage::folder(&step.root, &step.destination, true)?;
     storage::local(&folder, update)?;
     ensure!(
-        fs::metadata(&folder)?.dev() == step.device,
+        storage::device(&folder)? == step.device,
         "Output volume changed"
     );
     storage::space(&folder, step.required)?;
@@ -71,7 +69,7 @@ fn perform(
     t.stamp.check(&t.path)?;
     t.stamp.check(&step.source)?;
     ensure!(
-        fs::canonicalize(&folder)? == folder,
+        storage::canonicalize(&folder)? == folder,
         "Target folder changed"
     );
     prepared.check(tmp.path())?;
@@ -179,6 +177,7 @@ fn run_with_stage(
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::Write;
     #[test]
     fn short_write_enospc_drops_the_private_stage_and_stops_before_the_next_track() -> Result<()> {

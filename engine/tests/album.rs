@@ -87,7 +87,9 @@ fn album(use_kid3: bool) -> Result<()> {
         assert_eq!(t.get("DISCNUMBER"), discs[i]);
         assert_eq!(t.get("TRACKNUMBER"), (i % 2 + 1).to_string());
         assert_eq!(t.get("TITLE"), tracks[i].title());
-        assert!(dest.starts_with(exports.canonicalize()?.join(format!("Disc {}", i / 2 + 1))));
+        assert!(dest.starts_with(
+            save::storage::canonicalize(&exports)?.join(format!("Disc {}", i / 2 + 1))
+        ));
         assert_eq!(&art::embedded(dest)?[0].data, &cover.data);
         if use_kid3 {
             let cli = std::env::var_os("KID3_CLI").unwrap_or_else(|| "kid3-cli".into());

@@ -12,7 +12,6 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -586,7 +585,7 @@ impl Plan {
         settings: Settings,
         cancel: &Cancel,
     ) -> Result<Self> {
-        let root = fs::canonicalize(root)?;
+        let root = storage::canonicalize(root)?;
         storage::writable(&root)?;
         storage::local(&root, false)?;
         let mut tasks = preview(items, &settings, cancel)?;
@@ -934,12 +933,11 @@ pub fn convert_verified(
     ensure!(storage::missing(&task.target)?, "Output already exists");
     storage::space(&dir, task.required.saturating_mul(2))?;
     let tmp = tag::temporary(&dir, plan.settings.format.extension())?;
-    let identity = fs::symlink_metadata(tmp.path())?;
+    let identity = media::Stamp::read(tmp.path())?;
     encode(task, &plan.settings, tmp.path(), cancel, &mut report).context("Encoding failed")?;
-    use std::os::unix::fs::MetadataExt;
-    let after = fs::symlink_metadata(tmp.path())?;
+    let after = media::Stamp::read(tmp.path())?;
     ensure!(
-        identity.ino() == after.ino() && identity.dev() == after.dev(),
+        identity.inode == after.inode && identity.device == after.device,
         "Temporary output changed"
     );
     report(Progress::Transferring);
@@ -950,7 +948,10 @@ pub fn convert_verified(
     tmp.as_file().sync_all()?;
     t.stamp.check(&t.path)?;
     cancel.check()?;
-    ensure!(fs::canonicalize(&dir)? == dir, "Destination folder changed");
+    ensure!(
+        storage::canonicalize(&dir)? == dir,
+        "Destination folder changed"
+    );
     let before = media::Stamp::read(tmp.path())?;
     storage::publish(tmp.path(), &task.target)?;
     storage::sync_dir(&dir)?;

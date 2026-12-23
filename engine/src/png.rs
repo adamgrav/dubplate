@@ -27,6 +27,7 @@ impl Canvas {
             "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
         ]
         .iter()
         .find_map(|p| FontArc::try_from_vec(std::fs::read(p).ok()?).ok())

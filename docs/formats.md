@@ -123,6 +123,10 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    attributes. It swaps in the staged version atomically and retains the original.
    A rename needs a second filesystem operation. The journal tracks each step.
 
+On Windows, which has no release yet, Dubplate only writes new files, and only to
+local NTFS drives. It refuses to update originals because Windows cannot exchange
+two files atomically.
+
 Folder scans skip symbolic links and hidden children. Writes to network volumes
 are disabled. A mounted share can still involve network access by the OS when read.
 
