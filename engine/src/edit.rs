@@ -738,7 +738,7 @@ mod tests {
     fn a_save_that_started_keeps_its_drafts_and_a_waiting_one_is_replaced() -> Result<()> {
         let tracks = album();
         let mut h = History::default();
-        let mut set = |h: &mut History, value: &str| {
+        let set = |h: &mut History, value: &str| {
             h.edit(&tracks, Some("ALBUM"), |_, t, p| {
                 p.put(&t.tags, "ALBUM", vec![value.into()])
             })

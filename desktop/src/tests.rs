@@ -1482,7 +1482,10 @@ fn image_drops_stage_the_selection_without_reopening_the_album() {
     assert!(rt.state.editor.history.pending().is_empty());
     assert!(rt.state.status.contains("one JPEG"));
     rt.drop_files(vec![image.clone()], at);
-    wait(&mut rt, |s| !s.artwork.busy());
+    // A frame that rebuilds the page holds the drop until the next one.
+    wait(&mut rt, |s| {
+        s.status.contains("staged") && !s.artwork.busy()
+    });
     assert!(rt.state.library.demo);
     assert_eq!(rt.state.editor.history.pending().len(), 5);
     assert_eq!(rt.state.front().unwrap().width, 640);
@@ -1508,8 +1511,12 @@ fn image_drops_stage_the_selection_without_reopening_the_album() {
     assert_eq!(rt.state.library.chosen(), [0, 1]);
     assert!(rt.find("artwork-restriction").is_none());
     assert!(rt.find("choose-art").is_some());
+    rt.state.status.clear();
     rt.drop_files(vec![image.clone()], at);
-    wait(&mut rt, |s| !s.artwork.busy());
+    // A frame that rebuilds the page holds the drop until the next one.
+    wait(&mut rt, |s| {
+        s.status.contains("staged") && !s.artwork.busy()
+    });
     for (path, e) in rt.state.editor.history.pending() {
         let expected = if path.ends_with("01.flac") || path.ends_with("02.flac") {
             vec![3, 4]

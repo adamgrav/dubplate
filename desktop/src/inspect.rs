@@ -10,7 +10,7 @@ use dubplate_engine::{
 use rune::{Pixels, Waker};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone)]
 pub struct Cover {
@@ -58,29 +58,36 @@ impl Cover {
 // work of changing tracks, so keep the last few by content. A preview takes up
 // to 1 MiB.
 const COVERS: usize = 8;
-static RECENT: Mutex<VecDeque<([u8; 32], Cover)>> = Mutex::new(VecDeque::new());
+static RECENT: Covers = Covers(Mutex::new(VecDeque::new()));
 
-fn cover(pictures: &[Picture]) -> Option<Cover> {
-    let picture = pictures
-        .iter()
-        .find(|p| p.kind == 3)
-        .or_else(|| pictures.first())?;
-    let key = picture.digest();
-    let recent = || RECENT.lock().unwrap_or_else(|e| e.into_inner());
-    let found = recent()
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, cover)| cover.clone());
-    let mut cover = match found {
-        Some(cover) => cover,
-        None => Cover::decode(picture.thumbnail(520).ok()?, 0),
-    };
-    let mut covers = recent();
-    covers.retain(|(k, _)| *k != key);
-    covers.push_front((key, cover.clone()));
-    covers.truncate(COVERS);
-    cover.count = pictures.len();
-    Some(cover)
+struct Covers(Mutex<VecDeque<([u8; 32], Cover)>>);
+impl Covers {
+    fn recent(&self) -> MutexGuard<'_, VecDeque<([u8; 32], Cover)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn preview(&self, pictures: &[Picture]) -> Option<Cover> {
+        let picture = pictures
+            .iter()
+            .find(|p| p.kind == 3)
+            .or_else(|| pictures.first())?;
+        let key = picture.digest();
+        let known = self
+            .recent()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, cover)| cover.clone());
+        // Decode without holding the lock, so other covers don't wait.
+        let mut cover = match known {
+            Some(cover) => cover,
+            None => Cover::decode(picture.thumbnail(520).ok()?, 0),
+        };
+        let mut recent = self.recent();
+        recent.retain(|(k, _)| *k != key);
+        recent.push_front((key, cover.clone()));
+        recent.truncate(COVERS);
+        cover.count = pictures.len();
+        Some(cover)
+    }
 }
 
 // One overview and the current plot stay resident. These are additional
@@ -196,7 +203,7 @@ impl Inspect {
         self.task = Some(Job::bounded(Lane::Inspect, wake, 2, move |out| {
             if artwork && !out.cancel.cancelled() {
                 let pics = art::embedded(&track.path).unwrap_or_default();
-                if !out.send(Update::Art(cover(&pics), pics)) {
+                if !out.send(Update::Art(RECENT.preview(&pics), pics)) {
                     return;
                 }
             }
@@ -286,6 +293,9 @@ mod tests {
 
     #[test]
     fn covers_are_shared_by_content_and_bounded() {
+        // Other tests fill the shared one at the same time.
+        let covers = Covers(Mutex::default());
+        let cover = |pictures: &[Picture]| covers.preview(pictures);
         let source = crate::library::samples().join("cover.jpg");
         let front = Picture::from_file(&source, 3).unwrap();
         let first = cover(std::slice::from_ref(&front)).unwrap();
@@ -305,7 +315,7 @@ mod tests {
         for side in 40..40 + COVERS as u32 + 2 {
             cover(&[front.resized(side).unwrap()]).unwrap();
         }
-        assert_eq!(RECENT.lock().unwrap().len(), COVERS);
+        assert_eq!(covers.recent().len(), COVERS);
         let broken = Picture {
             data: Arc::from(&b"not an image"[..]),
             ..front
