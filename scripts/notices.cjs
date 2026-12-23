@@ -56,6 +56,9 @@ function rustNotices(dir) {
     }
     packages.push(id + " · " + p.license + " · " + refs.join(" ") + "\n" + (p.repository || p.source));
   }
+  // The loudness meter is adapted from a crate that is now only a test dependency.
+  packages.push("Adapted in the engine: ebur128 0.1.11 · MIT · [" + (seen.size + 1) + "]\nhttps://github.com/sdroege/ebur128");
+  seen.set(read(path.join(__dirname, "notices", "ebur128-LICENSE")), seen.size + 1);
   if (versions.size) throw Error("Missing package information: " + [...versions].join(", "));
   const text = ["Rust dependency inventory", "Target " + target, "Rune " + rune.source,
     ...packages, ...[...seen].map(([body, i]) => "[" + i + "]\n" + body)];

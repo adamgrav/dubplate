@@ -16,7 +16,6 @@ tempfile = "3"
 walkdir = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 blake3 = "1"
-ebur128 = "0.1"
 
 ab_glyph = "0.2"
 regex = "1"
@@ -29,4 +28,5 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 libc = "0.2"
 
 [dev-dependencies]
+ebur128 = "0.1"
 tear-pbt.workspace = true

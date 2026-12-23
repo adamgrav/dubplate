@@ -5,7 +5,6 @@ use crate::{
     tools::{self, Cancel},
 };
 use anyhow::{Result, bail, ensure};
-use ebur128::{EbuR128, Mode};
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -13,6 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod difference;
+mod loudness;
+use loudness::Loudness;
 
 pub const COLUMNS: usize = 1600;
 pub const ROWS: usize = 768;
@@ -131,7 +132,7 @@ struct Accumulator {
     silent: u64,
     high: f64,
     total: f64,
-    meter: Option<EbuR128>,
+    meter: Option<Loudness>,
 }
 impl Accumulator {
     fn new(rate: u32, channels: usize, seconds: f64, request: Request) -> Result<Self> {
@@ -155,12 +156,7 @@ impl Accumulator {
         );
         let fft = FftPlanner::<f32>::new().plan_fft_forward(n);
         let meter = if channels <= 2 && request.length.is_none() && request.start == 0. {
-            EbuR128::new(
-                channels as u32,
-                rate,
-                Mode::I | Mode::LRA | Mode::TRUE_PEAK | Mode::HISTOGRAM,
-            )
-            .ok()
+            Some(Loudness::new(channels, rate))
         } else {
             None
         };
@@ -253,7 +249,7 @@ impl Accumulator {
             "Invalid non-finite audio samples"
         );
         if let Some(meter) = self.meter.as_mut() {
-            meter.add_frames_f32(samples)?;
+            meter.add(samples);
         }
         let n = self.request.fft;
         while !samples.is_empty() {
@@ -294,12 +290,12 @@ impl Accumulator {
             let (send, blocks) = std::sync::mpsc::sync_channel::<Vec<f32>>(2);
             let (reuse, recycled) = std::sync::mpsc::channel();
             let worker = meter.map(|mut meter| {
-                scope.spawn(move || -> Result<_> {
+                scope.spawn(move || {
                     for block in blocks {
-                        meter.add_frames_f32(&block)?;
+                        meter.add(&block);
                         let _ = reuse.send(block);
                     }
-                    Ok(meter)
+                    meter
                 })
             });
             let mut buffer = vec![0; frame * 8192];
@@ -328,7 +324,7 @@ impl Accumulator {
                     self.feed(&floats)?;
                     if worker.is_some() {
                         if send.send(floats).is_err() {
-                            // Joining the worker below returns its measurement error.
+                            // Joining the worker below reports its panic.
                             break;
                         }
                         floats = recycled.try_recv().unwrap_or_default();
@@ -344,7 +340,7 @@ impl Accumulator {
 
             drop(send);
             if let Some(worker) = worker {
-                self.meter = Some(worker.join().expect("meter worker panicked")?);
+                self.meter = Some(worker.join().expect("meter worker panicked"));
             }
             Ok(())
         })
@@ -435,13 +431,11 @@ impl Accumulator {
         let mut lra = None;
         let mut true_peak_db = None;
         if complete && let Some(meter) = &self.meter {
-            lufs = meter.loudness_global().ok().filter(|v| v.is_finite());
+            lufs = meter.integrated().filter(|v| v.is_finite());
             if self.count >= self.rate as usize * 3 {
-                lra = meter.loudness_range().ok().filter(|v| v.is_finite());
+                lra = Some(meter.range()).filter(|v| v.is_finite());
             }
-            true_peak_db = (0..self.channels as u32)
-                .filter_map(|ch| meter.true_peak(ch).ok())
-                .reduce(f64::max)
+            true_peak_db = Some(meter.true_peak())
                 .filter(|p| *p > 0.)
                 .map(|p| 20. * p.log10());
         }

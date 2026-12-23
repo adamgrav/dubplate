@@ -11,6 +11,7 @@ in the app. Finder opens the notices for that build in
   declared licenses and the matching texts. [The collector](../scripts/notices.cjs)
   uses the locked Cargo graph. Where a published crate omits its notice, the
   [upstream copy](../scripts/notices) is keyed by its source revision.
+- The engine's loudness meter is adapted from ebur128. Its MIT notice is included.
 - Rune supplies Inter and IBM Plex Mono. Both font licenses are included
   separately from Rune's MIT license.
 - Dubplate invokes FFmpeg and ffprobe as separate programs. The
