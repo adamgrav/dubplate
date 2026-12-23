@@ -23,7 +23,14 @@ opt-level = 3
 strip = "symbols"
 
 # Keep path-remapped builds separate from ordinary release and profiling builds.
+# Optimizing across crates drops unused Rune code and takes minutes to link.
 [profile.packaged]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+# The simulation host is rebuilt often, so it skips that step.
+[profile.test-host]
 inherits = "release"
 
 [profile.dev.package.ebur128]

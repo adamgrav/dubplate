@@ -3,13 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"$'\x1f'"--remap-path-prefix=$PWD=dubplate"
-# The test host shares the remapped dependencies but Cargo writes the
-# harness to deps/, separate from the executable copied by the bundler.
-args=(--locked --profile packaged --target-dir target -p dubplate-desktop)
+args=(--locked --target-dir target -p dubplate-desktop)
 case "${1:-build}" in
-  build) exec cargo build "${args[@]}" ;;
+  build) exec cargo build --profile packaged "${args[@]}" ;;
+  # Cargo writes this harness to deps/ under its own profile.
   test-host)
-    exec cargo test "${args[@]}" --bin dubplate-desktop --no-run \
+    exec cargo test --profile test-host "${args[@]}" --bin dubplate-desktop --no-run \
       --message-format=json-render-diagnostics
     ;;
   *) echo "Usage: $0 [build|test-host]" >&2; exit 2 ;;
