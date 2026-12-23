@@ -1499,8 +1499,8 @@ fn image_drops_stage_the_selection_without_reopening_the_album() {
     assert!(rt.find("artwork-restriction").is_some());
     assert!(rt.find("choose-art").is_none());
     rt.drop_files(vec![image.clone()], at);
-    rt.frame(DT);
-    assert!(!rt.state.artwork.pending() && rt.state.status.contains("M4A"));
+    wait(&mut rt, |s| s.status.contains("M4A"));
+    assert!(!rt.state.artwork.pending());
     for e in rt.state.editor.history.pending().values() {
         assert_eq!(e.patch.art.keys().copied().collect::<Vec<_>>(), [3]);
     }

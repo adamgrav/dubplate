@@ -24,7 +24,7 @@ async function check() {
     const host = build.trim().split("\n").map(line => JSON.parse(line))
         .find(m => m.profile?.test && m.target.name === "dubplate-desktop" && m.executable);
     assert(host);
-    const args = ["--ignored", "--exact", "update::tests::signed_upgrade", "--nocapture"];
+    const args = ["--ignored", "--exact", "update::backend::tests::signed_upgrade", "--nocapture"];
     const home = fs.mkdtempSync(path.join(target, "test-update-"));
     const updates = path.join(home, "Library/Application Support/Dubplate/Updates");
     const env = { HOME: home, TMPDIR: home + "/", PATH: "/usr/bin:/bin",
