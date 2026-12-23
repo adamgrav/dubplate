@@ -10,8 +10,9 @@ use dubplate_engine::{
 use rune::{Pixels, Waker};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+#[derive(Clone)]
 pub struct Cover {
     pub pixels: Pixels,
     pub width: u32,
@@ -19,7 +20,7 @@ pub struct Cover {
     pub count: usize,
 }
 enum Update {
-    Art(Option<Thumbnail>, Vec<Picture>),
+    Art(Option<Cover>, Vec<Picture>),
     Data(Arc<Spectrum>),
     Failed(String),
 }
@@ -51,6 +52,35 @@ impl Cover {
             count,
         }
     }
+}
+
+// Tracks of an album usually share their cover. Decoding it is most of the
+// work of changing tracks, so keep the last few by content. A preview takes up
+// to 1 MiB.
+const COVERS: usize = 8;
+static RECENT: Mutex<VecDeque<([u8; 32], Cover)>> = Mutex::new(VecDeque::new());
+
+fn cover(pictures: &[Picture]) -> Option<Cover> {
+    let picture = pictures
+        .iter()
+        .find(|p| p.kind == 3)
+        .or_else(|| pictures.first())?;
+    let key = picture.digest();
+    let recent = || RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let found = recent()
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, cover)| cover.clone());
+    let mut cover = match found {
+        Some(cover) => cover,
+        None => Cover::decode(picture.thumbnail(520).ok()?, 0),
+    };
+    let mut covers = recent();
+    covers.retain(|(k, _)| *k != key);
+    covers.push_front((key, cover.clone()));
+    covers.truncate(COVERS);
+    cover.count = pictures.len();
+    Some(cover)
 }
 
 // One overview and the current plot stay resident. These are additional
@@ -166,12 +196,7 @@ impl Inspect {
         self.task = Some(Job::bounded(Lane::Inspect, wake, 2, move |out| {
             if artwork && !out.cancel.cancelled() {
                 let pics = art::embedded(&track.path).unwrap_or_default();
-                let thumb = pics
-                    .iter()
-                    .find(|p| p.kind == 3)
-                    .or_else(|| pics.first())
-                    .and_then(|pic| pic.thumbnail(520).ok());
-                if !out.send(Update::Art(thumb, pics)) {
+                if !out.send(Update::Art(cover(&pics), pics)) {
                     return;
                 }
             }
@@ -232,8 +257,8 @@ impl Inspect {
         changed |= !updates.is_empty() || decoding && self.task.is_none();
         for update in updates {
             match update {
-                Update::Art(t, pics) => {
-                    self.cover = t.map(|img| Cover::decode(img, pics.len()));
+                Update::Art(cover, pics) => {
+                    self.cover = cover;
                     self.pictures = pics;
                     self.artwork_loaded = true;
                 }
@@ -252,5 +277,39 @@ impl Inspect {
             self.error = Some("The decoder stopped before analysis finished.".into());
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_are_shared_by_content_and_bounded() {
+        let source = crate::library::samples().join("cover.jpg");
+        let front = Picture::from_file(&source, 3).unwrap();
+        let first = cover(std::slice::from_ref(&front)).unwrap();
+        // Another file with the same image, and a second picture beside it.
+        let back = Picture {
+            kind: 4,
+            ..front.resized(64).unwrap()
+        };
+        let again = cover(&[back.clone(), front.clone()]).unwrap();
+        assert_eq!((first.width, first.count, again.count), (640, 1, 2));
+        let same = |a: &Cover, b: &Cover| Arc::ptr_eq(&a.pixels.source, &b.pixels.source);
+        assert!(same(&first, &again), "decoded twice");
+        // A different image never shows the earlier one.
+        let other = cover(&[back]).unwrap();
+        assert_eq!((other.width, other.height), (64, 64));
+        assert!(!same(&first, &other));
+        for side in 40..40 + COVERS as u32 + 2 {
+            cover(&[front.resized(side).unwrap()]).unwrap();
+        }
+        assert_eq!(RECENT.lock().unwrap().len(), COVERS);
+        let broken = Picture {
+            data: Arc::from(&b"not an image"[..]),
+            ..front
+        };
+        assert!(cover(&[broken]).is_none() && cover(&[]).is_none());
     }
 }

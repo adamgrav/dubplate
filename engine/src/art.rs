@@ -34,6 +34,10 @@ impl Picture {
         picture.thumbnail(16)?;
         Ok(picture)
     }
+    /// Identifies the image itself, whichever file it came from.
+    pub fn digest(&self) -> [u8; 32] {
+        blake3::hash(&self.data).into()
+    }
     pub fn dimensions(&self) -> Result<(u32, u32)> {
         Ok(ImageReader::new(Cursor::new(&self.data[..]))
             .with_guessed_format()?
