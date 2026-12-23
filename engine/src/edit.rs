@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use regex::RegexBuilder;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -325,9 +326,21 @@ pub struct Entry {
 /// compare paths by component, which dominated typing in large selections.
 pub type Drafts = HashMap<PathBuf, Entry>;
 type Diff = Vec<(PathBuf, Option<Entry>)>;
+
+/// Drafts lent to a delayed save. The next edit takes them back if the save has
+/// not started, so typing never copies them. Afterwards they are its to keep.
+pub struct Snapshot(Arc<Mutex<Option<Arc<Drafts>>>>);
+impl Snapshot {
+    /// Nothing is left once a later edit has replaced these drafts.
+    pub fn take(&self) -> Option<Arc<Drafts>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
 #[derive(Default)]
 pub struct History {
-    pending: Drafts,
+    pending: Arc<Drafts>,
+    lent: Option<Snapshot>,
     undo: VecDeque<Diff>,
     redo: Vec<Diff>,
     merge: Option<(String, Vec<PathBuf>)>,
@@ -335,12 +348,18 @@ pub struct History {
 impl History {
     pub fn restore(drafts: Drafts) -> Self {
         Self {
-            pending: drafts,
+            pending: Arc::new(drafts),
             ..Self::default()
         }
     }
     pub fn pending(&self) -> &Drafts {
         &self.pending
+    }
+    /// Schedule a save of the current drafts. Lend them again after every edit.
+    pub fn lend(&mut self) -> Snapshot {
+        let slot = Arc::new(Mutex::new(Some(self.pending.clone())));
+        self.lent = Some(Snapshot(slot.clone()));
+        Snapshot(slot)
     }
     fn current(&self, t: &Track) -> Result<Option<&Entry>> {
         let Some(e) = self.pending.get(&t.path) else {
@@ -408,7 +427,7 @@ impl History {
         self.apply(diff, None)
     }
     pub fn saved(&mut self, path: &Path) {
-        self.pending.remove(path);
+        Arc::make_mut(&mut self.pending).remove(path);
         self.undo
             .iter_mut()
             .chain(self.redo.iter_mut())
@@ -418,12 +437,17 @@ impl History {
         self.boundary();
     }
     fn swap(&mut self, diff: &mut Diff) -> Vec<PathBuf> {
+        if let Some(snapshot) = self.lent.take() {
+            snapshot.take();
+        }
+        // Copies only while a save that has started still reads them.
+        let pending = Arc::make_mut(&mut self.pending);
         diff.iter_mut()
             .map(|(p, value)| {
                 *value = if let Some(e) = value.take() {
-                    self.pending.insert(p.clone(), e)
+                    pending.insert(p.clone(), e)
                 } else {
-                    self.pending.remove(p)
+                    pending.remove(p)
                 };
                 p.clone()
             })
@@ -687,6 +711,38 @@ mod tests {
                 t
             })
             .collect()
+    }
+    #[test]
+    fn a_save_that_started_keeps_its_drafts_and_a_waiting_one_is_replaced() -> Result<()> {
+        let tracks = album();
+        let mut h = History::default();
+        let mut set = |h: &mut History, value: &str| {
+            h.edit(&tracks, Some("ALBUM"), |_, t, p| {
+                p.put(&t.tags, "ALBUM", vec![value.into()])
+            })
+        };
+        set(&mut h, "One")?;
+        let waiting = h.lend();
+        // An edit that changes nothing leaves the waiting save alone.
+        assert!(set(&mut h, "One")?.is_empty());
+        let started = h.lend();
+        let drafts = started.take().unwrap();
+        assert!(Arc::ptr_eq(&drafts, &waiting.take().unwrap()));
+        set(&mut h, "Two")?;
+        let path = &tracks[0].path;
+        assert_eq!(drafts[path].patch.fields["ALBUM"], ["One"]);
+        assert_eq!(h.pending()[path].patch.fields["ALBUM"], ["Two"]);
+
+        let waiting = h.lend();
+        let at = Arc::as_ptr(&h.pending);
+        set(&mut h, "Three")?;
+        assert!(waiting.take().is_none());
+        assert_eq!(at, Arc::as_ptr(&h.pending), "copied while nothing read it");
+        let waiting = h.lend();
+        h.saved(path);
+        let drafts = waiting.take().unwrap();
+        assert!(drafts.contains_key(path) && !h.pending().contains_key(path));
+        Ok(())
     }
     #[test]
     fn double_album_changes_are_reversible_and_keep_credit() -> Result<()> {

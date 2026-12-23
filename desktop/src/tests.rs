@@ -3043,10 +3043,29 @@ fn measure_editing() {
     assert_eq!(rt.state.editor.history.pending().len(), 1000);
     assert!(rt.state.editor.saving());
     saved_times.sort_by(f64::total_cmp);
+
+    // One track, while a whole library of drafts waits to be saved.
+    rt.state.search = TextEdit::new("");
+    rt.frame(DT);
+    rt.state.library.select_all();
+    rt.state.set_field("GENRE", vec!["Dub".into()]);
+    assert_eq!(rt.state.editor.history.pending().len(), 10_000);
+    rt.state.library.select(0, false, false);
+    rt.state.refresh();
+    rt.frame(DT);
+    rt.click("tag-ALBUM");
+    let mut single_times = vec![];
+    for letter in "Northern Harbor".chars() {
+        let start = Instant::now();
+        rt.key(KeyEvent::from(Key::Text(letter.to_string())));
+        rt.frame(DT);
+        single_times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    single_times.sort_by(f64::total_cmp);
     edit_times.sort_by(f64::total_cmp);
     println!(
-        "10,000 rows · filter & sort median {:.2} ms · 1,000 drafts · keystroke median {:.2} ms · with autosave {:.2} ms · undo {:.2} ms",
-        measurements[2], edit_times[2], saved_times[7], undo
+        "10,000 rows · filter & sort median {:.2} ms · 1,000 drafts · keystroke median {:.2} ms · with autosave {:.2} ms · undo {:.2} ms · one track with 10,000 drafts {:.2} ms",
+        measurements[2], edit_times[2], saved_times[7], undo, single_times[7]
     );
 }
 

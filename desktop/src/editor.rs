@@ -258,14 +258,16 @@ impl State {
         let Some(store) = self.editor.store.clone() else {
             return;
         };
-        let snapshot = self.editor.history.pending().clone();
+        let snapshot = self.editor.history.lend();
         self.editor.autosave = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
             crate::jobs::debounce(140);
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-            if !out.cancel.cancelled() {
+            if !out.cancel.cancelled()
+                && let Some(drafts) = snapshot.take()
+            {
                 out.send(
                     store
-                        .save(&snapshot, &out.cancel)
+                        .save(&drafts, &out.cancel)
                         .map_err(|e| format!("{e:#}")),
                 );
             }
