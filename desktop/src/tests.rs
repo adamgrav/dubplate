@@ -880,6 +880,25 @@ fn measure_selections() {
     );
     println!("RSS (KiB) at start and every ten selections · {rss:?}");
 
+    // Time until the cover of the next track is there, as when browsing.
+    let mut covers = Vec::new();
+    for i in 1..=60 {
+        let start = Instant::now();
+        rt.click(&format!("track-{}", i % 5));
+        while rt.state.inspect.cover.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(15), "no cover");
+            std::thread::sleep(Duration::from_micros(200));
+            rt.frame(DT);
+        }
+        covers.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    covers.sort_by(f64::total_cmp);
+    println!(
+        "60 track changes · cover median {:.2} ms p95 {:.2} ms",
+        covers[30], covers[57]
+    );
+    loaded(&mut rt);
+
     rt.click("compare");
     let ready = |s: &State| !s.inspect.busy() && !s.scope.busy();
     wait(&mut rt, ready);
@@ -3005,10 +3024,29 @@ fn measure_editing() {
     rt.frame(DT);
     let undo = start.elapsed().as_secs_f64() * 1000.;
     assert!(rt.state.editor.history.pending().is_empty());
+
+    // The same edits as in the app, where each one also schedules an autosave.
+    let drafts = tempfile::tempdir().unwrap();
+    rt.state.editor = editor::Editor::open_drafts(drafts.path());
+    rt.state.ephemeral = false;
+    rt.state.refresh();
+    rt.frame(DT);
+    rt.click("tag-ALBUM");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    let mut saved_times = vec![];
+    for letter in "Northern Harbor".chars() {
+        let start = Instant::now();
+        rt.key(KeyEvent::from(Key::Text(letter.to_string())));
+        rt.frame(DT);
+        saved_times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    assert_eq!(rt.state.editor.history.pending().len(), 1000);
+    assert!(rt.state.editor.saving());
+    saved_times.sort_by(f64::total_cmp);
     edit_times.sort_by(f64::total_cmp);
     println!(
-        "10,000 rows · filter & sort median {:.2} ms · 1,000 drafts · keystroke median {:.2} ms · undo {:.2} ms",
-        measurements[2], edit_times[2], undo
+        "10,000 rows · filter & sort median {:.2} ms · 1,000 drafts · keystroke median {:.2} ms · with autosave {:.2} ms · undo {:.2} ms",
+        measurements[2], edit_times[2], saved_times[7], undo
     );
 }
 
