@@ -277,7 +277,7 @@ impl Accumulator {
         cancel: &Cancel,
         mut report: impl FnMut(Spectrum),
     ) -> Result<()> {
-        let mut next = Instant::now() + Duration::from_millis(180);
+        let mut next = Instant::now() + Duration::from_millis(60);
         let frame = 4 * self.channels;
         // The loudness filter and true-peak scanner need every decoded frame
         // in order, independently of the FFT. Run them alongside it for full
@@ -336,7 +336,7 @@ impl Accumulator {
                 have -= boundary;
                 if Instant::now() >= next {
                     report(self.snapshot(false));
-                    next = Instant::now() + Duration::from_millis(450);
+                    next = Instant::now() + Duration::from_millis(150);
                 }
             }
 

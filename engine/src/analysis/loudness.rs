@@ -72,8 +72,27 @@ fn weighting(rate: f64) -> ([f64; 5], [f64; 4]) {
     )
 }
 
-fn add_scaled(a: Pair, k: f64, to: Pair) -> Pair {
-    [a[0].mul_add(k, to[0]), a[1].mul_add(k, to[1])]
+/// `mul_add` calls a slow library routine unless the enclosing function may use
+/// the instruction, so `FUSED` says whether it can.
+#[inline(always)]
+fn fused<const FUSED: bool>(a: f64, b: f64, c: f64) -> f64 {
+    if FUSED { a.mul_add(b, c) } else { a * b + c }
+}
+
+#[inline(always)]
+fn add_scaled<const FUSED: bool>(a: Pair, k: f64, to: Pair) -> Pair {
+    [
+        fused::<FUSED>(a[0], k, to[0]),
+        fused::<FUSED>(a[1], k, to[1]),
+    ]
+}
+
+#[inline(always)]
+fn add_squares<const FUSED: bool>(y: Pair, to: Pair) -> Pair {
+    [
+        fused::<FUSED>(y[0], y[0], to[0]),
+        fused::<FUSED>(y[1], y[1], to[1]),
+    ]
 }
 
 impl Loudness {
@@ -116,18 +135,43 @@ impl Loudness {
     }
 
     /// Adds whole interleaved frames of finite samples.
-    pub(super) fn add(&mut self, mut samples: &[f32]) {
+    pub(super) fn add(&mut self, samples: &[f32]) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+                // SAFETY: the processor supports both features.
+                #[allow(unsafe_code)]
+                unsafe {
+                    self.add_avx2(samples)
+                }
+            } else {
+                self.add_blocks::<false>(samples);
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        self.add_blocks::<{ cfg!(target_arch = "aarch64") }>(samples);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    fn add_avx2(&mut self, samples: &[f32]) {
+        self.add_blocks::<true>(samples);
+    }
+
+    // Inlined with everything it calls, so the features above reach the filters.
+    #[inline(always)]
+    fn add_blocks<const FUSED: bool>(&mut self, mut samples: &[f32]) {
         while !samples.is_empty() {
             let frames = (samples.len() / self.channels)
                 .min(BLOCK)
                 .min(self.tenth - self.filled);
             let (block, rest) = samples.split_at(frames * self.channels);
             if self.channels == 2 {
-                self.weigh(block.as_chunks::<2>().0.iter().map(|v| v.map(f64::from)));
+                self.weigh::<FUSED>(block.as_chunks::<2>().0.iter().map(|v| v.map(f64::from)));
             } else {
-                self.weigh(block.iter().map(|&v| [f64::from(v), 0.]));
+                self.weigh::<FUSED>(block.iter().map(|&v| [f64::from(v), 0.]));
             }
-            self.scan_peaks(block, frames);
+            self.scan_peaks::<FUSED>(block, frames);
             self.filled += frames;
             if self.filled == self.tenth {
                 self.close_tenth();
@@ -137,23 +181,24 @@ impl Loudness {
     }
 
     /// Filters a block and adds up its squares.
-    fn weigh(&mut self, frames: impl Iterator<Item = Pair>) {
+    #[inline(always)]
+    fn weigh<const FUSED: bool>(&mut self, frames: impl Iterator<Item = Pair>) {
         let [b0, b1, b2, b3, b4] = self.forward;
         let [a1, a2, a3, a4] = self.feedback;
         let [mut s1, mut s2, mut s3, mut s4] = self.state;
         let mut sum = self.sum;
         for x in frames {
             // The newest term comes last, so only it waits for the previous frame.
-            let s0 = add_scaled(s4, -a4, x);
-            let s0 = add_scaled(s3, -a3, s0);
-            let s0 = add_scaled(s2, -a2, s0);
-            let s0 = add_scaled(s1, -a1, s0);
+            let s0 = add_scaled::<FUSED>(s4, -a4, x);
+            let s0 = add_scaled::<FUSED>(s3, -a3, s0);
+            let s0 = add_scaled::<FUSED>(s2, -a2, s0);
+            let s0 = add_scaled::<FUSED>(s1, -a1, s0);
             let y = [s4[0] * b4, s4[1] * b4];
-            let y = add_scaled(s3, b3, y);
-            let y = add_scaled(s2, b2, y);
-            let y = add_scaled(s1, b1, y);
-            let y = add_scaled(s0, b0, y);
-            sum = [y[0].mul_add(y[0], sum[0]), y[1].mul_add(y[1], sum[1])];
+            let y = add_scaled::<FUSED>(s3, b3, y);
+            let y = add_scaled::<FUSED>(s2, b2, y);
+            let y = add_scaled::<FUSED>(s1, b1, y);
+            let y = add_scaled::<FUSED>(s0, b0, y);
+            sum = add_squares::<FUSED>(y, sum);
             (s4, s3, s2, s1) = (s3, s2, s1, s0);
         }
         // Subnormal state would slow down silence after a fade.
@@ -162,7 +207,8 @@ impl Loudness {
         self.sum = sum;
     }
 
-    fn scan_peaks(&mut self, block: &[f32], frames: usize) {
+    #[inline(always)]
+    fn scan_peaks<const FUSED: bool>(&mut self, block: &[f32], frames: usize) {
         for (ch, lane) in self
             .lanes
             .as_chunks_mut::<{ TAPS + BLOCK }>()
@@ -179,12 +225,16 @@ impl Loudness {
             match self.factor {
                 4 => {
                     for taps in self.taps.as_chunks::<12>().0 {
-                        self.peak = self.peak.max(interpolated_peak(lane, taps, frames));
+                        self.peak = self
+                            .peak
+                            .max(interpolated_peak::<12, FUSED>(lane, taps, frames));
                     }
                 }
                 2 => {
                     for taps in self.taps.as_chunks::<24>().0 {
-                        self.peak = self.peak.max(interpolated_peak(lane, taps, frames));
+                        self.peak = self
+                            .peak
+                            .max(interpolated_peak::<24, FUSED>(lane, taps, frames));
                     }
                 }
                 _ => {}
@@ -282,7 +332,11 @@ impl Loudness {
 /// The highest magnitude between samples for one phase of the filter. The
 /// sums of neighboring frames are independent, so they share registers.
 #[inline(always)]
-fn interpolated_peak<const N: usize>(lane: &[f32], taps: &[f32; N], frames: usize) -> f32 {
+fn interpolated_peak<const N: usize, const FUSED: bool>(
+    lane: &[f32],
+    taps: &[f32; N],
+    frames: usize,
+) -> f32 {
     let mut top = [0f32; LANES];
     let whole = frames / LANES * LANES;
     for i in (0..whole).step_by(LANES) {
@@ -290,7 +344,11 @@ fn interpolated_peak<const N: usize>(lane: &[f32], taps: &[f32; N], frames: usiz
         let mut sums = [0f32; LANES];
         for (k, &tap) in taps.iter().enumerate() {
             for (sum, &v) in sums.iter_mut().zip(&near[N - 1 - k..][..LANES]) {
-                *sum = v.mul_add(tap, *sum);
+                *sum = if FUSED {
+                    v.mul_add(tap, *sum)
+                } else {
+                    v * tap + *sum
+                };
             }
         }
         for (top, sum) in top.iter_mut().zip(sums) {
@@ -300,7 +358,12 @@ fn interpolated_peak<const N: usize>(lane: &[f32], taps: &[f32; N], frames: usiz
     let rest = (whole..frames).map(|i| {
         let mut sum = 0f32;
         for (k, &tap) in taps.iter().enumerate() {
-            sum = lane[TAPS + i - k].mul_add(tap, sum);
+            let v = lane[TAPS + i - k];
+            sum = if FUSED {
+                v.mul_add(tap, sum)
+            } else {
+                v * tap + sum
+            };
         }
         sum.abs()
     });
@@ -335,11 +398,19 @@ mod tests {
         let modes = Mode::I | Mode::LRA | Mode::TRUE_PEAK | Mode::HISTOGRAM;
         let mut expected = EbuR128::new(channels as u32, rate, modes).unwrap();
         let mut meter = Loudness::new(channels, rate);
+        let mut plain = Loudness::new(channels, rate);
         for block in samples.chunks(chunk * channels) {
             expected.add_frames_f32(block).unwrap();
             meter.add(block);
+            plain.add_blocks::<false>(block);
         }
-        let label = format!("{rate} Hz, {channels} ch, {} samples", samples.len());
+        for meter in [meter, plain] {
+            check(&expected, &meter, rate, channels, samples.len());
+        }
+    }
+
+    fn check(expected: &EbuR128, meter: &Loudness, rate: u32, channels: usize, samples: usize) {
+        let label = format!("{rate} Hz, {channels} ch, {samples} samples");
         let global = expected.loudness_global().unwrap();
         match meter.integrated() {
             Some(v) => assert!((v - global).abs() < 1e-9, "{label}: {v} vs {global}"),
