@@ -119,6 +119,8 @@ pub struct Row {
     pub track: Option<Track>,
     pub error: Option<String>,
     pub edited: Option<Track>,
+    /// Tags that `edited` changes, so that the next edit can update it in place.
+    applied: Vec<String>,
     pub conflict: bool,
     pub copy_only: Option<String>,
 }
@@ -128,12 +130,19 @@ impl Row {
     }
     pub fn sync(&mut self, history: &dubplate_engine::edit::History) {
         self.conflict = false;
-        self.edited = None;
+        let earlier = self.edited.take();
         if let Some(t) = &self.track
             && let Some(entry) = history.pending().get(&self.path)
         {
             if entry.stamp == t.stamp {
-                self.edited = Some(entry.patch.preview(t));
+                // Copying whole tracks was much of the time spent typing.
+                let same = |e: &Track| e.stamp == t.stamp && e.path == t.path;
+                let mut shown = earlier.filter(same).unwrap_or_else(|| {
+                    self.applied.clear();
+                    t.clone()
+                });
+                entry.patch.update_preview(t, &mut shown, &mut self.applied);
+                self.edited = Some(shown);
             } else {
                 self.conflict = true;
             }
@@ -356,6 +365,7 @@ impl Library {
         self.index.insert(path.clone(), i);
         self.rows.push(Row {
             edited: None,
+            applied: vec![],
             copy_only: None,
             conflict: false,
             path,

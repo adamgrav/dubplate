@@ -41,6 +41,28 @@ impl Patch {
         self.apply_fields(&mut t.tags);
         t
     }
+    /// Bring an earlier preview of the same track up to date, touching only the
+    /// tags in `applied`, which that preview had changed, and in this patch.
+    pub fn update_preview(&self, source: &Track, shown: &mut Track, applied: &mut Vec<String>) {
+        for key in applied.iter().filter(|k| !self.fields.contains_key(*k)) {
+            match source.tags.get(key) {
+                Some(values) => shown.tags.insert(key.clone(), values.clone()),
+                None => shown.tags.remove(key),
+            };
+        }
+        for (key, values) in &self.fields {
+            if values.is_empty() {
+                shown.tags.remove(key);
+            } else if let Some(current) = shown.tags.get_mut(key) {
+                current.clone_from(values);
+            } else {
+                shown.tags.insert(key.clone(), values.clone());
+            }
+        }
+        if !applied.iter().eq(self.fields.keys()) {
+            *applied = self.fields.keys().cloned().collect();
+        }
+    }
     pub fn pictures(&self, source: &[Picture]) -> Vec<Picture> {
         let mut pics: Vec<_> = source
             .iter()
@@ -743,6 +765,33 @@ mod tests {
         let drafts = waiting.take().unwrap();
         assert!(drafts.contains_key(path) && !h.pending().contains_key(path));
         Ok(())
+    }
+    #[test]
+    fn an_updated_preview_matches_a_new_one() {
+        let track = &album()[0];
+        let patch = |fields: &[(&str, &[&str])]| Patch {
+            fields: fields
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
+                .collect(),
+            ..Patch::default()
+        };
+        assert!(track.tags.contains_key("ALBUM") && !track.tags.contains_key("MOOD"));
+        let mut shown = track.clone();
+        let mut applied = vec![];
+        for patch in [
+            patch(&[("ALBUM", &["N"])]),
+            patch(&[("ALBUM", &["No"]), ("MOOD", &["Calm", "Late"])]),
+            patch(&[("ALBUM", &[]), ("MOOD", &["Calm"])]),
+            patch(&[("MOOD", &[])]),
+            patch(&[("ARTIST", &["Solo"]), ("ALBUM", &["North"])]),
+            patch(&[("TITLE", &[])]),
+            patch(&[]),
+        ] {
+            patch.update_preview(track, &mut shown, &mut applied);
+            assert_eq!(shown.tags, patch.preview(track).tags, "{patch:?}");
+        }
+        assert_eq!(shown.tags, track.tags);
     }
     #[test]
     fn double_album_changes_are_reversible_and_keep_credit() -> Result<()> {
