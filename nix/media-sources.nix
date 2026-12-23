@@ -39,7 +39,9 @@ pkgs.runCommand "dubplate-media-sources.tar.gz" { } ''
   ]}
   mkdir -p "$root/nix"
   ${lib.concatMapStringsSep "\n" (file: "cp ${file} \"$root/nix/${baseNameOf file}\"") [
+    ./media-flags.nix
     ./media-tools.nix
+    ./media-tools-windows.nix
     ./media-notices.nix
     ./media-sources.nix
   ]}
@@ -47,8 +49,12 @@ pkgs.runCommand "dubplate-media-sources.tar.gz" { } ''
   On Apple Silicon macOS with Nix flakes enabled, run from this directory
       nix build .#media-tools
   This rebuilds FFmpeg and ffprobe with the locked Nixpkgs inputs. The build
-  fetches its own copies of the enclosed sources. See nix/media-tools.nix for
+  fetches its own copies of the enclosed sources. See nix/media-tools.nix,
+  nix/media-tools-windows.nix and nix/media-flags.nix for
   configure flags and flake.lock for the Nixpkgs revision and codec recipes.
+  For the Windows programs, run
+      nix build .#media-tools-windows
+  This cross-compiles the same FFmpeg and codec sources without mpg123.
   The dubplate-media-tools directory contains upstream FFmpeg without code
   patches. Each source directory is accompanied by its Nix patches and
   postPatch snippet. The snippets run inside Nix builds. The Opus build
