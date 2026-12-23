@@ -118,7 +118,12 @@ pub fn stream<T>(
                 }
                 let timed_out = started.elapsed() > timeout;
                 let abort = if reading {
-                    match stop.recv_timeout(Duration::from_millis(20)) {
+                    // Until a tool writes its first output the reader can't
+                    // notice a cancellation. Look often while it starts, so
+                    // browsing quickly doesn't leave workers waiting.
+                    let starting = started.elapsed() < Duration::from_millis(100);
+                    let poll = Duration::from_millis(if starting { 1 } else { 20 });
+                    match stop.recv_timeout(poll) {
                         Ok(true) => {
                             reading = false;
                             false
@@ -198,6 +203,33 @@ mod tests {
             .unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
+    }
+
+    #[test]
+    fn cancellation_is_prompt_while_a_tool_starts() {
+        // The best of several, since a busy machine can delay any one of them.
+        let best = (0..10)
+            .map(|_| {
+                let cancel = Cancel::default();
+                let stop = cancel.clone();
+                let cancelled = thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(5));
+                    stop.cancel();
+                    Instant::now()
+                });
+                let error = stream(
+                    Command::new("/bin/sleep").arg("5"),
+                    &cancel,
+                    Duration::from_secs(3),
+                    |mut input| Ok(input.read(&mut [0])?),
+                )
+                .unwrap_err();
+                assert_eq!(error.to_string(), "Cancelled");
+                cancelled.join().unwrap().elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(best < Duration::from_millis(10), "{best:?}");
     }
 
     #[test]
