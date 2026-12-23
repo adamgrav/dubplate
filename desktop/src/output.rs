@@ -71,7 +71,7 @@ impl Reader {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "macos"))]
 mod backend {
     use super::*;
     use anyhow::Context;
@@ -156,8 +156,90 @@ mod backend {
     }
 }
 
+#[cfg(all(not(test), windows))]
+mod backend {
+    use super::*;
+    use anyhow::Context;
+    use cpal::{
+        BufferSize, DeviceId, ErrorKind, Stream, StreamConfig,
+        traits::{DeviceTrait, HostTrait, StreamTrait},
+    };
+    use std::sync::atomic::AtomicBool;
+
+    fn current() -> Result<DeviceId> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .context("No default audio output")?;
+        Ok(device.id()?)
+    }
+
+    pub(super) struct OutputDevice {
+        stream: Option<Stream>,
+        id: DeviceId,
+        pub(super) rate: u32,
+        checked: Instant,
+        lost: Arc<AtomicBool>,
+    }
+    impl OutputDevice {
+        pub(super) fn open(_req: &Request) -> Result<Self> {
+            let id = current()?;
+            let device = cpal::default_host()
+                .device_by_id(&id)
+                .context("No default audio output")?;
+            let rate = device.default_output_config()?.sample_rate();
+            ensure!(
+                (8_000..=384_000).contains(&rate),
+                "Unsupported audio output rate"
+            );
+            Ok(Self {
+                stream: None,
+                id,
+                rate,
+                checked: Instant::now(),
+                lost: Arc::default(),
+            })
+        }
+        pub(super) fn start(&mut self, mut reader: Reader) -> Result<()> {
+            // Open the device by its identity. A stream on the default device
+            // could move from headphones to speakers.
+            let device = cpal::default_host()
+                .device_by_id(&self.id)
+                .context("Output changed. Press Play to resume.")?;
+            // Windows maps stereo to the speaker layout in shared mode.
+            let config = StreamConfig {
+                channels: 2,
+                sample_rate: self.rate,
+                buffer_size: BufferSize::Default,
+            };
+            let lost = self.lost.clone();
+            let stream = device.build_output_stream(
+                config,
+                move |data: &mut [f32], _| reader.render(data),
+                move |error| {
+                    if !matches!(error.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
+                        lost.store(true, Ordering::Release);
+                    }
+                },
+                None,
+            )?;
+            stream.play()?;
+            self.stream = Some(stream);
+            Ok(())
+        }
+        pub(super) fn check(&mut self) -> Result<()> {
+            let mut same = !self.lost.load(Ordering::Acquire);
+            if same && self.checked.elapsed() >= Duration::from_millis(100) {
+                self.checked = Instant::now();
+                same = current().is_ok_and(|id| id == self.id);
+            }
+            ensure!(same, "Output changed. Press Play to resume.");
+            Ok(())
+        }
+    }
+}
+
 // Unit and Rune interaction tests exercise the real producer, buffer, clock
-// and consumer through a paced discard sink. They cannot open Core Audio.
+// and consumer through a paced discard sink. They cannot open a real device.
 #[cfg(test)]
 mod backend {
     use super::*;

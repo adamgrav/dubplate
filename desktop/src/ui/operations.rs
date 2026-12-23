@@ -403,7 +403,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                         }
                         let file = path.clone();
                         r = r.child(
-                            symbol(&format!("reveal-{i}"), "Reveal in Finder", &REVEAL, p)
+                            symbol(&format!("reveal-{i}"), REVEAL_IN, &REVEAL, p)
                                 .on_press(move |s: &mut State, tx: &mut Tx| {
                                     if let Err(e) = tx.reveal_path(&file) {
                                         s.ops.error = Some(e.to_string());

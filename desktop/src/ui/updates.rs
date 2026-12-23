@@ -1,5 +1,5 @@
 use super::*;
-use crate::update::{Phase, RELEASES};
+use crate::update::{Phase, RELEASES, SUPPORTED};
 
 fn toggle(key: &str, title: &str, on: bool, p: Palette) -> El {
     let state = if on { "On" } else { "Off" };
@@ -17,9 +17,55 @@ fn toggle(key: &str, title: &str, on: bool, p: Palette) -> El {
         ))
 }
 
+fn preferences(s: &State, mut body: El, p: Palette) -> El {
+    body = body.child(line(p).key("update-divider")).child(
+        toggle("daily-updates", "Check GitHub daily", s.prefs.auto_check, p).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.prefs.auto_check = !s.prefs.auto_check;
+                if !s.prefs.auto_check {
+                    s.prefs.auto_download = false
+                }
+                s.schedule_check(tx);
+                s.persist();
+            },
+        ),
+    );
+    if s.prefs.auto_check {
+        body = body.child(
+            toggle(
+                "auto-download",
+                "Download updates automatically",
+                s.prefs.auto_download,
+                p,
+            )
+            .on_press(|s: &mut State, _: &mut Tx| {
+                s.prefs.auto_download = !s.prefs.auto_download;
+                s.persist();
+            }),
+        );
+    }
+    body.child(
+        label(
+            if s.prefs.auto_check {
+                "Only update requests go to GitHub. Your music stays on this Mac."
+            } else {
+                "Automatic checks are off. Dubplate only checks when you ask."
+            },
+            12.,
+            480.,
+            p.muted,
+        )
+        .key("update-privacy"),
+    )
+}
+
 pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     let u = &s.updates;
     let (title, hint) = match u.phase {
+        Phase::Idle if !SUPPORTED => (
+            "Keep Dubplate up to date".into(),
+            "This copy can’t update itself. Download new releases from GitHub.",
+        ),
         Phase::Idle => (
             "Keep Dubplate up to date".into(),
             "Check GitHub for a new release whenever you like.",
@@ -84,69 +130,32 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                 .help(&u.detail),
         );
     }
-    body = body
+    let mut actions = row()
+        .key("update-actions")
+        .w_full()
+        .gap(10.)
+        .items_center()
+        .child(button("update-notes", "Release Notes ↗", p).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                if let Err(e) = tx.open_url(RELEASES) {
+                    s.updates.detail = e.to_string();
+                }
+            },
+        ))
+        .child(spacer())
         .child(
-            row()
-                .key("update-actions")
-                .w_full()
-                .gap(10.)
-                .items_center()
-                .child(button("update-notes", "Release Notes ↗", p).on_press(
-                    |s: &mut State, tx: &mut Tx| {
-                        if let Err(e) = tx.open_url(RELEASES) {
-                            s.updates.detail = e.to_string();
-                        }
-                    },
-                ))
-                .child(spacer())
-                .child(
-                    button("update-close", "Done", p).on_press(|s: &mut State, tx: &mut Tx| {
-                        s.updates.visible = false;
-                        tx.instant();
-                    }),
-                )
-                .child(action),
-        )
-        .child(line(p).key("update-divider"))
-        .child(
-            toggle("daily-updates", "Check GitHub daily", s.prefs.auto_check, p).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    s.prefs.auto_check = !s.prefs.auto_check;
-                    if !s.prefs.auto_check {
-                        s.prefs.auto_download = false
-                    }
-                    s.schedule_check(tx);
-                    s.persist();
-                },
-            ),
-        );
-    if s.prefs.auto_check {
-        body = body.child(
-            toggle(
-                "auto-download",
-                "Download updates automatically",
-                s.prefs.auto_download,
-                p,
-            )
-            .on_press(|s: &mut State, _: &mut Tx| {
-                s.prefs.auto_download = !s.prefs.auto_download;
-                s.persist();
+            button("update-close", "Done", p).on_press(|s: &mut State, tx: &mut Tx| {
+                s.updates.visible = false;
+                tx.instant();
             }),
         );
+    if SUPPORTED {
+        actions = actions.child(action);
     }
-    body = body.child(
-        label(
-            if s.prefs.auto_check {
-                "Only update requests go to GitHub. Your music stays on this Mac."
-            } else {
-                "Automatic checks are off. Dubplate only checks when you ask."
-            },
-            12.,
-            480.,
-            p.muted,
-        )
-        .key("update-privacy"),
-    );
+    body = body.child(actions);
+    if SUPPORTED {
+        body = preferences(s, body, p);
+    }
     col()
         .key("software-updates")
         .w_full()

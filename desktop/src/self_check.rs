@@ -22,14 +22,17 @@ pub fn check() -> Result<()> {
         "Rune did not present a window"
     );
     let [logo_x, _, _, _] = rt.presented("logo").context("Missing toolbar")?.0;
-    ensure!(logo_x >= 95., "Toolbar overlaps native window buttons");
+    ensure!(
+        !cfg!(target_os = "macos") || logo_x >= 95.,
+        "Toolbar overlaps native window buttons"
+    );
     println!(
         "Rune layout in {:.1} ms",
         start.elapsed().as_secs_f64() * 1000.
     );
     let folder = tempfile::tempdir()?;
     let cancel = Cancel::default();
-    let root = samples().canonicalize()?;
+    let root = dubplate_engine::save::storage::canonicalize(&samples())?;
     let source = media::read(&root.join("01.flac"), &cancel)?;
     let mut patch = Patch::default();
     patch.put(&source.tags, "ALBUMARTIST", vec!["Dubplate".into()])?;

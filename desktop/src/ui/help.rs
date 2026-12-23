@@ -1,6 +1,16 @@
 use super::operations::header;
 use super::*;
 
+/// PC keyboards label the Return key Enter.
+fn name(keys: &str) -> String {
+    let keys = super::keys(keys);
+    if cfg!(target_os = "macos") {
+        keys.into()
+    } else {
+        keys.replace("Return", "Enter")
+    }
+}
+
 fn group(title: &str, actions: &[(&str, &str)], p: Palette) -> El {
     let mut body = col()
         .w_full()
@@ -22,7 +32,7 @@ fn group(title: &str, actions: &[(&str, &str)], p: Palette) -> El {
                         .px(7.)
                         .radius(4.)
                         .fill(p.panel)
-                        .child(label(keys, 12., 570., p.ink)),
+                        .child(label(name(keys), 12., 570., p.ink)),
                 ),
         );
     }
@@ -39,7 +49,9 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         p,
         insets,
         "Dubplate Help",
-        "Try the demo album first. Select Breakwater, press ⌘B and look above 12 kHz in both plots.",
+        &super::keys(
+            "Try the demo album first. Select Breakwater, press ⌘B and look above 12 kHz in both plots.",
+        ),
     );
     let left = column()
         .child(group(

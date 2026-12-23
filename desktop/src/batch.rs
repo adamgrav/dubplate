@@ -342,6 +342,10 @@ impl State {
             return;
         }
         self.batch_open(tx);
-        self.status = format!("Applied to {} drafts · ⌘Z to undo", changes.len());
+        self.status = format!(
+            "Applied to {} drafts · {} to undo",
+            changes.len(),
+            crate::ui::keys("⌘Z")
+        );
     }
 }

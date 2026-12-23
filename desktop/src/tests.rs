@@ -468,6 +468,7 @@ fn batch_number_and_rename() {
     assert!(rt.state.editor.history.pending().is_empty());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn save_review_restores_and_cleans() {
     let temp = tempfile::tempdir().unwrap();
@@ -1216,6 +1217,7 @@ fn older_zooms_reuse_measurements_at_the_current_scale() {
     assert!(rt.state.inspect.overview().is_some());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn mac_window_buttons_have_room_on_every_page() {
     use operations::Page;
@@ -1312,7 +1314,9 @@ fn reload_keeps_filter_order_selection_and_marks_external_edits() {
     rt.state
         .set_field("ALBUMARTIST", vec!["Staged ensemble".into()]);
     let before = rt.state.library.current().unwrap().path.clone();
-    std::fs::copy(library::samples().join("02.flac"), d.path().join("02.flac")).unwrap();
+    // Rewrite the bytes. A Windows file copy also restores the old timestamps.
+    let rewritten = d.path().join("02.flac");
+    std::fs::write(&rewritten, std::fs::read(&rewritten).unwrap()).unwrap();
     std::fs::copy(library::samples().join("04.mp3"), d.path().join("04.mp3")).unwrap();
     rt.key(KeyEvent::from(Key::Command('r')));
     wait(&mut rt, |s| {
@@ -1558,6 +1562,7 @@ fn draft_window(base: &std::path::Path) -> Runtime<State> {
     rt
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn update_screen_keeps_drafts_and_defers_restart_after_a_write_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -2146,6 +2151,7 @@ fn shared_album_artist_and_cover_survive_a_direct_album_save() -> anyhow::Result
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn a_mixed_selection_explains_copy_only_before_editing() {
     use std::os::unix::fs::PermissionsExt;
@@ -2438,6 +2444,22 @@ fn transport_keys_follow_visible_order_and_respect_text_edits() {
     assert_eq!(rt.state.library.active, Some(4));
 }
 
+#[cfg(unix)]
+fn link_folder(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+/// Junctions need no special privileges, unlike symbolic links.
+#[cfg(windows)]
+fn link_folder(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
+
 fn tree_button(s: &State, action: &str, name: &str) -> String {
     let entry = s.browser.rows.iter().find(|r| r.node.name == name).unwrap();
     format!("{action}-{}", entry.node.key)
@@ -2445,7 +2467,7 @@ fn tree_button(s: &State, action: &str, name: &str) -> String {
 
 #[test]
 fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> anyhow::Result<()> {
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;
     let album = root.join("Local recordings");
@@ -2453,7 +2475,7 @@ fn tree_expands_independently_and_selects_siblings_without_losing_drafts() -> an
     let other = album.join("Disc 10");
     fs::create_dir_all(&disc)?;
     fs::create_dir_all(&other)?;
-    symlink(&album, album.join("link"))?;
+    link_folder(&album, &album.join("link"))?;
     fs::create_dir_all(album.join(".skip"))?;
     fs::write(album.join("notes.txt"), b"")?;
     for path in [

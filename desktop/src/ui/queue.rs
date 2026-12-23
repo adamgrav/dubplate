@@ -432,7 +432,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                                     }),
                             )
                             .child(
-                                symbol(&format!("locate-{i}"), "Reveal in Finder", &REVEAL, p)
+                                symbol(&format!("locate-{i}"), REVEAL_IN, &REVEAL, p)
                                     .on_press(move |s: &mut State| s.reveal_output(i)),
                             );
                     }

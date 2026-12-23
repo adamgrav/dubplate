@@ -568,7 +568,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         }
         title = title.child(
             button("reset", "Fit", p)
-                .help("Fit full track · ⌘0")
+                .help(keys("Fit full track · ⌘0"))
                 .on_press(State::reset_scope),
         );
         if pan {
@@ -605,9 +605,9 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
         .child(
             button("compare", if linked { "Exit A/B" } else { "A/B" }, p)
                 .help(if linked {
-                    "End comparison · ⌘B"
+                    keys("End comparison · ⌘B")
                 } else {
-                    "Pin a reference and compare tracks · ⌘B"
+                    keys("Pin a reference and compare tracks · ⌘B")
                 })
                 .on_press(State::compare),
         )

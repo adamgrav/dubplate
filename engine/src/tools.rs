@@ -33,6 +33,11 @@ pub fn binary(name: &str) -> PathBuf {
         if parent.ends_with("Contents/MacOS") {
             return embedded;
         }
+        // A Windows copy keeps its helpers in a folder beside the app.
+        let beside = parent.join("Helpers").join(format!("{name}.exe"));
+        if cfg!(windows) && beside.is_file() {
+            return beside;
+        }
     }
     std::env::var_os("DUBPLATE_FFMPEG")
         .map(|dir| Path::new(&dir).join(name))

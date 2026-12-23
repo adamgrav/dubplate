@@ -108,7 +108,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32) -> El {
                     p,
                 )
                 .w(40.)
-                .help("Switch at this position · ⌘\\")
+                .help(keys("Switch at this position · ⌘\\"))
                 .on_press(move |s: &mut State| {
                     if s.transport.reference != reference {
                         s.switch_source();

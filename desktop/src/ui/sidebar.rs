@@ -418,7 +418,7 @@ pub(super) fn bookmarks(s: &State, p: Palette, favorites: bool, cap: usize) -> E
                                     "Remove from Recent Folders"
                                 },
                             ))
-                            .item(PopupItem::new("reveal", "Show in Finder"));
+                            .item(PopupItem::new("reveal", SHOW_IN));
                         tx.popup_menu(menu, point, move |s: &mut State, pick, tx| match pick {
                             Some("remove") => {
                                 let list = if favorites {
@@ -498,12 +498,12 @@ pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
                 .gap(3.)
                 .child(
                     action("demo", "Demo", &DISC)
-                        .help("Open the demo album · ⇧⌘D")
+                        .help(keys("Open the demo album · ⇧⌘D"))
                         .on_press(State::demo),
                 )
                 .child(
                     action("history", "History", &HISTORY)
-                        .help("History and recovery · ⇧⌘H")
+                        .help(keys("History and recovery · ⇧⌘H"))
                         .on_press(State::history_page),
                 ),
         ),

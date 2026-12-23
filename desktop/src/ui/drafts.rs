@@ -8,7 +8,11 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         p,
         insets,
         "Unsaved drafts",
-        "Drafts stay on this Mac. Opening one rechecks the original file.",
+        if cfg!(target_os = "macos") {
+            "Drafts stay on this Mac. Opening one rechecks the original file."
+        } else {
+            "Drafts stay on this PC. Opening one rechecks the original file."
+        },
     )
     .child(
         symbol("draft-undo", "Undo · ⌘Z", &UNDO, p)
@@ -88,7 +92,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
                         ))
                         .child(
                             button(&format!("discard-draft-{n}"), "Discard", p)
-                                .help("Remove the local draft · Undo with ⌘Z")
+                                .help(keys("Remove the local draft · Undo with ⌘Z"))
                                 .on_press(move |s: &mut State, tx: &mut Tx| {
                                     let paths = s.editor.history.discard([path.clone()]);
                                     s.sync_paths(paths, true);

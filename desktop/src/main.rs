@@ -1,5 +1,7 @@
 //! Dubplate native desktop.
 #![forbid(unsafe_code)]
+// Keep a release build from opening a console window beside the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artwork;
 mod batch;
 mod browser;
@@ -298,7 +300,8 @@ impl State {
             self.library.stop_priority();
             self.refresh();
             self.status =
-                "Scan stopped. Select a track to read it or press ⌘R to reload all.".into();
+                ui::keys("Scan stopped. Select a track to read it or press ⌘R to reload all.")
+                    .into();
         } else {
             self.library.stop_priority();
         }

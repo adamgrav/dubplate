@@ -7,6 +7,7 @@ mod covers;
 mod drafts;
 mod editor;
 mod inline;
+#[cfg(unix)]
 mod recovery;
 mod scan;
 mod selection;
@@ -106,6 +107,7 @@ fn serve() -> std::io::Result<()> {
         test::<scan::Scan>(),
         test::<browser::Browser>(),
         test::<conversion::Conversion>(),
+        #[cfg(unix)]
         test::<recovery::Recovery>(),
         test::<covers::Covers>(),
         test::<drafts::Drafts>(),

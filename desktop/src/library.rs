@@ -1,5 +1,6 @@
 use crate::jobs::{Job, Output};
 use dubplate_engine::media::{self, Track};
+use dubplate_engine::save::storage::canonicalize;
 use rune::Waker;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -219,7 +220,7 @@ pub enum Found {
 pub fn read_one(path: &Path, cancel: &dubplate_engine::tools::Cancel) -> Scanned {
     static DEMO: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
         let path = samples();
-        path.canonicalize().unwrap_or(path)
+        canonicalize(&path).unwrap_or(path)
     });
     std::panic::catch_unwind(|| media::read(path, cancel))
         .map_err(|_| "Parser failed".into())
@@ -607,7 +608,11 @@ pub fn samples() -> PathBuf {
     {
         let dir = p.join("../Resources/samples");
         if p.ends_with("Contents/MacOS") {
-            return dir.canonicalize().unwrap_or(dir);
+            return canonicalize(&dir).unwrap_or(dir);
+        }
+        let beside = p.join("samples");
+        if cfg!(windows) && beside.is_dir() {
+            return beside;
         }
         // Cargo runs unit tests from the package directory. Find fixtures
         // inside the workspace target without baking a user path into releases.
@@ -617,9 +622,7 @@ pub fn samples() -> PathBuf {
             }
         }
     }
-    Path::new("target/samples")
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from("target/samples"))
+    canonicalize(Path::new("target/samples")).unwrap_or_else(|_| PathBuf::from("target/samples"))
 }
 #[cfg(test)]
 mod tests {

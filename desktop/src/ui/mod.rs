@@ -42,6 +42,44 @@ fn label(t: impl Into<String>, size: f32, weight: f32, ink: Color) -> El {
         .color(ink)
         .truncate()
 }
+/// Write shortcuts the way the platform does: ⇧⌘S on a Mac, Ctrl+Shift+S elsewhere.
+pub fn keys(text: &str) -> Cow<'_, str> {
+    if cfg!(target_os = "macos") {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(spelled(text))
+    }
+}
+fn spelled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut shift, mut command) = (false, false);
+    for c in text.chars() {
+        match c {
+            '⇧' => shift = true,
+            '⌘' => command = true,
+            _ => {
+                if std::mem::take(&mut command) {
+                    out.push_str("Ctrl+");
+                }
+                if std::mem::take(&mut shift) {
+                    out.push_str("Shift+");
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+const REVEAL_IN: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else {
+    "Show in File Explorer"
+};
+const SHOW_IN: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show in File Explorer"
+};
 fn head(t: impl Into<String>, p: Palette) -> El {
     label(t.into().to_uppercase(), 10.5, 620., p.muted)
         .font(TextStyle::new(10.5, 620.).tracking(0.48))
@@ -93,6 +131,7 @@ fn menu_button(key: &str, value: &str, p: Palette) -> El {
         .child(icon(&CHEVRON_DOWN, 11.).color(p.ink))
 }
 fn symbol(key: &str, title: &str, ic: &'static Icon, p: Palette) -> El {
+    let title = &*keys(title);
     click(key, title, p)
         .w(30.)
         .px(0.)
@@ -151,12 +190,12 @@ fn start_page(s: &State, p: Palette) -> El {
                 .pb(10.)
                 .child(
                     operations::primary("open", "Open files or folders…", p)
-                        .help("Open files or folders · ⌘O")
+                        .help(keys("Open files or folders · ⌘O"))
                         .on_press(State::choose),
                 )
                 .child(
                     button("demo", "Try demo album", p)
-                        .help("Open the demo album · ⇧⌘D")
+                        .help(keys("Open the demo album · ⇧⌘D"))
                         .on_press(State::demo),
                 ),
         );
@@ -222,7 +261,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
     ] {
         group = group.child(
             pill(key, title, s.layout == mode, p)
-                .help(hint)
+                .help(keys(hint))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.switch_layout(mode, tx)),
         );
     }
@@ -268,14 +307,14 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
         ))
         .child(
             click("open", "Open… · Files or folders", p)
-                .help("Open files or folders · ⌘O")
+                .help(keys("Open files or folders · ⌘O"))
                 .on_press(State::choose)
                 .child(icon(&FOLDER, 16.).color(p.ink))
                 .child(label("Open…", 12.5, 550., p.ink)),
         )
         .child(
             button("batch", "Batch…", p)
-                .help("Batch edit and rename · ⌘J")
+                .help(keys("Batch edit and rename · ⌘J"))
                 .on_press(State::batch_open),
         )
         .child(
@@ -286,7 +325,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
             } else {
                 button("review-button", "Save…", p)
             }
-            .help("Review edits or export copies · ⌘S")
+            .help(keys("Review edits or export copies · ⌘S"))
             .on_press(State::show_review),
         )
         .child(
@@ -299,7 +338,7 @@ fn toolbar(s: &State, p: Palette, insets: rune::ChromeInsets, width: f32) -> El 
                 },
                 p,
             )
-            .help("Audio conversion · ⌘E")
+            .help(keys("Audio conversion · ⌘E"))
             .on_press(State::show_queue),
         )
         .child(spacer())
@@ -418,7 +457,7 @@ fn track_menu(s: &mut State, i: usize, point: rune::PointerPress, tx: &mut Tx) {
     let path = s.library.rows[i].path.clone();
     let ready = s.library.rows[i].track.is_some();
     let menu = PopupMenu::new()
-        .item(PopupItem::new("reveal", "Show in Finder"))
+        .item(PopupItem::new("reveal", SHOW_IN))
         .item(PopupItem::new("path", "Copy Path"))
         .separator()
         .item(PopupItem::new("copy", "Copy Tag Columns").enabled(ready))
@@ -771,7 +810,7 @@ fn info(s: &State, p: Palette) -> El {
             .items_center()
             .child(label("Inspector", 16., 650., p.ink))
             .child(spacer())
-            .child(symbol("reveal", "Reveal in Finder", &REVEAL, p).on_press(
+            .child(symbol("reveal", REVEAL_IN, &REVEAL, p).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     if let Some(r) = s.library.current()
                         && let Err(e) = tx.reveal_path(&r.path)
@@ -914,7 +953,7 @@ fn status(s: &State, p: Palette) -> El {
         bar = bar.child(
             button("status-drafts", &format!("{pending} drafts"), p)
                 .h(24.)
-                .help("Unsaved drafts · ⇧⌘S")
+                .help(keys("Unsaved drafts · ⇧⌘S"))
                 .on_press(State::drafts_page),
         );
     }
@@ -1135,4 +1174,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .on_drop_hover_within(|s: &mut State, over, _| s.drag_over = over)
         .on_drop_files(|s: &mut State, files, tx| s.dropped(files, tx))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shortcuts_are_spelled_out_away_from_the_mac() {
+        for (mac, other) in [
+            ("Save · ⇧⌘S", "Save · Ctrl+Shift+S"),
+            ("⌘1  ⌘2", "Ctrl+1  Ctrl+2"),
+            ("⌘Z  /  ⇧⌘Z", "Ctrl+Z  /  Ctrl+Shift+Z"),
+            ("⌘+  or ⇧→", "Ctrl++  or Shift+→"),
+            ("Esc", "Esc"),
+        ] {
+            assert_eq!(super::spelled(mac), other);
+        }
+    }
 }

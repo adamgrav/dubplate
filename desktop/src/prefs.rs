@@ -89,8 +89,12 @@ pub fn data_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Library/Application Support/Dubplate"))
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Dubplate"))
+    } else {
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Application Support/Dubplate"))
+    }
 }
 
 pub fn store(file: &Path, data: &impl Serialize) -> Result<()> {
