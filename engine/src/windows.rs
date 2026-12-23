@@ -94,7 +94,11 @@ pub fn stamp(path: &Path) -> Result<(Stamp, Metadata)> {
         inode,
         size: meta.file_size(),
         modified: time(basic.LastWriteTime),
-        changed: time(basic.ChangeTime),
+        // Not ChangeTime. Windows updates it without touching the audio, for one
+        // when a file dialog adds a tracking ID for the Recent list. An edit
+        // that keeps both size and modification time therefore goes unnoticed,
+        // which must be solved before originals can be updated here.
+        changed: time(basic.LastWriteTime),
     };
     Ok((stamp, meta))
 }
@@ -163,6 +167,7 @@ pub fn publish(a: &Path, b: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
 
     #[test]
     fn publishing_keeps_identity_and_never_overwrites() -> Result<()> {
@@ -204,17 +209,16 @@ mod tests {
         fs::write(&path, b"first")?;
         let first = Stamp::read(&path)?;
         first.check(&path)?;
-        let modified = fs::metadata(&path)?.modified()?;
-
-        // Same size and modification time, so only the change time differs.
+        // Attributes are not an edit. New bytes are.
+        let hidden = wide(&path)?;
+        // SAFETY: a terminated path that outlives the call.
+        check(unsafe { SetFileAttributesW(hidden.as_ptr(), FILE_ATTRIBUTE_HIDDEN) })?;
+        first.check(&path)?;
+        check(unsafe { SetFileAttributesW(hidden.as_ptr(), FILE_ATTRIBUTE_NORMAL) })?;
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(&path, b"other")?;
-        File::options()
-            .write(true)
-            .open(&path)?
-            .set_modified(modified)?;
         let edited = Stamp::read(&path)?;
-        assert_eq!((edited.size, edited.modified), (first.size, first.modified));
+        assert_eq!(edited.size, first.size);
         assert!(first.check(&path).is_err());
 
         let copy = dir.path().join("copy.flac");
