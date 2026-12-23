@@ -19,10 +19,13 @@ in the app. Finder opens the notices for that build in
   set. `FFmpeg-build.txt` records the version and configuration. The bundle
   includes FFmpeg's license files and [upstream notices](../nix/media-notices.nix)
   for Opus, Ogg, Vorbis, LAME, mpg123 and zlib.
+- The Windows app keeps the same notices in its `Notices` folder. Choose **Licenses &
+  Acknowledgements** in the toolbar settings menu. Its [media build](../nix/media-tools-windows.nix)
+  shares the codec list, links the libraries into each program and leaves out mpg123.
 
 ## Before distributing a binary
 
-Run [the notarized build](testing.md#notarized-releases) to generate the DMG, app ZIP, the matching
+Run [the notarized build](testing.md#notarized-releases) to generate the DMG, app ZIP, Windows downloads, the matching
 [media source archive](../nix/media-sources.nix), signed update manifest
 and SHA256SUMS together. The
 archive includes the upstream sources, patches, build instructions and the

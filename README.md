@@ -1,8 +1,8 @@
 # Dubplate
 
-Inspect a recording, edit an album and make listening copies in one offline Mac app.
-Dubplate opens files directly from Finder. Browsing and analysis are silent.
-Your music stays on your Mac. No account, library import or telemetry is involved.
+Inspect a recording, edit an album and make listening copies in one offline app
+for Mac and Windows. Dubplate opens files directly from their folders. Browsing and
+analysis are silent. Your music stays on your computer. No account, library import or telemetry is involved.
 Update checks are optional and off by default.
 
 <picture>
@@ -10,7 +10,7 @@ Update checks are optional and off by default.
   <img alt="Tidal Studies with the file tree, tag editor, waveform and spectrogram" src="docs/screenshots/album.png">
 </picture>
 
-**Apple Silicon · macOS 14+ · [Install](#install)**
+**Apple Silicon · macOS 14+ · Windows 11 on x64 · [Install](#install)**
 
 [Edit tags](#prepare-an-album) · [Compare recordings](#try-a-track) · [Convert audio](#convert-audio) · [Supported formats](docs/formats.md)
 
@@ -36,10 +36,33 @@ For a Developer ID signed and notarized build, choose version 0.1.1 or later.
 The original 0.1.0 release and local development builds use ad hoc signatures.
 If macOS reports a problem, check the version and checksum before opening the app.
 
+### Windows
+
+On a 64-bit Intel or AMD PC, download **Windows-x64-Setup.exe** from the
+[latest release](https://github.com/adamgrav/dubplate/releases/latest) and open it. It installs
+Dubplate for your account, adds it to the Start menu and opens it. You don’t need
+to be an administrator.
+
+The Windows programs carry no publisher signature, so Windows may say that it
+protected your PC. Compare the checksum with `SHA256SUMS`, then choose
+**More info → Run anyway**. Smart App Control can block unsigned apps completely.
+
+```powershell
+Get-FileHash Dubplate-*-Windows-x64-Setup.exe
+```
+
+Remove Dubplate in **Settings → Apps → Installed apps**. Drafts and saving history stay
+in `%LOCALAPPDATA%\Dubplate`. The Windows ZIP is for in-app updates. A copy that you unpack
+from it yourself can check for updates but can’t install them.
+
+This guide shows Mac shortcuts. On Windows, press **Ctrl** for **⌘**, **Shift** for **⇧**
+and **Enter** for **Return**.
+
 ### Software updates
 
 Install the latest version manually if you’re upgrading from 0.1.0 or 0.1.1. From 0.1.2,
 choose **Dubplate → Check for Updates…** to check GitHub for a stable release.
+On Windows, choose **Software Updates…** in the toolbar settings menu.
 Choose **Download Update** to prepare a verified copy, then **Restart and
 Update** when you’re ready. Pause playback and finish any active file jobs first.
 If the app can’t replace itself, use the manual installation steps above.
@@ -134,7 +157,7 @@ Click the album title for a larger cover or the artwork to edit it.
 **⌘S** opens review. Identical changes are grouped. Use **Show individual files**
 to check each track. Verify the files, fields, artwork and names before confirming.
 **Export copies** leaves originals and drafts in place. The demo only allows copies.
-On eligible local APFS files, **Update originals** replaces one verified file at
+On eligible files on local APFS or NTFS drives, **Update originals** replaces one verified file at
 a time and retains the old file beside it. An album can finish partially.
 
 Open **History & recovery** with **⇧⌘H** to inspect each result, restore a file

@@ -19,6 +19,7 @@ for the generator. The automated tests do not send sound to an output device.
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
 | `just package` | Bundle, extract and test the local ad hoc build, then write the DMG, ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
+| `just windows <folder>` | Package programs built on Windows as an update ZIP and installer in `target/windows/<version>/` |
 
 Open `target/ui-gallery/index.html` to inspect the captures. Split, inline,
 spectrum, table and A/B views cover both themes at both sizes. The overlay marks
@@ -126,6 +127,35 @@ normalization and time aggregation can differ.
 
 [Back to Dubplate](../README.md)
 
+## Windows packages
+
+The media tools and packages are built on the Mac. The programs are built on a
+64-bit Windows PC with Rust and the Visual Studio C++ tools. From the same commit, run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1
+```
+
+Copy `dubplate-desktop.exe` and `dubplate-setup.exe` from `target\packaged` to a folder on
+the Mac, then run `nix develop -c just windows <folder>`. Packaging rejects programs
+that need a separate C++ runtime or contain local folder names.
+
+To run the tests on Windows, set `DUBPLATE_FFMPEG` to the `Helpers` folder of the package
+and keep the generated demo album in `target\samples`. Then use `cargo test` with
+`-p dubplate-engine`, `-p dubplate-desktop` and `-p dubplate-setup`.
+
+To test an update of a disposable copy, sign in to the desktop, build the tests with
+`cargo test -p dubplate-desktop --no-run` and pass the reported program.
+
+```powershell
+scripts\windows\check-update.ps1 -Tests <test program> -Archive <Windows ZIP>
+scripts\windows\check-update.ps1 -Tests <test program> -Archive <Windows ZIP> -Fails
+```
+
+The second command stops the new app from starting and checks that the previous copy
+returns. Before a release, also run the installer, open the app from the Start menu
+and remove it in Windows Settings.
+
 ## Notarized releases
 
 Use a Mac with full Xcode selected, a valid Developer ID Application identity
@@ -135,7 +165,7 @@ another. With multiple identities, set `DUBPLATE_SIGNING_IDENTITY` to the
 40-character fingerprint from `security find-identity -v -p codesigning`.
 Keep the private key and password in Keychain.
 
-For each stable release, bump the desktop, engine and update signer versions
+For each stable release, bump the desktop, engine, setup and update signer versions
 together, refresh Cargo.lock and increment `CFBundleVersion` in
 `scripts/Info.plist`. The build number is the update sequence. Never reuse
 a published sequence for different bytes.
@@ -147,6 +177,11 @@ Restore the same item on a new release machine. Changing the public key
 requires a migration for existing installations. Local builds and tests
 need no release credentials.
 
+Package the Windows programs first. The release includes them, and one signed manifest
+lists both platforms. To release for the Mac alone, set `DUBPLATE_MACOS_ONLY=1`. Windows
+copies then report an error when they check for updates, so avoid this once Windows
+has a release.
+
 Run `nix develop -c just notarize` from the intended release checkout.
 This signs a separate copy with hardened runtime and secure timestamps,
 notarizes and staples the app, then builds, signs and notarizes the disk
@@ -155,7 +190,7 @@ to GitHub. If waiting times out, run the printed `just notarize-resume`
 command inside the development shell. Keep the corresponding
 `target/notary.*` directory intact until verification finishes.
 
-Use only the DMG, ZIP, media sources, `latest.json` and `SHA256SUMS` from
+Use only the DMG, ZIP, Windows ZIP and installer, media sources, `latest.json` and `SHA256SUMS` from
 `target/notarized/<version>/` after the command succeeds. The ZIP is rebuilt
 after stapling. The extracted app must pass signature, ticket, Gatekeeper,
 distribution and isolated media checks. The ZIP in the submission directory
@@ -176,8 +211,8 @@ Set the previous version to match the package being tested.
 nix develop -c just check-update 0.1.2
 ```
 
-Attach all five files together to the stable GitHub release tagged
-`v<version>`. Keep the ZIP filename unchanged. The app reads
+Attach all of these files together to the stable GitHub release tagged
+`v<version>`. Keep the ZIP filenames unchanged. The app reads
 `releases/latest/download/latest.json` and checks the Ed25519 signature
 and ZIP digest before trusting a replacement. A separate opt-in check,
 `cargo test --locked -p dubplate-desktop public_download_redirects -- --ignored`,

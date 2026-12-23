@@ -123,7 +123,7 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    attributes. It swaps in the staged version atomically and retains the original.
    A rename needs a second filesystem operation. The journal tracks each step.
 
-On Windows, which has no release yet, Dubplate writes only to local NTFS drives.
+On Windows, Dubplate writes only to local NTFS drives.
 Windows cannot exchange two files atomically, so a direct update takes three
 renames that never overwrite a file. After a crash between them, Dubplate
 finishes or reverses the update at the next launch. The file can be missing from
