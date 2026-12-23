@@ -730,5 +730,8 @@ fn main() {
         }
         return;
     }
+    // The first icon that build.rs embeds, for the window and taskbar.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     app().run()
 }
