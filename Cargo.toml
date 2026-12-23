@@ -1,5 +1,5 @@
 [workspace]
-members = ["desktop", "engine", "tools/update-sign"]
+members = ["desktop", "engine", "tools/setup", "tools/update-sign"]
 resolver = "3"
 
 [workspace.package]
@@ -7,6 +7,7 @@ license = "MIT"
 
 [workspace.dependencies]
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f", default-features = false }
 tear-host = { git = "https://github.com/anomalyco/tear", rev = "943babb17c85230fad141a27c7b2ba7de0822684" }
 tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "943babb17c85230fad141a27c7b2ba7de0822684" }
 

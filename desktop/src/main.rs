@@ -582,14 +582,27 @@ fn about(s: &mut State, _: &mut Tx) {
     }
 }
 
-fn licenses(s: &mut State, tx: &mut Tx) {
-    // The local build has its own license beside samples. In the app, reveal
-    // it alongside the generated inventory for this specific build.
-    let samples = library::samples();
-    let Some(root) = samples.parent() else { return };
-    let path = if root.ends_with("Contents/Resources") {
-        root.join("Notices/Dubplate-LICENSE.txt")
+/// The generated notices for this specific build, once it is packaged.
+pub fn notices() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let folder = exe.parent()?;
+    let dir = if cfg!(target_os = "macos") {
+        folder
+            .ends_with("Contents/MacOS")
+            .then(|| folder.with_file_name("Resources/Notices"))?
     } else {
+        folder.join("Notices")
+    };
+    dir.is_dir().then_some(dir)
+}
+
+pub fn licenses(s: &mut State, tx: &mut Tx) {
+    let path = if let Some(dir) = notices() {
+        dir.join("Dubplate-LICENSE.txt")
+    } else {
+        // The local build has its own license beside samples.
+        let samples = library::samples();
+        let Some(root) = samples.parent() else { return };
         root.join("LICENSE")
     };
     if let Err(error) = tx.reveal_path(&path) {
@@ -697,6 +710,9 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
         update::supervise();
     }
+
+    #[cfg(windows)]
+    update::launch();
 
     #[cfg(not(feature = "snapshots"))]
     if std::env::args_os().skip(1).any(|flag| {

@@ -47,7 +47,11 @@ fn preferences(s: &State, mut body: El, p: Palette) -> El {
     body.child(
         label(
             if s.prefs.auto_check {
-                "Only update requests go to GitHub. Your music stays on this Mac."
+                if cfg!(target_os = "macos") {
+                    "Only update requests go to GitHub. Your music stays on this Mac."
+                } else {
+                    "Only update requests go to GitHub. Your music stays on this PC."
+                }
             } else {
                 "Automatic checks are off. Dubplate only checks when you ask."
             },

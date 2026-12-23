@@ -12,14 +12,27 @@ use std::{
 #[cfg(target_os = "macos")]
 #[path = "update/mac.rs"]
 mod backend;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "update/windows.rs"]
+mod backend;
+#[cfg(not(any(target_os = "macos", windows)))]
 #[path = "update/manual.rs"]
 mod backend;
+#[cfg(windows)]
+mod product;
+#[cfg(any(target_os = "macos", windows))]
+mod release;
+#[cfg(windows)]
+pub use backend::launch;
 pub use backend::supervise;
 use backend::{App, check, install, stage};
 
 /// Whether this build can check for releases and replace itself.
-pub const SUPPORTED: bool = cfg!(target_os = "macos");
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
+#[cfg(any(target_os = "macos", windows))]
+const ID: &str = "io.github.adamgrav.Dubplate";
+#[cfg(any(target_os = "macos", windows))]
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DAILY: rune::WakeKey = rune::WakeKey::new(0x445550);
 pub const RELEASES: &str = "https://github.com/adamgrav/dubplate/releases";
 
@@ -35,7 +48,7 @@ pub enum Phase {
     Manual,
     Failed,
 }
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub enum Event {
     Available(String, Arc<App>),
     Current,

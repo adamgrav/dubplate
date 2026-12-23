@@ -1,26 +1,21 @@
 //! Signed in-place updates of the installed app bundle.
-use super::{Event, RELEASES};
+use super::{
+    Event, ID, VERSION,
+    release::{TARGET, config, public_key},
+};
 use crate::prefs;
 use rune_update::{
-    config::UpdaterConfig,
     engine::UpdateEngine,
-    feed::{CheckCtx, Feed, FeedOutcome, GitHubReleasesFeed},
     hooks::DefaultHooks,
     machine::Target,
     macos::{self, MacPlatform, MacUpdateConfig, receipt},
-    model::{DeliveryMode, PayloadFormat, UpdateError},
     platform::Platform,
-    store::FileUpdateStore,
     transport::{Transport, UreqTransport},
     trust::{MacCertificate, MacTeamPolicy},
 };
 use std::{path::Path, sync::Arc};
 
 pub type App = MacPlatform;
-
-const ID: &str = "io.github.adamgrav.Dubplate";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const TARGET: &str = "darwin-aarch64";
 
 fn policy() -> MacTeamPolicy {
     MacTeamPolicy::WithCertificate {
@@ -29,61 +24,10 @@ fn policy() -> MacTeamPolicy {
     }
 }
 
-struct Stable;
-impl Feed for Stable {
-    fn id(&self) -> &str {
-        "dubplate-stable"
-    }
-    fn check(&self, ctx: &CheckCtx<'_>) -> Result<FeedOutcome, UpdateError> {
-        let result = GitHubReleasesFeed::latest_download("adamgrav", "dubplate").check(ctx)?;
-        if let FeedOutcome::Available(c) = &result {
-            // The signature covers release identity, size and digest. Restrict URLs separately.
-            let v = &c.offer.version;
-            let url = format!("{RELEASES}/download/v{v}/Dubplate-{v}-macOS-arm64.zip");
-            if c.app != "dubplate"
-                || c.artifact != "desktop"
-                || c.channel != "stable"
-                || c.target_key != TARGET
-                || c.offer.sequence.unwrap_or(0) == 0
-                || c.offer.delivery != DeliveryMode::InAppRestart
-                || c.fallback.is_some()
-                || v.split('.').count() != 3
-                || !v.split('.').all(|n| n.parse::<u32>().is_ok())
-                || !c.offer.payload.as_ref().is_some_and(|p| {
-                    p.url == url
-                        && p.format == PayloadFormat::Zip
-                        && p.deltas.is_empty()
-                        && (1..=256 * 1024 * 1024).contains(&p.size)
-                })
-            {
-                return Err(UpdateError::verification("Unexpected Dubplate release"));
-            }
-        }
-        Ok(result)
-    }
-}
-fn public_key() -> [u8; 32] {
-    data_encoding::HEXLOWER
-        .decode(include_str!("../../update.pub").trim().as_bytes())
-        .unwrap()
-        .try_into()
-        .unwrap()
-}
 fn engine(dir: &Path, version: &str, transport: Arc<dyn Transport>, key: [u8; 32]) -> UpdateEngine {
-    let mut cfg = UpdaterConfig::new("Dubplate", version);
-    cfg.bundle_id = ID.into();
-    cfg.prewarm = false;
-    cfg.auto_check = false;
-    cfg.updates_dir = Some(dir.into());
-    cfg.trust.ed25519_public_keys = vec![key];
-    cfg.trust.enforce_monotonic_sequence = true;
+    let mut cfg = config(dir, version, key);
     cfg.trust.mac_team = policy();
-    UpdateEngine::new(
-        cfg,
-        Arc::new(Stable),
-        transport,
-        Arc::new(FileUpdateStore::new(dir.join("state.json"))),
-    )
+    super::release::engine(dir, cfg, transport)
 }
 fn platform(exe: &Path, engine: UpdateEngine) -> Result<MacPlatform, String> {
     let cfg = MacUpdateConfig {

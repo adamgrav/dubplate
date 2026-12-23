@@ -29,11 +29,14 @@ objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = 
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"
+rune-notify = { workspace = true }
+rune-update = { workspace = true, features = ["in-app", "ed25519", "net", "win-install"] }
+data-encoding = "2"
 
 [dev-dependencies]
 tear-host.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 rune-update = { workspace = true, features = ["manifest-sign"] }
 
 [target.'cfg(windows)'.build-dependencies]

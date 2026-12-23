@@ -158,24 +158,31 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             ],
             p,
         ));
-    let mut about = row().w_full().items_center().gap(8.)
-        .child(col().gap(6.)
-        .child(label(concat!("Dubplate ", env!("CARGO_PKG_VERSION"),"    ·    Rust, Rune and FFmpeg"),13.,600.,p.ink))
-        .child(label("mpg123  ·  Copyright (c) 1995-2020 by Michael Hipp and others, free software under the terms of the LGPL v2.1",11.,450.,p.muted)));
-    if let Some(notices) = std::env::current_exe().ok().and_then(|exe| {
-        let contents = exe.parent()?.parent()?;
-        (contents.file_name()? == "Contents").then(|| contents.join("Resources/Notices/Rust.txt"))
-    }) {
-        about =
-            about
-                .child(spacer())
-                .child(button("notices", "Show notices in Finder", p).on_press(
-                    move |s: &mut State, tx: &mut Tx| {
-                        if let Err(e) = tx.reveal_path(&notices) {
-                            s.status = e.to_string();
-                        }
-                    },
-                ));
+    let mut credits = col().gap(6.).child(label(
+        concat!(
+            "Dubplate ",
+            env!("CARGO_PKG_VERSION"),
+            "    ·    Rust, Rune and FFmpeg"
+        ),
+        13.,
+        600.,
+        p.ink,
+    ));
+    if !cfg!(windows) {
+        // The Windows media tools are built without mpg123.
+        credits = credits.child(label("mpg123  ·  Copyright (c) 1995-2020 by Michael Hipp and others, free software under the terms of the LGPL v2.1", 11., 450., p.muted));
+    }
+    let mut about = row().w_full().items_center().gap(8.).child(credits);
+    if let Some(notices) = crate::notices().map(|dir| dir.join("Rust.txt")) {
+        about = about
+            .child(spacer())
+            .child(button("notices", SHOW_NOTICES, p).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    if let Err(e) = tx.reveal_path(&notices) {
+                        s.status = e.to_string();
+                    }
+                },
+            ));
     }
     let body = col()
         .w_full()

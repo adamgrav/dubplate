@@ -70,6 +70,11 @@ fn spelled(text: &str) -> String {
     }
     out
 }
+const SHOW_NOTICES: &str = if cfg!(target_os = "macos") {
+    "Show notices in Finder"
+} else {
+    "Show notices in File Explorer"
+};
 const REVEAL_IN: &str = if cfg!(target_os = "macos") {
     "Reveal in Finder"
 } else {
@@ -379,10 +384,15 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
         .separator()
         .item(PopupItem::new("updates", "Software Updates…"))
         .item(PopupItem::new("help", "Dubplate Help"));
+    if cfg!(windows) {
+        // The Mac keeps this in its Help menu.
+        menu = menu.item(PopupItem::new("licenses", "Licenses & Acknowledgements"));
+    }
     tx.popup_menu(menu, "settings", |s: &mut State, pick, tx| {
         match pick {
             Some("updates") => return s.show_updates(tx),
             Some("help") => return s.help(tx),
+            Some("licenses") => return crate::licenses(s, tx),
             Some("system") => s.prefs.theme = Theme::System,
             Some("light") => s.prefs.theme = Theme::Light,
             Some("dark") => s.prefs.theme = Theme::Dark,

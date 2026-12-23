@@ -287,6 +287,7 @@ dependencies = [
  "objc2-audio-toolbox",
  "rtrb",
  "rune",
+ "rune-notify",
  "rune-update",
  "serde",
  "serde_json",
@@ -322,6 +323,14 @@ dependencies = [
  "walkdir",
  "windows-sys 0.61.2",
  "xattr",
+]
+
+[[package]]
+name = "dubplate-setup"
+version = "0.1.5"
+dependencies = [
+ "rune-update",
+ "winresource",
 ]
 
 [[package]]
@@ -1282,6 +1291,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rune-objc"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f#ee58395f7d1b6f206ec9f2d6c39104ceb30aef2f"
@@ -1592,6 +1614,7 @@ dependencies = [
  "libc",
  "rune-base64",
  "rune-core",
+ "rune-deflate",
  "rune-http",
  "rune-json",
  "rune-objc",

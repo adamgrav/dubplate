@@ -1,5 +1,8 @@
 use super::*;
-use crate::{State, update::Phase};
+use crate::{
+    State,
+    update::{Phase, RELEASES, release::archive},
+};
 use rune::Tx;
 use rune_update::{
     packaging::manifest::*,
@@ -38,13 +41,22 @@ fn fixture(key: &Ed25519Keypair, version: &str, sequence: u64) -> Local {
         rollout_percent: 100,
         required: false,
         notes: None,
-        targets: vec![TargetArtifactInput {
-            target_key: TARGET.into(),
-            url: format!("{RELEASES}/download/v{version}/Dubplate-{version}-macOS-arm64.zip"),
+        // Releases list every platform. Each copy has to pick out its own archive.
+        targets: [
+            (
+                "windows-x86_64",
+                format!("Dubplate-{version}-Windows-x64.zip"),
+            ),
+            (TARGET, archive(version)),
+        ]
+        .map(|(key, name)| TargetArtifactInput {
+            target_key: key.into(),
+            url: format!("{RELEASES}/download/v{version}/{name}"),
             size,
             checksum,
             patches: vec![],
-        }],
+        })
+        .into(),
     };
     Local {
         manifest: build_and_sign_manifest(&input, Some(key.secret_key())).unwrap(),
@@ -189,11 +201,7 @@ fn signed_upgrade() {
     let old = std::env::var("DUBPLATE_PREVIOUS").unwrap();
     assert!(old.split('.').all(|n| n.parse::<u32>().is_ok()));
     let releases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/notarized");
-    let archive = |v: &str| {
-        releases
-            .join(v)
-            .join(format!("Dubplate-{v}-macOS-arm64.zip"))
-    };
+    let archive = |v: &str| releases.join(v).join(archive(v));
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().canonicalize().unwrap();
     assert!(
