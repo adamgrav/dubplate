@@ -7,7 +7,7 @@ Run `nix develop -c just bundle` and choose **Help → Licenses & Acknowledgemen
 in the app. Finder opens the notices for that build in
 `target/Dubplate.app/Contents/Resources/Notices/`.
 
-- `Rust.txt` lists the desktop's runtime dependencies for Apple Silicon, their
+- `Rust.txt` lists the runtime dependencies of the desktop on each platform, their
   declared licenses and the matching texts. [The collector](../scripts/notices.cjs)
   uses the locked Cargo graph. Where a published crate omits its notice, the
   [upstream copy](../scripts/notices) is keyed by its source revision.

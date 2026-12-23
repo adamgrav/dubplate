@@ -1,5 +1,5 @@
 {
-  description = "Dubplate audio workbench for Apple Silicon";
+  description = "Dubplate audio workbench for Mac and Windows";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
