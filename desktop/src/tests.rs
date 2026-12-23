@@ -689,11 +689,20 @@ fn silent_transport_link_loop_pause_and_output_loss() {
     wait(&mut rt, |s| s.transport.position > lo + 0.18);
     assert!(rt.state.transport.playing());
     wait(&mut rt, |s| s.transport.position < lo + 0.12);
+    wait(&mut rt, |s| s.transport.position > lo + 0.1);
+    // Changing sides keeps the exact position. Playback only reports progress
+    // between frames, so without one this can't depend on the machine's speed.
     let at = rt.state.transport.position;
+    for reference in [true, false] {
+        rt.state.switch_source();
+        assert_eq!(rt.state.transport.reference, reference);
+        assert!(rt.state.transport.playing());
+        assert_eq!(rt.state.transport.position, at);
+    }
     rt.click("listen-A");
     rt.frame(DT);
-    assert!(rt.state.transport.reference);
-    assert!((rt.state.transport.position - at).abs() < 0.1);
+    assert!(rt.state.transport.reference && rt.state.transport.playing());
+    assert!((lo..=hi).contains(&rt.state.transport.position));
     wait(&mut rt, |s| s.transport.position > lo + 0.16);
     rt.click("play");
     rt.frame(DT);
