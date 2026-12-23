@@ -1,5 +1,5 @@
-//! Exercise APFS failure windows only on project-generated, disposable copies.
-#![cfg(target_os = "macos")]
+//! Exercise failure windows of direct saves only on project-generated, disposable copies.
+#![cfg(any(target_os = "macos", windows))]
 use anyhow::Result;
 use dubplate_engine::{
     edit::Patch,
@@ -10,7 +10,6 @@ use dubplate_engine::{
 };
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 struct Session {
     _dir: tempfile::TempDir,
@@ -22,7 +21,7 @@ struct Session {
 impl Session {
     fn new() -> Result<Self> {
         let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
+        let root = save::storage::canonicalize(dir.path())?;
         let folder = root.join("album");
         let output = root.join("exports");
         let journal = root.join("journal");
@@ -141,12 +140,19 @@ fn external_edit_between_stage_and_swap_stops_album() -> Result<()> {
     let items = vec![s.item("01.flac")?, s.item("02.flac")?, s.item("03.m4a")?];
     let report = save::run(s.plan(&items)?, &s.journal, &s.cancel, |r| {
         if r.index == 1 && r.phase == Phase::Prepared {
-            fs::OpenOptions::new()
-                .append(true)
-                .open(&r.source)
-                .unwrap()
-                .write_all(b"external")
-                .unwrap();
+            let open = fs::OpenOptions::new().append(true).open(&r.source);
+            if cfg!(windows) {
+                // Nobody can write in place during a save, but an editor can
+                // still put another file under this name.
+                assert!(open.is_err());
+                let other = r.source.with_extension("other");
+                let mut bytes = fs::read(&r.source).unwrap();
+                bytes.extend(b"external");
+                fs::write(&other, bytes).unwrap();
+                fs::rename(other, &r.source).unwrap();
+            } else {
+                open.unwrap().write_all(b"external").unwrap();
+            }
         }
     })?;
     assert!(report.error.is_some());
@@ -195,6 +201,21 @@ fn no_space_cancellation_and_changed_backup() -> Result<()> {
     assert!(fs::read(path)?.ends_with(b"edited"));
     Ok(())
 }
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+/// Junctions need no special privileges, unlike symbolic links.
+#[cfg(windows)]
+fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([at, target])
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
 #[test]
 fn collisions_and_links_are_blocked() -> Result<()> {
     let s = Session::new()?;
@@ -214,10 +235,12 @@ fn collisions_and_links_are_blocked() -> Result<()> {
     }
     let mut x = a.clone();
     x.patch.name = Some("link/new.flac".into());
-    symlink(&s.output, s.folder.join("link"))?;
+    link(&s.output, &s.folder.join("link"))?;
     assert!(s.plan(&[x]).is_err());
     let mut readonly = b;
-    fs::set_permissions(&readonly.track.path, fs::Permissions::from_mode(0o444))?;
+    let mut permissions = fs::metadata(&readonly.track.path)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&readonly.track.path, permissions)?;
     readonly.track = media::read(&readonly.track.path, &s.cancel)?;
     assert!(s.plan(&[readonly]).is_err());
     fs::hard_link(&a.track.path, s.folder.join("copy.flac"))?;

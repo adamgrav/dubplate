@@ -171,7 +171,7 @@ mod tests {
         let t = media::read(&path, &Cancel::default())?;
         direct(&t)?;
         let tmp = tempfile::NamedTempFile::new_in(dir.path())?;
-        preserve(&t, tmp.as_file())?;
+        preserve(&t, &tmp)?;
         let stamp = Stamp::read(tmp.path())?;
         exchange(&path, tmp.path())?;
         sync_dir(dir.path())?;

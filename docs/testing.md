@@ -2,7 +2,7 @@
 
 Run the following commands inside `nix develop` on an Apple Silicon Mac. Tests use
 the generated [Tidal Studies album](../fixtures/README.md) and disposable files.
-Use a writable local APFS volume for the recovery tests. Keep `target/samples/` reserved
+Use a writable local APFS volume for the recovery tests, or NTFS on Windows. Keep `target/samples/` reserved
 for the generator. The automated tests do not send sound to an output device.
 
 ## Pick a check

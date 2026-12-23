@@ -4,7 +4,7 @@
 mod journal;
 mod plan;
 pub mod storage;
-pub use journal::{Journal, Phase, Record, journals, latest_interruption};
+pub use journal::{Journal, Phase, Record, journals, latest_interruption, settle};
 pub use plan::{Item, Mode, Plan, Step};
 
 use crate::{
@@ -41,6 +41,10 @@ fn perform(
     if update {
         storage::direct(t)?;
     }
+    // An edit that keeps the size and modification time leaves no trace on
+    // Windows, so nobody may write from before staging until the exchange.
+    let _hold = update.then(|| storage::hold(&t.path)).transpose()?;
+    t.stamp.check(&t.path)?;
     let folder = storage::folder(&step.root, &step.destination, true)?;
     storage::local(&folder, update)?;
     ensure!(
@@ -57,7 +61,7 @@ fn perform(
     report(&j.records[index]);
     stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
-        storage::preserve(t, tmp.as_file())?;
+        storage::preserve(t, &tmp)?;
     }
     let prepared = Stamp::read(tmp.path())?;
     sync_dir(&folder)?;
@@ -174,7 +178,7 @@ fn run_with_stage(
     Ok(result)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests {
     use super::*;
     use std::fs;
@@ -183,7 +187,7 @@ mod tests {
     fn short_write_enospc_drops_the_private_stage_and_stops_before_the_next_track() -> Result<()> {
         let cancel = Cancel::default();
         let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
+        let root = storage::canonicalize(dir.path())?;
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
         let mut items = Vec::new();
         for filename in ["01.flac", "02.flac"] {
@@ -202,7 +206,7 @@ mod tests {
             |_| {},
             |_, _, tmp, _| {
                 tmp.write_all(&[1; 4096])?;
-                Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+                Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
             },
         )?;
         assert!(result.completed.is_empty());

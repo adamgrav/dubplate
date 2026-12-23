@@ -123,9 +123,16 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    attributes. It swaps in the staged version atomically and retains the original.
    A rename needs a second filesystem operation. The journal tracks each step.
 
-On Windows, which has no release yet, Dubplate only writes new files, and only to
-local NTFS drives. It refuses to update originals because Windows cannot exchange
-two files atomically.
+On Windows, which has no release yet, Dubplate writes only to local NTFS drives.
+Windows cannot exchange two files atomically, so a direct update takes three
+renames that never overwrite a file. After a crash between them, Dubplate
+finishes or reverses the update at the next launch. The file can be missing from
+its folder until then. Other programs cannot write to the original during a save,
+and one that keeps the file open stops the save. Hidden, read-only, compressed,
+encrypted and cloud files can only be exported. Dubplate keeps dates, ordinary
+attributes, access permissions and attached data streams, but a saved file
+belongs to the account that saved it. Retained originals are hidden files beside
+the album.
 
 Folder scans skip symbolic links and hidden children. Writes to network volumes
 are disabled. A mounted share can still involve network access by the OS when read.

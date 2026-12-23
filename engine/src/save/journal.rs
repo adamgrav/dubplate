@@ -108,6 +108,17 @@ impl Record {
         }
         Ok(())
     }
+    /// Finish or reverse an exchange that a crash left halfway.
+    fn settle(&self) -> Result<()> {
+        let (true, Some(tmp), Some(new)) = (self.update, &self.temporary, self.prepared) else {
+            return Ok(());
+        };
+        if self.phase == Phase::Cleaned || !storage::unsettled(tmp) {
+            return Ok(());
+        }
+        self.check_paths()?;
+        storage::settle(&self.source, tmp, [self.original, new])
+    }
     fn infer(&self) -> Result<Phase> {
         use Phase::*;
         let (Some(tmp), Some(new)) = (&self.temporary, self.prepared) else {
@@ -267,6 +278,9 @@ impl Journal {
         }
         for r in &mut records {
             let previous = r.phase;
+            if let Err(error) = r.settle() {
+                r.message = Some(format!("{error:#}"));
+            }
             r.phase = r.infer().unwrap_or(Phase::Conflict);
             // An exchange can finish before its next journal record. Once
             // infer has matched both inodes, bind the post-rename ctimes to
@@ -309,6 +323,8 @@ impl Journal {
         if move_back {
             ensure!(missing(&r.source)?, "The old name is occupied");
         }
+        storage::available(if move_back { &r.destination } else { &r.source })?;
+        storage::available(&backup)?;
         self.records[index].phase = Phase::Restoring;
         self.persist(index)?;
         if move_back {
@@ -431,6 +447,50 @@ pub fn journals(base: &Path) -> Result<Vec<PathBuf>> {
     Ok(list)
 }
 
+/// Put files back in place after a crash during an exchange. A file can be
+/// missing from its folder until then, so this runs at launch. Returns how many
+/// files were settled.
+pub fn settle(base: &Path) -> Result<usize> {
+    let mut count = 0;
+    for path in journals(base)? {
+        let mut pending = std::collections::HashSet::new();
+        for line in BufReader::new(File::open(&path)?).split(b'\n') {
+            // History reports damaged journals. One in use can be unreadable.
+            let Some(record) = line
+                .ok()
+                .and_then(|line| serde_json::from_slice::<Record>(&line).ok())
+            else {
+                break;
+            };
+            if record.update
+                && let Some(tmp) = record.temporary
+            {
+                pending.insert(tmp);
+            }
+        }
+        pending.retain(|tmp| storage::unsettled(tmp));
+        if pending.is_empty() {
+            continue;
+        }
+        // Opening settles. Another running copy of the app may hold the lock.
+        let Ok(journal) = Journal::open(&path) else {
+            continue;
+        };
+        for record in &journal.records {
+            let Some(tmp) = record.temporary.as_ref().filter(|t| pending.contains(*t)) else {
+                continue;
+            };
+            ensure!(
+                !storage::unsettled(tmp),
+                "{}",
+                record.message.as_deref().unwrap_or("A save is unfinished")
+            );
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// Detect an interrupted save without following any paths from the journal.
 /// Opening the full History view performs the potentially slow volume checks.
 pub fn latest_interruption(base: &Path) -> Result<Option<String>> {
@@ -441,7 +501,13 @@ pub fn latest_interruption(base: &Path) -> Result<Option<String>> {
     let mut phases = Vec::new();
     let mut partial = false;
     for line in BufReader::new(&file).split(b'\n') {
-        let bytes = line?;
+        let bytes = match line {
+            Ok(bytes) => bytes,
+            // Windows locks also block reading (ERROR_LOCK_VIOLATION). The
+            // operation is still active rather than interrupted.
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(33) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
         let Ok(record) = serde_json::from_slice::<Record>(&bytes) else {
             partial = true;
             break;

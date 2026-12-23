@@ -115,7 +115,8 @@ fn copy_metadata(source: &File, dest: &File) -> Result<()> {
     cleanup?;
     Ok(())
 }
-pub fn preserve(t: &Track, tmp: &File) -> Result<()> {
+pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
+    let tmp = tmp.as_file();
     let source = File::open(&t.path)?;
     let meta = source.metadata()?;
     ensure!(
@@ -158,5 +159,20 @@ pub fn exchange(a: &Path, b: &Path) -> Result<()> {
 pub fn publish(a: &Path, b: &Path) -> Result<()> {
     fs::renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE)
         .with_context(|| format!("Cannot publish {} without overwriting", b.display()))?;
+    Ok(())
+}
+/// The checks around an exchange notice other writers through ctime.
+pub fn hold(_: &Path) -> Result<()> {
+    Ok(())
+}
+/// Open files can be renamed.
+pub fn available(_: &Path) -> Result<()> {
+    Ok(())
+}
+/// An atomic exchange has no intermediate state.
+pub fn unsettled(_: &Path) -> bool {
+    false
+}
+pub fn settle(_: &Path, _: &Path, _: [crate::media::Stamp; 2]) -> Result<()> {
     Ok(())
 }
