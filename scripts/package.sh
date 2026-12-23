@@ -49,7 +49,16 @@ cp "$archive" "$stage/download/$sources"
 set -- "$zip" "$dmg" "$sources"
 if [[ "$root" == target/notarized ]]; then
   build=$(/usr/bin/plutil -extract CFBundleVersion raw "$copy/Contents/Info.plist")
-  cargo run --locked -p dubplate-update-sign -- "$version" "$build" "$stage/download"
+  platforms=all
+  if [[ "${DUBPLATE_MACOS_ONLY:-}" == 1 ]]; then
+    platforms=macos
+  else
+    for f in "Dubplate-$version-Windows-x64.zip" "Dubplate-$version-Windows-x64-Setup.exe"; do
+      cp "target/windows/$version/$f" "$stage/download/"
+      set -- "$@" "$f"
+    done
+  fi
+  cargo run --locked -p dubplate-update-sign -- "$version" "$build" "$stage/download" "$platforms"
   set -- "$@" latest.json
 fi
 (

@@ -3,7 +3,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync: exec } = require("node:child_process");
-const target = "aarch64-apple-darwin";
 const read = file => fs.readFileSync(file, "utf8");
 // A first build may still need manifests for development dependencies.
 const cargo = (...args) => exec("cargo", [...args, "--locked"],
@@ -22,15 +21,15 @@ const upstream = new Map([
   ["97c3bb9b2363c0b46ac1633858bf1054fd02a980", "dasp-LICENSE-MIT"],
 ]);
 
-function rustNotices(dir) {
+function rustNotices(dir, target, packages) {
   const meta = JSON.parse(cargo("metadata", "--format-version", "1", "--filter-platform", target));
-  const graph = cargo("tree", "--package", "dubplate-desktop", "--edges", "normal",
+  const graph = cargo("tree", ...packages.flatMap(p => ["--package", p]), "--edges", "normal",
     "--prefix", "none", "--no-dedupe", "--target", target);
-  const versions = new Set(graph.trim().split("\n").map(line => line.split(" ", 2).join(" ")));
+  const versions = new Set(graph.split("\n").filter(Boolean).map(line => line.split(" ", 2).join(" ")));
   const rune = meta.packages.find(p => p.name === "rune");
   const runeRoot = path.resolve(path.dirname(rune.manifest_path), "../..");
   const seen = new Map();
-  const packages = [];
+  const entries = [];
   for (const p of meta.packages) {
     const id = p.name + " v" + p.version;
     if (!versions.delete(id) || !p.source) continue;
@@ -54,20 +53,20 @@ function rustNotices(dir) {
       if (!seen.has(body)) seen.set(body, seen.size + 1);
       refs.push("[" + seen.get(body) + "]");
     }
-    packages.push(id + " · " + p.license + " · " + refs.join(" ") + "\n" + (p.repository || p.source));
+    entries.push(id + " · " + p.license + " · " + refs.join(" ") + "\n" + (p.repository || p.source));
   }
   // The loudness meter is adapted from a crate that is now only a test dependency.
-  packages.push("Adapted in the engine: ebur128 0.1.11 · MIT · [" + (seen.size + 1) + "]\nhttps://github.com/sdroege/ebur128");
+  entries.push("Adapted in the engine: ebur128 0.1.11 · MIT · [" + (seen.size + 1) + "]\nhttps://github.com/sdroege/ebur128");
   seen.set(read(path.join(__dirname, "notices", "ebur128-LICENSE")), seen.size + 1);
   if (versions.size) throw Error("Missing package information: " + [...versions].join(", "));
   const text = ["Rust dependency inventory", "Target " + target, "Rune " + rune.source,
-    ...packages, ...[...seen].map(([body, i]) => "[" + i + "]\n" + body)];
+    ...entries, ...[...seen].map(([body, i]) => "[" + i + "]\n" + body)];
   fs.writeFileSync(path.join(dir, "Rust.txt"), text.join("\n\n") + "\n");
   for (const font of ["Inter", "IBMPlexMono"]) {
     const name = font + "-LICENSE.txt";
     fs.copyFileSync(path.join(runeRoot, "crates/rune-text-fonts/assets", name), path.join(dir, name));
   }
-  console.log(packages.length + " Rust dependencies, " + seen.size + " distinct notices and two font licenses");
+  console.log(entries.length + " Rust dependencies, " + seen.size + " distinct notices and two font licenses");
 }
 
 // Match the actual relocated libraries, including transitive dependencies,
@@ -78,9 +77,9 @@ const providers = new Map([
   ["libz", "zlib"],
 ]);
 
-module.exports = function notices(dir, media, codecs, libraries) {
+module.exports = function notices(dir, media, codecs, libraries, build) {
   fs.copyFileSync("LICENSE", path.join(dir, "Dubplate-LICENSE.txt"));
-  rustNotices(dir);
+  rustNotices(dir, build.target, build.packages);
   for (const f of ["COPYING.LGPLv2.1", "LICENSE.md"]) {
     fs.copyFileSync(path.join(media, "share/dubplate", f), path.join(dir, "FFmpeg-" + f));
   }
@@ -92,7 +91,7 @@ module.exports = function notices(dir, media, codecs, libraries) {
     }
   }
   for (const f of files) fs.copyFileSync(path.join(codecs, f), path.join(dir, f));
-  const version = exec(path.join(media, "bin/ffmpeg"), ["-version"], {encoding:"utf8"});
+  const version = build.ffmpeg;
   if (/--enable-(?:gpl|nonfree|version3)\b/.test(version)) {
     throw Error("Review FFmpeg license and build configuration");
   }

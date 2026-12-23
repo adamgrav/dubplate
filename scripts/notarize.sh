@@ -14,6 +14,11 @@ field() {
   /usr/bin/plutil -extract "$1" raw "$2"
 }
 
+version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw target/Dubplate.app/Contents/Info.plist)
+if [[ "${DUBPLATE_MACOS_ONLY:-}" != 1 && ! -s "target/windows/$version/Dubplate-$version-Windows-x64.zip" ]]; then
+  echo "Run just windows first, or set DUBPLATE_MACOS_ONLY=1 to release without Windows." >&2
+  exit 1
+fi
 if [[ $# == 0 ]]; then
   identities=$(/usr/bin/security find-identity -v -p codesigning |
     awk '/"Developer ID Application: / {print $2}')

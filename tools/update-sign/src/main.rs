@@ -26,12 +26,16 @@ fn main() -> Result<()> {
     if args == ["init"] {
         return generate();
     }
-    let [version, build, dir] = args.as_slice() else {
-        anyhow::bail!("Expected version, build number and output directory")
+    let [version, build, dir, platforms] = args.as_slice() else {
+        anyhow::bail!("Expected version, build number, output directory and all or macos")
     };
     ensure!(
         version == env!("CARGO_PKG_VERSION"),
         "Signer and app versions differ"
+    );
+    ensure!(
+        ["all", "macos"].contains(&platforms.as_str()),
+        "Choose all or macos"
     );
     let public = fs::read_to_string(PIN)?;
     let encoded = Zeroizing::new(
@@ -45,8 +49,24 @@ fn main() -> Result<()> {
         "Keychain identity differs from pinned public key"
     );
     let dir = Path::new(dir);
-    let name = format!("Dubplate-{version}-macOS-arm64.zip");
-    let (size, checksum) = sha256_reader(&mut fs::File::open(dir.join(&name))?)?;
+    let target = |key: &str, platform: &str| -> Result<TargetArtifactInput> {
+        let name = format!("Dubplate-{version}-{platform}.zip");
+        let (size, checksum) =
+            sha256_reader(&mut fs::File::open(dir.join(&name)).context(name.clone())?)?;
+        Ok(TargetArtifactInput {
+            target_key: key.into(),
+            url: format!(
+                "https://github.com/adamgrav/dubplate/releases/download/v{version}/{name}"
+            ),
+            size,
+            checksum,
+            patches: vec![],
+        })
+    };
+    let mut targets = vec![target("darwin-aarch64", "macOS-arm64")?];
+    if platforms == "all" {
+        targets.push(target("windows-x86_64", "Windows-x64")?);
+    }
     let input = ManifestBuildInput {
         app: "dubplate".into(),
         artifact: "desktop".into(),
@@ -56,15 +76,7 @@ fn main() -> Result<()> {
         rollout_percent: 100,
         required: false,
         notes: None,
-        targets: vec![TargetArtifactInput {
-            target_key: "darwin-aarch64".into(),
-            url: format!(
-                "https://github.com/adamgrav/dubplate/releases/download/v{version}/{name}"
-            ),
-            size,
-            checksum,
-            patches: vec![],
-        }],
+        targets,
     };
     fs::write(
         dir.join("latest.json"),

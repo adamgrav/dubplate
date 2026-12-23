@@ -32,6 +32,7 @@ lint:
     node --check scripts/ui-gallery.cjs
     node --check scripts/check-update.cjs
     node --check scripts/notices.cjs
+    node --check scripts/windows/package.cjs
     /usr/bin/plutil -lint scripts/Info.plist
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
@@ -46,6 +47,10 @@ release: ensure-fixtures
 bundle:
     bash scripts/release.sh
     node scripts/bundle.cjs "$(nix build --no-link --print-out-paths .#media-tools)" "$(nix build --no-link --print-out-paths .#media-notices)"
+
+# Package programs that scripts/windows/build.ps1 built on a Windows PC.
+windows programs:
+    node scripts/windows/package.cjs {{quote(programs)}} "$(nix build --no-link --print-out-paths .#media-tools-windows)" "$(nix build --no-link --print-out-paths .#media-notices-windows)"
 
 package: bundle
     bash scripts/package.sh

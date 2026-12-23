@@ -100,7 +100,11 @@ try {
   for (const f of ["ffmpeg", "ffprobe"]) {
     relocate(join(media, "bin", f), join(contents, "Helpers", f));
   }
-  require("./notices.cjs")(join(resources, "Notices"), media, codecs, linked.keys());
+  require("./notices.cjs")(join(resources, "Notices"), media, codecs, linked.keys(), {
+    target: "aarch64-apple-darwin",
+    packages: ["dubplate-desktop"],
+    ffmpeg: exec(join(media, "bin/ffmpeg"), ["-version"], { encoding: "utf8" }),
+  });
   console.log("Bundled libraries", [...linked.keys()].join(", "));
   verify();
   const old = join(stage, "previous.app");
