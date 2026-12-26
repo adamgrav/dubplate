@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "dubplate-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "coreaudio-rs",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "dubplate-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "dubplate-setup"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rune-update",
  "winresource",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "dubplate-update-sign"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "data-encoding",
