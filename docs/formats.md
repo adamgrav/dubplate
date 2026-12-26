@@ -119,9 +119,18 @@ known matching layout for surround, and a sample rate up to 192 kHz.
 4. Direct updates require a writable local APFS volume and an owned, writable,
    single-link file with ordinary permissions. The macOS document tracking flag
    is allowed on its own. Other flags block replacement. Dubplate copies filesystem
-   metadata and checks permissions, ownership, modification time and extended
-   attributes. It swaps in the staged version atomically and retains the original.
-   A rename needs a second filesystem operation. The journal tracks each step.
+   metadata and checks permissions, ownership, creation and modification times,
+   and extended attributes. It swaps in the staged version atomically and retains
+   the original. A rename needs a second filesystem operation. The journal tracks
+   each step.
+
+On macOS, a new staging file can already have its own access entry in
+`com.apple.macl`. The system metadata copy can combine that entry with the
+original's. In tests on macOS 27.3.1, the APFS exchange kept each access
+record with its filename through both save and restore. Dubplate requires
+the attribute to remain readable when present on the original and leaves its
+contents to macOS. Every other source attribute, including Finder tags and
+`com.apple.lastuseddate#PS`, must match byte for byte.
 
 On Windows, Dubplate writes only to local NTFS drives.
 Windows cannot exchange two files atomically, so a direct update takes three

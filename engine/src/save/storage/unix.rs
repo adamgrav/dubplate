@@ -3,6 +3,7 @@ use super::parent;
 use crate::media::Track;
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{self, Access, AtFlags, CWD, RenameFlags};
+use std::ffi::OsStr;
 use std::fs::{self as stdfs, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -115,6 +116,17 @@ fn copy_metadata(source: &File, dest: &File) -> Result<()> {
     cleanup?;
     Ok(())
 }
+
+fn xattr_matches(name: &OsStr, original: Option<&[u8]>, staged: Option<&[u8]>) -> bool {
+    let (Some(original), Some(staged)) = (original, staged) else {
+        return false;
+    };
+    // macOS can give the new inode its own access entry at creation.
+    // fcopyfile can merge the entries before RENAME_SWAP keeps each MACL
+    // with its name. Require a readable value without interpreting it.
+    original == staged || (cfg!(target_os = "macos") && name == "com.apple.macl")
+}
+
 pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
     let tmp = tmp.as_file();
     let source = File::open(&t.path)?;
@@ -123,9 +135,17 @@ pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
         meta.ino() == t.stamp.inode && meta.dev() == t.stamp.device,
         "Source changed before copying attributes"
     );
+    let times = stdfs::FileTimes::new().set_modified(meta.modified()?);
     #[cfg(target_os = "macos")]
-    copy_metadata(&source, tmp)?;
-    tmp.set_modified(meta.modified()?)?;
+    let times = {
+        use std::os::macos::fs::FileTimesExt;
+        copy_metadata(&source, tmp)?;
+        // COPYFILE_STAT can leave the creation date equal to the mtime.
+        times
+            .set_created(meta.created()?)
+            .set_accessed(meta.accessed()?)
+    };
+    tmp.set_times(times)?;
     tmp.sync_all()?;
     let new = tmp.metadata()?;
     ensure!(
@@ -136,15 +156,47 @@ pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
         new.mtime() == meta.mtime() && new.mtime_nsec() == meta.mtime_nsec(),
         "Could not retain modification time"
     );
+    #[cfg(target_os = "macos")]
+    ensure!(
+        new.created()? == meta.created()?,
+        "Could not retain creation time"
+    );
     use xattr::FileExt;
     for name in source.list_xattr()? {
         ensure!(
-            source.get_xattr(&name)? == tmp.get_xattr(&name)?,
+            xattr_matches(
+                &name,
+                source.get_xattr(&name)?.as_deref(),
+                tmp.get_xattr(&name)?.as_deref(),
+            ),
             "Could not retain extended attribute {}",
             name.to_string_lossy()
         );
     }
     t.stamp.check(&t.path)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn only_the_system_managed_macl_can_change_during_copy() {
+    // Model a merge without encoding or installing real access records.
+    let original = Some(b"source\0\0\0\0\0".as_slice());
+    let merged = Some(b"sourcestage".as_slice());
+    let macl = OsStr::new("com.apple.macl");
+    assert!(xattr_matches(macl, original, merged));
+    assert!(!xattr_matches(macl, original, None));
+    assert!(!xattr_matches(macl, None, merged));
+    for name in [
+        "com.apple.macl.extra",
+        "com.apple.MACL",
+        "com.apple.lastuseddate#PS",
+        "com.apple.metadata:_kMDItemUserTags",
+        "org.dubplate.test",
+    ] {
+        assert!(xattr_matches(OsStr::new(name), original, original));
+        assert!(!xattr_matches(OsStr::new(name), original, merged));
+        assert!(!xattr_matches(OsStr::new(name), original, None));
+    }
 }
 
 pub fn sync_dir(path: &Path) -> Result<()> {

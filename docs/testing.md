@@ -125,6 +125,20 @@ normalization and time aggregation can differ.
    Check for a clear stop and an explicit resume after an interruption. Verify
    the app releases output on pause and quit, and leaves system settings alone.
 
+## macOS direct saves with Finder metadata
+
+Use a disposable copy of a generated FLAC in a new local Music subfolder.
+Add a Finder tag and open the copy from Finder with the test bundle. Check
+`ls -l@` for `com.apple.macl` and `com.apple.lastuseddate#PS` before editing.
+The system can assign the staged file a separate access entry in this context.
+A command-line test in a temporary directory may copy the attribute unchanged.
+
+Change Album, choose **Save → Update originals**, then quit and reopen the
+folder. Verify the new Album, unchanged audio, Finder tag, permissions and
+dates. In **History & recovery**, export the backup to a separate folder,
+then restore the original. Compare both files with the pre-save bytes and
+check the restored attributes. Keep access records out of fixtures.
+
 [Back to Dubplate](../README.md)
 
 ## Windows packages

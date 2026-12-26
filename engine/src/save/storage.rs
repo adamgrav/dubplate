@@ -161,13 +161,47 @@ mod tests {
 
     #[test]
     fn sibling_swap_and_restore() -> Result<()> {
+        use std::os::macos::fs::FileTimesExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::time::{Duration, UNIX_EPOCH};
+
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("input.flac");
         stdfs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
             &path,
         )?;
-        xattr::set(&path, "org.dubplate.test", b"fixture")?;
+        let attributes: [(&str, &[u8]); 3] = [
+            ("org.dubplate.test", b"fixture\0\xff"),
+            ("com.apple.lastuseddate#PS", &[0; 16]),
+            (
+                "com.apple.metadata:_kMDItemUserTags",
+                br#"<plist version="1.0"><array><string>Demo</string></array></plist>"#,
+            ),
+        ];
+        for (name, value) in attributes {
+            xattr::set(&path, name, value)?;
+        }
+        let created = UNIX_EPOCH + Duration::new(1_600_000_000, 123_456_789);
+        File::options().write(true).open(&path)?.set_times(
+            stdfs::FileTimes::new()
+                .set_created(created)
+                .set_modified(created + Duration::from_secs(60)),
+        )?;
+        stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o640))?;
+        let before = stdfs::metadata(&path)?;
+        let check_metadata = |file: &Path| -> Result<()> {
+            let after = stdfs::metadata(file)?;
+            assert_eq!(after.mode(), before.mode());
+            assert_eq!(after.uid(), before.uid());
+            assert_eq!(after.gid(), before.gid());
+            assert_eq!(after.created()?, before.created()?);
+            assert_eq!(after.modified()?, before.modified()?);
+            for (name, value) in attributes {
+                assert_eq!(xattr::get(file, name)?.as_deref(), Some(value), "{name}");
+            }
+            Ok(())
+        };
         let t = media::read(&path, &Cancel::default())?;
         direct(&t)?;
         let tmp = tempfile::NamedTempFile::new_in(dir.path())?;
@@ -177,12 +211,11 @@ mod tests {
         sync_dir(dir.path())?;
         assert!(matches(&path, stamp));
         assert!(matches(tmp.path(), t.stamp));
-        assert_eq!(
-            xattr::get(&path, "org.dubplate.test")?,
-            Some(b"fixture".to_vec())
-        );
+        check_metadata(&path)?;
+        check_metadata(tmp.path())?;
         exchange(&path, tmp.path())?;
         assert!(matches(&path, t.stamp));
+        check_metadata(&path)?;
         assert!(space(dir.path(), u64::MAX).is_err());
         Ok(())
     }
