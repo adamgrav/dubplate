@@ -99,11 +99,19 @@ pub(super) fn view(s: &State, p: Palette) -> El {
             "Trim removes repeated spaces and normalizes Unicode. Preview the changes before applying."
         }
         Mode::Paste => {
-            controls = col()
-                .w_full()
-                .gap(5.)
-                .child(key.w_full())
-                .child(input("Paste rows separated by tabs").h(58.).w_full());
+            controls = col().w_full().gap(5.).child(key.w_full()).child(
+                col()
+                    .key("paste-rows")
+                    .w_full()
+                    .max_h(120.)
+                    .scroll(ScrollSpec::default())
+                    .child(
+                        growing_field("batch-input", "Paste rows separated by tabs", &b.input, p)
+                            .min_h(58.)
+                            .w_full()
+                            .on_edit(|s: &mut State| &mut s.batch.input),
+                    ),
+            );
             "List the field names in column order. Empty cells keep the old value. A single dash clears it."
         }
     };

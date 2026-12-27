@@ -2759,6 +2759,62 @@ fn field_picker_accepts_clicks_keyboard_and_unlisted_names() {
 }
 
 #[test]
+fn long_values_stay_inside_their_fields() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    open_demo(&mut rt);
+    let long = "Experimental; Hip Hop; Rock; Experimental Hip Hop; Industrial";
+    rt.state
+        .set_field("GENRE", long.split("; ").map(Into::into).collect());
+    rt.state.set_field("DATE", vec!["2011-01-01 ".repeat(8)]);
+    rt.state.set_field("TITLE", vec!["Tide ".repeat(40)]);
+    rt.frame(DT);
+    rt.frame(DT);
+    for key in ["tag-GENRE", "tag-DATE", "tag-TITLE"] {
+        assert_eq!(rt.presented(key).unwrap().0[3], 31., "{key}");
+        assert!(
+            rt.text_line(key, 0).unwrap().next.is_none(),
+            "{key} wrapped"
+        );
+    }
+    rt.click("tag-GENRE");
+    rt.key(KeyEvent::from(Key::End));
+    rt.key(KeyEvent::from(Key::Text("!".into())));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.library.track().unwrap().tags["GENRE"].join("; "),
+        format!("{long}!")
+    );
+
+    // Comments keep their line breaks, so the field grows around them.
+    let comment = "First side\nSecond side\nRunout";
+    rt.state.set_field("COMMENT", vec![comment.into()]);
+    rt.frame(DT);
+    rt.frame(DT);
+    let ([_, y, _, h], _) = rt.presented("tag-COMMENT").unwrap();
+    let last = rt.text_line("tag-COMMENT", comment.len()).unwrap();
+    assert!(last.rect[1] + last.rect[3] <= y + h, "{last:?} {y} {h}");
+    assert_eq!(rt.state.library.track().unwrap().get("COMMENT"), comment);
+
+    // Pasted tables keep their rows and scroll inside a box of limited height.
+    rt.click("batch");
+    rt.frame(DT);
+    rt.click("tsv");
+    rt.frame(DT);
+    assert_eq!(rt.presented("paste-rows").unwrap().0[3], 58.);
+    let rows = vec!["01\tTide\tNorth Pier"; 40].join("\n");
+    rt.click("batch-input");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text(rows.clone())));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.batch.input.text, rows);
+    let ([_, top, _, height], _) = rt.presented("paste-rows").unwrap();
+    assert_eq!(height, 120.);
+    let caret = rt.text_line("batch-input", rows.len()).unwrap().rect;
+    assert!(caret[1] >= top && caret[1] + caret[3] <= top + height);
+}
+
+#[test]
 fn field_rules_follow_the_strictest_selected_writer() {
     let mut rt = app().headless_runtime_with_on_ready((1150., 780.), Env::new(true, 1.));
     open_demo(&mut rt);

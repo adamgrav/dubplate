@@ -24,7 +24,15 @@ pub(super) fn input(s: &State, p: Palette, n: usize, inline: bool) -> El {
     } else {
         "Mixed · unchanged"
     };
-    let mut input = field(&key, title, &f.text, p)
+    // A single line would drop breaks from pasted text and hide existing ones.
+    let long = matches!(f.key.as_str(), "COMMENT" | "DESCRIPTION" | "LYRICS")
+        || f.text.text.contains(['\n', '\r']);
+    let build = if long && !inline {
+        growing_field
+    } else {
+        field
+    };
+    let mut input = build(&key, title, &f.text, p)
         .label(&f.label)
         .focusable(true)
         .on_edit_opt(move |s: &mut State| s.editor.fields.get_mut(n).map(|field| &mut field.text));

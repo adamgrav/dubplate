@@ -160,13 +160,18 @@ fn pill(key: &str, title: &str, selected: bool, p: Palette) -> El {
             .child(label(title, 12., 500., p.muted))
     }
 }
+/// One line that scrolls sideways under the caret when the value is too long.
 fn field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
+    growing_field(k, title, input, p).single_line().h(31.)
+}
+/// Wraps and grows with its value, keeping line breaks editable.
+fn growing_field(k: &str, title: &str, input: &TextEdit, p: Palette) -> El {
     text_input(input, TextStyle::new(13., 450.))
         .key(k)
         .label(title)
         .placeholder(title, p.muted)
         .color(p.ink)
-        .h(31.)
+        .min_h(31.)
         .py(7.)
         .px(9.)
         .radius(6.)
