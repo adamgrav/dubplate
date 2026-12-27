@@ -1,11 +1,14 @@
 //! Save reviewed changes one file at a time. Never write into a source file.
 //! Before atomic exchange we relinquish the tempfile's automatic cleanup: its
 //! path will hold the original and must survive an error, a panic or a crash.
+//! Once the update is verified, a compact undo record takes its place.
 mod journal;
 mod plan;
 pub mod storage;
+mod undo;
 pub use journal::{Journal, Phase, Record, journals, latest_interruption, settle};
 pub use plan::{Item, Mode, Plan, Step};
+pub use undo::Undo;
 
 use crate::{
     media::{self, Stamp},
@@ -62,6 +65,8 @@ fn perform(
     stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
         storage::preserve(t, &tmp)?;
+        let undo = undo::record(&t.path, tmp.path(), &j.undo_path(index), cancel)?;
+        j.records[index].undo = Some(undo);
     }
     let prepared = Stamp::read(tmp.path())?;
     sync_dir(&folder)?;
@@ -158,9 +163,14 @@ fn run_with_stage(
         match perform(stage, step, index, &mut j, cancel, &mut report)
             .with_context(|| step.item.track.title().to_string())
         {
-            Ok(()) => result
-                .completed
-                .push((step.item.track.path.clone(), step.destination.clone())),
+            Ok(()) => {
+                // The save stands even if the replaced file can't be removed
+                // yet. Opening the journal tries again.
+                let _ = j.tidy(index);
+                result
+                    .completed
+                    .push((step.item.track.path.clone(), step.destination.clone()));
+            }
             Err(e) => {
                 let r = &mut j.records[index];
                 let msg = format!("{e:#}");
@@ -169,6 +179,7 @@ fn run_with_stage(
                     r.phase = Phase::Failed;
                 }
                 j.persist(index)?;
+                let _ = j.tidy(index);
                 report(&j.records[index]);
                 result.error = Some(msg);
                 break;

@@ -3,6 +3,7 @@
 use super::{
     Plan,
     storage::{self, matches, missing, parent},
+    undo::{self, Undo},
 };
 use crate::{
     edit,
@@ -62,10 +63,15 @@ pub struct Record {
     /// A separately verified copy of the retained version, if requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovered: Option<(PathBuf, Stamp)>,
+    /// Describes undo data stored beside the journal. Updates from before it
+    /// existed kept the whole original at `temporary` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Undo>,
 }
 impl Record {
     pub fn can_restore(&self) -> bool {
         self.update
+            && (self.temporary.is_some() || self.undo.is_some())
             && matches!(
                 self.phase,
                 Phase::Completed | Phase::Swapped | Phase::Restoring
@@ -81,6 +87,9 @@ impl Record {
             )
     }
     pub fn can_clean(&self) -> bool {
+        if self.temporary.is_none() {
+            return self.undo.is_some() && matches!(self.phase, Phase::Completed | Phase::Conflict);
+        }
         self.temporary.is_some()
             && (self.update && matches!(self.phase, Phase::Completed | Phase::Restored)
                 || matches!(self.phase, Phase::Prepared | Phase::Staging)
@@ -117,10 +126,57 @@ impl Record {
             return Ok(());
         }
         self.check_paths()?;
-        storage::settle(&self.source, tmp, [self.original, new])
+        let known = match self.undo.as_ref().and_then(|u| u.rebuilt) {
+            Some(rebuilt) => [self.installed.unwrap_or(new), rebuilt],
+            None => [self.original, new],
+        };
+        storage::settle(&self.source, tmp, known)
+    }
+    /// Whether the file at the destination still has the content this save
+    /// wrote. Undoing a later save recreates that content in a new file.
+    fn current(&self, undo: &Undo) -> Result<bool> {
+        let Some(known) = self.installed.or(self.prepared) else {
+            return Ok(false);
+        };
+        if matches(&self.destination, known) {
+            return Ok(true);
+        }
+        Ok(
+            Stamp::read(&self.destination).is_ok_and(|s| s.size == known.size)
+                && undo::digest(&self.destination, &Cancel::default())? == undo.after,
+        )
+    }
+    fn infer_undo(&self, undo: &Undo) -> Result<Phase> {
+        self.check_paths()?;
+        if let (Phase::Restoring | Phase::Restored, Some(rebuilt)) = (self.phase, undo.rebuilt) {
+            let edited = self.installed.context("Missing file identity")?;
+            return Ok(if matches(&self.source, rebuilt) {
+                Phase::Restored
+            } else if matches(&self.destination, edited) {
+                Phase::Completed
+            } else if matches(&self.source, edited) {
+                Phase::Restoring
+            } else {
+                Phase::Conflict
+            });
+        }
+        Ok(if self.current(undo)? {
+            Phase::Completed
+        } else {
+            Phase::Conflict
+        })
     }
     fn infer(&self) -> Result<Phase> {
         use Phase::*;
+        if let Some(undo) = &self.undo
+            && (matches!(self.phase, Completed | Conflict)
+                || matches!(self.phase, Restoring | Restored) && undo.rebuilt.is_some())
+        {
+            return self.infer_undo(undo);
+        }
+        if self.undo.is_some() && self.phase == Restored && matches(&self.source, self.original) {
+            return Ok(Restored);
+        }
         let (Some(tmp), Some(new)) = (&self.temporary, self.prepared) else {
             return Ok(self.phase);
         };
@@ -224,6 +280,7 @@ impl Journal {
                 installed: None,
                 retained: None,
                 recovered: None,
+                undo: None,
             });
             journal.append(index)?;
         }
@@ -248,6 +305,64 @@ impl Journal {
         self.append(index)?;
         self.file.sync_all()?;
         Ok(())
+    }
+    pub(super) fn undo_path(&self, index: usize) -> PathBuf {
+        self.path.with_extension(format!("{index}.undo"))
+    }
+    fn forget_undo(&mut self, index: usize) -> Result<()> {
+        if self.records[index].undo.is_some() {
+            let path = self.undo_path(index);
+            if !missing(&path)? {
+                fs::remove_file(&path)?;
+                storage::sync_dir(parent(&path)?)?;
+            }
+            self.records[index].undo = None;
+        }
+        Ok(())
+    }
+    /// Remove the hidden file that a verified update or restore displaced.
+    /// Leave anything whose identity isn't in the record.
+    pub(super) fn tidy(&mut self, index: usize) -> Result<()> {
+        let r = &self.records[index];
+        let (Some(undo), Some(tmp)) = (&r.undo, &r.temporary) else {
+            return Ok(());
+        };
+        let gone = missing(tmp)?;
+        match r.phase {
+            Phase::Completed | Phase::Restored => {}
+            // A stage that never replaced anything has nothing to undo.
+            Phase::Failed if gone => {
+                self.forget_undo(index)?;
+                return self.persist(index);
+            }
+            _ => return Ok(()),
+        }
+        if !gone {
+            let known = [
+                Some(r.original),
+                r.prepared,
+                r.installed,
+                r.retained,
+                undo.rebuilt,
+            ];
+            ensure!(
+                known.into_iter().flatten().any(|s| matches(tmp, s)),
+                "The displaced file changed"
+            );
+            fs::remove_file(tmp)?;
+            storage::sync_dir(parent(tmp)?)?;
+        }
+        let restored = r.phase == Phase::Restored;
+        let r = &mut self.records[index];
+        r.temporary = None;
+        r.retained = None;
+        if let Some(undo) = &mut r.undo {
+            undo.rebuilt = None;
+        }
+        if restored {
+            self.forget_undo(index)?;
+        }
+        self.persist(index)
     }
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(fs::symlink_metadata(path)?.is_file(), "Not a journal file");
@@ -287,6 +402,7 @@ impl Journal {
             // their current roles. The old retained version changed sides.
             if r.update
                 && let Some(tmp) = &r.temporary
+                && !(r.undo.is_some() && missing(tmp).unwrap_or(false))
             {
                 if r.phase == Phase::Restored && previous == Phase::Restoring {
                     r.retained = Some(Stamp::read(tmp)?);
@@ -299,11 +415,17 @@ impl Journal {
                 }
             }
         }
-        Ok(Self {
+        let mut journal = Self {
             path: path.to_path_buf(),
             records,
             file,
-        })
+        };
+        for index in 0..journal.records.len() {
+            // Finish what a crash or a busy file prevented. The displaced
+            // file stays recorded if this fails again.
+            let _ = journal.tidy(index);
+        }
+        Ok(journal)
     }
 
     pub fn restore(&mut self, index: usize) -> Result<()> {
@@ -316,6 +438,13 @@ impl Journal {
             r.can_restore() && r.infer()? == r.phase,
             "File or backup changed. Review recovery again."
         );
+        if let Some(undo) = &r.undo
+            && (r.phase == Phase::Completed || undo.rebuilt.is_some())
+        {
+            self.revert(index)?;
+            let _ = self.tidy(index);
+            return Ok(());
+        }
         let backup = r.temporary.context("No retained original")?;
         let new = r.prepared.context("No installed copy")?;
         storage::local(parent(&r.source)?, true)?;
@@ -353,6 +482,93 @@ impl Journal {
         done.phase = Phase::Restored;
         done.recovered = None;
         done.retained = Some(Stamp::read(&backup)?);
+        done.installed = Some(Stamp::read(&r.source)?);
+        done.message = None;
+        self.persist(index)?;
+        let _ = self.tidy(index);
+        Ok(())
+    }
+    /// Rebuild the original from the installed file and its undo data, then
+    /// swap it in. The edited file is only removed after that.
+    fn revert(&mut self, index: usize) -> Result<()> {
+        let cancel = Cancel::default();
+        let r = self.records[index].clone();
+        let moved = r.source != r.destination;
+        storage::local(parent(&r.source)?, true)?;
+        let _hold;
+        if r.phase == Phase::Completed {
+            let undo = r.undo.as_ref().context("The undo data is missing")?;
+            if moved {
+                ensure!(missing(&r.source)?, "The old name is occupied");
+            }
+            _hold = Some(storage::hold(&r.destination)?);
+            let track = media::read(&r.destination, &cancel)?;
+            storage::direct(&track)?;
+            let folder = parent(&r.destination)?;
+            storage::space(folder, r.original.size.saturating_add(1024 * 1024))?;
+            ensure!(
+                undo::digest(&r.destination, &cancel)? == undo.after,
+                "The file changed after this save"
+            );
+            let mut tmp = tag::temporary(folder, &media::extension(&r.destination))?;
+            undo::rebuild(
+                &r.destination,
+                &self.undo_path(index),
+                tmp.as_file_mut(),
+                &cancel,
+            )?;
+            ensure!(
+                undo::digest(tmp.path(), &cancel)? == undo.before,
+                "The undo data does not match this file"
+            );
+            storage::preserve(&track, &tmp)?;
+            let rebuilt = Stamp::read(tmp.path())?;
+            let mut next = r.clone();
+            next.phase = Phase::Restoring;
+            next.temporary = Some(tmp.path().to_path_buf());
+            next.installed = Some(track.stamp);
+            next.retained = None;
+            if let Some(undo) = &mut next.undo {
+                undo.rebuilt = Some(rebuilt);
+            }
+            self.records[index] = next;
+            self.persist(index)?;
+            let (_file, temp) = tmp.keep()?;
+            storage::sync_dir(folder)?;
+            if moved {
+                if let Err(error) = storage::publish(&r.destination, &r.source) {
+                    // Nothing moved, so there is no unfinished restore.
+                    fs::remove_file(temp)?;
+                    self.records[index] = r;
+                    self.persist(index)?;
+                    return Err(error);
+                }
+                storage::sync_dir(folder)?;
+            }
+        } else {
+            _hold = Some(storage::hold(&r.source)?);
+        }
+        let r = self.records[index].clone();
+        let temp = r.temporary.context("No reconstructed original")?;
+        let edited = r.installed.context("Missing file identity")?;
+        let rebuilt = r
+            .undo
+            .and_then(|u| u.rebuilt)
+            .context("Missing file identity")?;
+        ensure!(
+            matches(&r.source, edited) && matches(&temp, rebuilt),
+            "Interrupted restore. Check both file identities."
+        );
+        storage::exchange(&r.source, &temp)?;
+        storage::sync_dir(parent(&r.source)?)?;
+        storage::sync_dir(parent(&temp)?)?;
+        ensure!(
+            matches(&r.source, rebuilt) && matches(&temp, edited),
+            "Check the restored files"
+        );
+        let done = &mut self.records[index];
+        done.phase = Phase::Restored;
+        done.retained = Some(Stamp::read(&temp)?);
         done.installed = Some(Stamp::read(&r.source)?);
         done.message = None;
         self.persist(index)
@@ -406,7 +622,11 @@ impl Journal {
             r.can_clean() && r.infer()? == r.phase,
             "Recovery state changed. Reload before cleaning up."
         );
-        let backup = r.temporary.as_ref().context("No retained file")?;
+        let Some(backup) = &r.temporary else {
+            self.forget_undo(index)?;
+            self.records[index].phase = Phase::Cleaned;
+            return self.persist(index);
+        };
         if let Some(retained) = r.retained {
             retained.check(backup)?;
         }
@@ -424,6 +644,7 @@ impl Journal {
         }
         fs::remove_file(backup)?;
         storage::sync_dir(parent(backup)?)?;
+        self.forget_undo(index)?;
         self.records[index].phase = Phase::Cleaned;
         self.persist(index)
     }
@@ -448,12 +669,14 @@ pub fn journals(base: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Put files back in place after a crash during an exchange. A file can be
-/// missing from its folder until then, so this runs at launch. Returns how many
-/// files were settled.
+/// missing from its folder until then, so this runs at launch. Also remove
+/// files that a finished save or restore had no time to remove. Returns how
+/// many files were settled.
 pub fn settle(base: &Path) -> Result<usize> {
     let mut count = 0;
     for path in journals(base)? {
         let mut pending = std::collections::HashSet::new();
+        let mut displaced = std::collections::HashMap::new();
         for line in BufReader::new(File::open(&path)?).split(b'\n') {
             // History reports damaged journals. One in use can be unreadable.
             let Some(record) = line
@@ -462,14 +685,22 @@ pub fn settle(base: &Path) -> Result<usize> {
             else {
                 break;
             };
+            // Records from before undo data existed keep their originals.
+            let finished =
+                record.undo.is_some() && !matches!(record.phase, Phase::Conflict | Phase::Cleaned);
+            displaced.insert(record.index, record.temporary.clone().filter(|_| finished));
             if record.update
                 && let Some(tmp) = record.temporary
             {
                 pending.insert(tmp);
             }
         }
+        let displaced = displaced
+            .into_values()
+            .flatten()
+            .any(|tmp| !missing(&tmp).unwrap_or(true));
         pending.retain(|tmp| storage::unsettled(tmp));
-        if pending.is_empty() {
+        if pending.is_empty() && !displaced {
             continue;
         }
         // Opening settles. Another running copy of the app may hold the lock.

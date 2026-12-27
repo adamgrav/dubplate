@@ -119,7 +119,7 @@ normalization and time aggregation can differ.
    appearances and VoiceOver. Confirm the three window controls remain clear.
 2. On disposable album copies, mix credits across two discs, change a cover,
    restart, rename, export and reopen in a second reader. Interrupt a save.
-   Inspect History and restore the retained files before testing cleanup.
+   Check that no hidden `.dubplate-*` file remains, then undo the saves in History.
 3. At a comfortable volume, play a quiet fixture alongside another app. Switch
    outputs, disconnect and reconnect Bluetooth, then try sleep and wake.
    Check for a clear stop and an explicit resume after an interruption. Verify
@@ -135,9 +135,9 @@ A command-line test in a temporary directory may copy the attribute unchanged.
 
 Change Album, choose **Save → Update originals**, then quit and reopen the
 folder. Verify the new Album, unchanged audio, Finder tag, permissions and
-dates. In **History & recovery**, export the backup to a separate folder,
-then restore the original. Compare both files with the pre-save bytes and
-check the restored attributes. Keep access records out of fixtures.
+dates, and that no hidden file remains. In **History & recovery**, restore the
+original. Compare it with the pre-save bytes and check the restored attributes.
+Keep access records out of fixtures.
 
 [Back to Dubplate](../README.md)
 

@@ -120,8 +120,10 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    single-link file with ordinary permissions. The macOS document tracking flag
    is allowed on its own. Other flags block replacement. Dubplate copies filesystem
    metadata and checks permissions, ownership, creation and modification times,
-   and extended attributes. It swaps in the staged version atomically and retains
-   the original. A rename needs a second filesystem operation. The journal tracks
+   and extended attributes. Before the swap it records the bytes that differ from
+   the original and checks that they reproduce the original exactly. It swaps in the
+   staged version atomically, verifies it and then removes the original. A rename
+   needs a second filesystem operation. The journal tracks
    each step.
 
 On macOS, a new staging file can already have its own access entry in
@@ -140,8 +142,8 @@ its folder until then. Other programs cannot write to the original during a save
 and one that keeps the file open stops the save. Hidden, read-only, compressed,
 encrypted and cloud files can only be exported. Dubplate keeps dates, ordinary
 attributes, access permissions and attached data streams, but a saved file
-belongs to the account that saved it. Retained originals are hidden files beside
-the album.
+belongs to the account that saved it. The original is a hidden file beside the
+album while a save runs.
 
 Folder scans skip symbolic links and hidden children. Writes to network volumes
 are disabled. A mounted share can still involve network access by the OS when read.
@@ -154,10 +156,14 @@ are disabled. A mounted share can still involve network access by the OS when re
 - **History & recovery** (⇧⌘H) lists saves and copies, including incomplete
   operations. After cancellation or a crash, check each file before trying again.
   Restore the newest version first when several saves affect the same path.
-- If a name has been reused or a newer edit blocks restoration, **Export backup**
-  can recover a retained file to a new name. Verify the recovered file before
-  cleaning up. Cleanup does not undo a save.
-- Retained versions consume space on the same volume. Keep the originals, hidden
-  recovery files and operation journals together until the album is verified.
+- **Restore** rebuilds the original from the saved file and the recorded difference,
+  compares a digest of every byte and swaps it in. The edits from that save are
+  removed. Restoring is unavailable while the file differs from the saved version,
+  for example after another program changed its tags.
+- The recorded difference is stored with the journals in Dubplate’s application data.
+  It contains previous tags and any replaced artwork, but no second copy of the audio.
+  **Clean up** removes it and leaves the saved file alone.
+- Versions up to 0.2.1 retained the whole original as a hidden file beside the album.
+  History can still restore, export or clean up those files.
 
 [Back to Dubplate](../README.md)

@@ -233,7 +233,7 @@ mod tests {
                 let halfway = usize::from(stop == 2 || stop == 3);
                 assert_eq!(save::settle(&base)?, halfway, "{label}");
                 assert_eq!(save::settle(&base)?, 0, "{label}");
-                // One complete version is back under the name, the other retained.
+                // One complete version is back under the name.
                 let shown = fs::read(&path)?;
                 let swapped = stop > 2;
                 assert_eq!(
@@ -245,9 +245,13 @@ mod tests {
                 let journal = save::journals(&base)?.remove(0);
                 let mut journal = Journal::open(&journal)?;
                 let record = journal.records[0].clone();
-                let kept = fs::read(record.temporary.as_ref().unwrap())?;
-                assert_ne!(kept, shown, "{label}");
-                assert!(shown == original || kept == original, "{label}");
+                if let Some(kept) = &record.temporary {
+                    let kept = fs::read(kept)?;
+                    assert_ne!(kept, shown, "{label}");
+                    assert!(shown == original || kept == original, "{label}");
+                } else {
+                    assert!(shown == original || record.can_restore(), "{label}");
+                }
                 let expected = match (action, swapped) {
                     ("restore", true) => Phase::Restored,
                     ("save", true) | ("restore", false) => Phase::Completed,

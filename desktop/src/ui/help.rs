@@ -127,7 +127,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             &[
                 ("Review edits or export tagged copies", "⌘S"),
                 ("Find unsaved drafts across folders", "⇧⌘S"),
-                ("Restore or export a retained original", "⇧⌘H"),
+                ("Undo a save", "⇧⌘H"),
                 ("Convert audio into new files", "⌘E"),
                 ("Return to tracks or cancel a write", "Esc"),
                 ("Open this guide", "⌘/"),

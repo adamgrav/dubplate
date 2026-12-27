@@ -13,12 +13,7 @@ impl State {
         self.schedule_check(tx);
         if let Some(base) = self.ops.base.clone() {
             self.ops.notice_job = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
-                // Only Windows saves have a halfway point to recover from.
-                let settled = if cfg!(windows) {
-                    save::settle(&base)
-                } else {
-                    Ok(0)
-                };
+                let settled = save::settle(&base);
                 let interrupted = save::latest_interruption(&base);
                 out.send(
                     settled

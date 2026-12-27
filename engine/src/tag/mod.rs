@@ -29,7 +29,7 @@ pub(crate) fn native_fields(path: &Path) -> Result<Tags> {
     }
 }
 
-fn copy(mut input: impl Read, mut output: impl Write, cancel: &Cancel) -> Result<()> {
+pub(crate) fn copy(mut input: impl Read, mut output: impl Write, cancel: &Cancel) -> Result<()> {
     let mut buffer = vec![0; 256 * 1024];
     loop {
         cancel.check()?;

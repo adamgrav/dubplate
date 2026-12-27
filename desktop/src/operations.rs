@@ -548,7 +548,7 @@ impl State {
                 let failed = result.error.is_some();
                 let message = match result.error {
                     Some(e) => format!("{n} of {count} finished. {e}"),
-                    None if update => format!("Saved {n} tracks. Originals retained for recovery."),
+                    None if update => format!("Saved {n} tracks. History can undo this save."),
                     None => format!(
                         "Exported {n} verified copies. Source files and drafts are unchanged."
                     ),
@@ -738,11 +738,9 @@ impl State {
                 let message = if let Some(error) = &failed {
                     format!("Stopped after {count} files. {error}")
                 } else if action == Action::Restore {
-                    format!(
-                        "Restored {count} originals. Displaced edits are retained until cleanup."
-                    )
+                    format!("Restored {count} originals.")
                 } else {
-                    format!("Removed {count} retained files.")
+                    format!("Cleaned up {count} files.")
                 };
                 Ok(Event::Written {
                     archive,

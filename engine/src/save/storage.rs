@@ -154,7 +154,6 @@ mod tests {
             journal.restore(0)?;
             assert_eq!(document_id(&File::open(&path)?), id);
             assert_eq!(stdfs::read(&path)?, original);
-            journal.cleanup(0)?;
         }
         Ok(())
     }

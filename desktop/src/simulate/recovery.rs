@@ -15,10 +15,9 @@ pub(super) enum Action {
     OccupyOldName,
     ChangeInstalled,
     Restore,
-    Extract,
-    ChangeExtraction,
     Clean,
     Reopen,
+    Relaunch,
     NewAlbum,
 }
 
@@ -39,8 +38,6 @@ pub(super) struct Recovery {
     stage: Stage,
     occupied: bool,
     raced: bool,
-    extracted: bool,
-    altered: bool,
 }
 
 const OTHER: &[u8] = b"created outside this operation";
@@ -52,7 +49,6 @@ impl Recovery {
         use anyhow::ensure;
         let old = self.root.join("01.wav");
         let new = self.root.join("Track 01.wav");
-        let output = self.root.join("Extract.wav");
         let store = self.root.join("journal");
         let cancel = dubplate_engine::tools::Cancel::default();
         let wav = crate::tests::silent_wav();
@@ -102,10 +98,7 @@ impl Recovery {
                 fs::write(&new, OTHER)?;
                 self.stage = Changed;
             }
-            ChangeExtraction => {
-                fs::write(&output, OTHER)?;
-                self.altered = true;
-            }
+            Relaunch => ensure!(save::settle(&store)? == 0, "nothing to settle"),
             NewAlbum => return Ok(()),
             _ => {
                 let mut journal = Journal::open(self.journal.as_ref().unwrap())?;
@@ -119,23 +112,10 @@ impl Recovery {
                         );
                         if allowed {
                             self.stage = Restored;
-                            self.extracted = false;
-                            self.altered = false;
-                            if output.exists() {
-                                fs::rename(&output, self.root.join("previous.wav"))?;
-                            }
                         }
                     }
-                    Extract => {
-                        let result = journal.extract(0, &output, &cancel);
-                        ensure!(
-                            result.is_err() == self.extracted,
-                            "extract must create a new file"
-                        );
-                        self.extracted = true;
-                    }
                     Clean => {
-                        let allowed = self.stage != Changed || (self.extracted && !self.altered);
+                        let allowed = self.stage != Restored;
                         let result = journal.cleanup(0);
                         ensure!(
                             result.is_ok() == allowed,
@@ -157,12 +137,6 @@ impl Recovery {
             save::latest_interruption(&store)?.is_none(),
             "spurious interruption"
         );
-        if self.extracted {
-            ensure!(
-                fs::read(output)? == if self.altered { OTHER } else { &wav },
-                "extracted copy was replaced"
-            );
-        }
         if self.occupied {
             ensure!(fs::read(&old)? == OTHER, "old name was overwritten");
         }
@@ -187,9 +161,12 @@ impl Recovery {
             );
         }
         if matches!(visible, Ready | Restored) {
+            ensure!(fs::read(&old)? == wav, "original changed");
+        }
+        if visible == Ready || self.raced {
             ensure!(
-                fs::read(&old)? == wav && fs::metadata(&old)?.ino() == self.original,
-                "original changed"
+                fs::metadata(&old)?.ino() == self.original,
+                "original replaced"
             );
         }
         if let Some(path) = &self.journal {
@@ -207,12 +184,18 @@ impl Recovery {
                 "reopened {:?} instead of {expected:?}",
                 record.phase
             );
-            let backup = record.temporary.as_ref().unwrap();
-            if self.stage == Cleaned {
-                ensure!(!backup.exists(), "orphan after cleanup");
-            } else {
-                ensure!(fs::read(backup)? == wav, "retained bytes changed");
-            }
+            ensure!(record.temporary.is_none(), "displaced file kept");
+            ensure!(
+                record.undo.is_some() == matches!(self.stage, Installed | Changed),
+                "undo data"
+            );
+        }
+        for entry in fs::read_dir(&self.root)? {
+            let name = entry?.file_name();
+            ensure!(
+                !name.to_string_lossy().starts_with(".dubplate-"),
+                "hidden file left behind"
+            );
         }
         Ok(())
     }
@@ -237,8 +220,6 @@ impl Model for Recovery {
             stage: Stage::Ready,
             occupied: false,
             raced: false,
-            extracted: false,
-            altered: false,
         })
     }
 
@@ -250,15 +231,12 @@ impl Model for Recovery {
         if s["stage"] == "Cleaned" {
             return vec![NewAlbum];
         }
-        let mut choices = vec![Restore, Clean, Extract, Reopen, NewAlbum];
+        let mut choices = vec![Restore, Clean, Reopen, Relaunch, NewAlbum];
         if s["stage"] == "Installed" {
             choices.push(ChangeInstalled);
             if s["occupied"] == false {
                 choices.push(OccupyOldName);
             }
-        }
-        if s["extracted"] == true && s["altered"] == false {
-            choices.push(ChangeExtraction);
         }
         choices
     }
@@ -273,7 +251,6 @@ impl Model for Recovery {
     }
 
     fn observe(&self) -> Value {
-        json!({"stage":self.stage, "occupied":self.occupied, "raced":self.raced,
-            "extracted":self.extracted, "altered":self.altered})
+        json!({"stage":self.stage, "occupied":self.occupied, "raced":self.raced})
     }
 }

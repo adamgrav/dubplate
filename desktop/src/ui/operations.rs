@@ -95,7 +95,7 @@ pub(super) fn review(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         unavailable = format!("Export copies only · {reason} Originals and drafts stay in place.");
         &unavailable
     } else if ops.direct {
-        "Each verified file replaces its original. Originals stay available in History until cleanup."
+        "Each verified file replaces its original. History can undo the save."
     } else {
         "Write verified copies to a new folder. Existing names are never overwritten."
     };
@@ -266,10 +266,8 @@ fn confirm(s: &mut State, action: Action, index: Option<usize>) {
     s.ops.confirmation = Some((action, index));
     s.ops.error = None;
     s.ops.message = match action {
-        Action::Restore => {
-            "Restore the original files? The current versions will be retained for cleanup."
-        }
-        Action::Clean => "Permanently remove these retained files? This cannot be undone.",
+        Action::Restore => "Undo this save? The original files return and its edits are removed.",
+        Action::Clean => "Remove the data for undoing this save? The audio files stay as they are.",
     }
     .into();
 }
@@ -286,7 +284,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
             p,
             insets,
             "History & recovery",
-            "A backup belongs to one file. Restore checks that both files still match the journal.",
+            "Restore undoes a save. If a file was saved more than once, start with the newest.",
         ))
         .child(line(p));
     if let Some(log) = &ops.archive
@@ -358,6 +356,8 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                         format!("Recovered to {}",copy.display())
                     } else if entry.phase==Phase::Conflict && entry.can_extract(){
                         "Export the retained version separately before cleanup.".into()
+                    } else if entry.phase==Phase::Conflict && entry.undo.is_some(){
+                        "Changed after this save. Undo any later save first.".into()
                     } else {entry.message.clone().unwrap_or_else(||path.display().to_string())};
                     let muted = if matches!(
                         entry.phase,
@@ -448,7 +448,7 @@ pub(super) fn activity(s: &State, p: Palette, insets: rune::ChromeInsets) -> El 
                     if action == Action::Restore {
                         "Restore originals"
                     } else {
-                        "Delete retained files"
+                        "Remove undo data"
                     },
                     p,
                 )

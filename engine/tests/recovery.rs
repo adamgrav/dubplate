@@ -51,9 +51,54 @@ impl Session {
     fn plan(&self, items: &[Item]) -> Result<Plan> {
         Plan::build(items.to_vec(), Mode::Update, &self.cancel)
     }
+    /// Hidden files in the album, which no finished operation may leave.
+    fn leftovers(&self) -> usize {
+        fs::read_dir(&self.folder)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with(".dubplate-")
+            })
+            .count()
+    }
+    fn undo_files(&self) -> Vec<PathBuf> {
+        fs::read_dir(&self.journal)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "undo"))
+            .collect()
+    }
+    /// A save as versions up to 0.2.1 made it, with the original kept whole.
+    fn save_keeping_original(&self, item: &Item) -> Result<PathBuf> {
+        let path = &item.track.path;
+        let tmp = tag::prepare(&item.track, &item.patch, &self.folder, &self.cancel)?;
+        save::storage::preserve(&item.track, &tmp)?;
+        let prepared = media::Stamp::read(tmp.path())?;
+        let (_, kept) = tmp.keep()?;
+        save::storage::exchange(path, &kept)?;
+        fs::create_dir_all(&self.journal)?;
+        let journal = self.journal.join("save-1-old.jsonl");
+        let record = save::Record {
+            index: 0,
+            source: path.clone(),
+            destination: path.clone(),
+            update: true,
+            original: item.track.stamp,
+            temporary: Some(kept.clone()),
+            prepared: Some(prepared),
+            phase: Phase::Completed,
+            message: None,
+            installed: Some(media::Stamp::read(path)?),
+            retained: Some(media::Stamp::read(&kept)?),
+            recovered: None,
+            undo: None,
+        };
+        fs::write(&journal, serde_json::to_string(&record)? + "\n")?;
+        Ok(journal)
+    }
 }
 #[test]
-fn export_then_update_rename_restore_and_cleanup() -> Result<()> {
+fn export_then_update_rename_and_restore() -> Result<()> {
     let s = Session::new()?;
     let mut items = vec![s.item("01.flac")?, s.item("03.m4a")?, s.item("04.mp3")?];
     items[1].patch.name = Some("Disc 1/03 - Low Water.m4a".into());
@@ -61,8 +106,10 @@ fn export_then_update_rename_restore_and_cleanup() -> Result<()> {
     let result = save::run(export, &s.journal, &s.cancel, |_| {})?;
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(result.completed.len(), 3);
+    let mut originals = vec![];
     for (n, (src, out)) in result.completed.iter().enumerate() {
         items[n].track.stamp.check(src)?;
+        originals.push(fs::read(src)?);
         assert_eq!(media::read(out, &s.cancel)?.get("ALBUMARTIST"), "Anonymous");
         assert_eq!(tag::payload(src, &s.cancel)?, tag::payload(out, &s.cancel)?);
     }
@@ -71,29 +118,35 @@ fn export_then_update_rename_restore_and_cleanup() -> Result<()> {
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(result.completed.len(), 3);
     assert!(!items[1].track.path.exists());
+    assert_eq!(s.leftovers(), 0);
+    assert_eq!(s.undo_files().len(), 3);
+    for path in s.undo_files() {
+        let size = fs::metadata(&path)?.len();
+        assert!(size < 4096, "{size} bytes for {}", path.display());
+    }
     let mut j = Journal::open(&result.journal)?;
     assert_eq!(j.records.len(), 3);
-    for (i, item) in items.iter().enumerate() {
+    for (i, original) in originals.iter().enumerate() {
         let r = j.records[i].clone();
         assert_eq!(r.phase, Phase::Completed);
-        let backup = r.temporary.unwrap();
-        assert!(save::storage::matches(&backup, item.track.stamp));
+        assert!(r.temporary.is_none());
         assert_eq!(
             media::read(&r.destination, &s.cancel)?.get("ALBUMARTIST"),
             "Anonymous"
         );
         j.restore(i)?;
-        assert!(save::storage::matches(&r.source, item.track.stamp));
-        assert!(backup.exists());
-        j.cleanup(i)?;
-        assert!(!backup.exists());
+        assert!(&fs::read(&r.source)? == original);
+        assert!(r.source == r.destination || !r.destination.exists());
+        assert!(j.restore(i).is_err());
     }
     drop(j);
+    assert_eq!(s.leftovers(), 0);
+    assert!(s.undo_files().is_empty());
     assert!(
         Journal::open(&result.journal)?
             .records
             .iter()
-            .all(|r| r.phase == Phase::Cleaned)
+            .all(|r| r.phase == Phase::Restored)
     );
     Ok(())
 }
@@ -166,7 +219,7 @@ fn external_edit_between_stage_and_swap_stops_album() -> Result<()> {
     Ok(())
 }
 #[test]
-fn no_space_cancellation_and_changed_backup() -> Result<()> {
+fn no_space_cancellation_and_later_changes() -> Result<()> {
     let s = Session::new()?;
     let item = s.item("01.flac")?;
     let mut plan = s.plan(std::slice::from_ref(&item))?;
@@ -189,16 +242,31 @@ fn no_space_cancellation_and_changed_backup() -> Result<()> {
     )?;
     assert!(result.error.is_some());
     item.track.stamp.check(&item.track.path)?;
+    assert_eq!(s.leftovers(), 0);
+    assert!(s.undo_files().is_empty());
+    let path = item.track.path.clone();
     let ok = save::run(s.plan(&[item])?, &s.journal, &s.cancel, |_| {})?;
     let mut j = Journal::open(&ok.journal)?;
-    let path = j.records[0].temporary.clone().unwrap();
-    fs::OpenOptions::new()
-        .append(true)
+    // The same size and dates cannot disguise a change.
+    let modified = fs::metadata(&path)?.modified()?;
+    let mut bytes = fs::read(&path)?;
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, &bytes)?;
+    fs::File::options()
+        .write(true)
         .open(&path)?
-        .write_all(b"edited")?;
+        .set_modified(modified)?;
     assert!(j.restore(0).is_err());
-    assert!(j.cleanup(0).is_err());
-    assert!(fs::read(path)?.ends_with(b"edited"));
+    assert!(fs::read(&path)? == bytes);
+    fs::write(&path, b"edited")?;
+    assert!(j.restore(0).is_err());
+    drop(j);
+    let mut j = Journal::open(&ok.journal)?;
+    assert_eq!(j.records[0].phase, Phase::Conflict);
+    j.cleanup(0)?;
+    assert_eq!(fs::read(path)?, b"edited");
+    assert_eq!(s.leftovers(), 0);
+    assert!(s.undo_files().is_empty());
     Ok(())
 }
 #[cfg(unix)]
@@ -276,12 +344,122 @@ fn output_appearing_late_survives() -> Result<()> {
 }
 
 #[test]
-fn recover_an_older_version_after_two_direct_saves() -> Result<()> {
+fn consecutive_saves_undo_from_the_newest() -> Result<()> {
+    let s = Session::new()?;
+    let a = s.item("01.flac")?;
+    let path = a.track.path.clone();
+    let mut versions = vec![fs::read(&path)?];
+    let mut journals = vec![];
+    for title in ["", "One", "Two"] {
+        let track = media::read(&path, &s.cancel)?;
+        let mut patch = a.patch.clone();
+        if !title.is_empty() {
+            patch = Patch::default();
+            patch.put(&track.tags, "TITLE", vec![title.into()])?;
+        }
+        let report = save::run(
+            s.plan(&[Item { track, patch }])?,
+            &s.journal,
+            &s.cancel,
+            |_| {},
+        )?;
+        assert_eq!(report.error, None);
+        versions.push(fs::read(&path)?);
+        journals.push(report.journal);
+    }
+    for (n, journal) in journals.iter().enumerate().rev() {
+        // One and Two leave files of equal size, so only their content differs.
+        for older in &journals[..n] {
+            let mut j = Journal::open(older)?;
+            assert_eq!(j.records[0].phase, Phase::Conflict);
+            assert!(j.restore(0).is_err());
+        }
+        Journal::open(journal)?.restore(0)?;
+        assert!(fs::read(&path)? == versions[n], "version {n}");
+    }
+    assert_eq!(s.leftovers(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_crash_before_removing_the_original_is_finished_at_launch() -> Result<()> {
+    let s = Session::new()?;
+    let item = s.item("01.flac")?;
+    let path = item.track.path.clone();
+    let original = fs::read(&path)?;
+    let plan = s.plan(&[item])?;
+    let interrupted = std::panic::catch_unwind(|| {
+        let _ = save::run(plan, &s.journal, &s.cancel, |r| {
+            if r.phase == Phase::Completed {
+                panic!("simulated application exit")
+            }
+        });
+    });
+    assert!(interrupted.is_err());
+    assert_eq!(s.leftovers(), 1);
+    assert_eq!(save::settle(&s.journal)?, 0);
+    assert_eq!(s.leftovers(), 0);
+    let journal = save::journals(&s.journal)?.remove(0);
+    Journal::open(&journal)?.restore(0)?;
+    assert!(fs::read(&path)? == original);
+    Ok(())
+}
+
+#[test]
+fn an_interrupted_undo_resumes_or_starts_over() -> Result<()> {
+    // Stop before anything moved, after the old name returned, and after the
+    // reconstructed original is in place.
+    for stop in 0..3 {
+        let s = Session::new()?;
+        let mut item = s.item("03.m4a")?;
+        item.patch.name = Some("renamed.m4a".into());
+        let original = fs::read(&item.track.path)?;
+        let report = save::run(s.plan(&[item])?, &s.journal, &s.cancel, |_| {})?;
+        let mut r = Journal::open(&report.journal)?.records.remove(0);
+        let rebuilt = s.folder.join(".dubplate-undo.m4a");
+        fs::write(&rebuilt, &original)?;
+        r.phase = Phase::Restoring;
+        r.temporary = Some(rebuilt.clone());
+        r.installed = Some(media::Stamp::read(&r.destination)?);
+        r.undo.as_mut().unwrap().rebuilt = Some(media::Stamp::read(&rebuilt)?);
+        let mut log = fs::OpenOptions::new().append(true).open(&report.journal)?;
+        writeln!(log, "{}", serde_json::to_string(&r)?)?;
+        drop(log);
+        if stop > 0 {
+            save::storage::publish(&r.destination, &r.source)?;
+        }
+        if stop > 1 {
+            save::storage::exchange(&r.source, &rebuilt)?;
+        }
+        assert!(save::latest_interruption(&s.journal)?.is_some());
+        let mut j = Journal::open(&report.journal)?;
+        let expected = [Phase::Completed, Phase::Restoring, Phase::Restored][stop];
+        assert_eq!(j.records[0].phase, expected);
+        if stop < 2 {
+            j.restore(0)?;
+        }
+        drop(j);
+        assert!(fs::read(&r.source)? == original, "stop {stop}");
+        assert!(!r.destination.exists());
+        assert_eq!(s.leftovers(), 0);
+        assert_eq!(
+            Journal::open(&report.journal)?.records[0].phase,
+            Phase::Restored
+        );
+        assert_eq!(save::latest_interruption(&s.journal)?, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn recover_an_original_kept_by_an_earlier_version() -> Result<()> {
     let s = Session::new()?;
     let a = s.item("01.flac")?;
     let path = a.track.path.clone();
     let original = fs::read(&path)?;
-    let first = save::run(s.plan(&[a])?, &s.journal, &s.cancel, |_| {})?;
+    let first = s.save_keeping_original(&a)?;
+    assert_eq!(save::settle(&s.journal)?, 0);
+    assert_eq!(s.leftovers(), 1);
     let track = media::read(&path, &s.cancel)?;
     let mut patch = Patch::default();
     patch.put(&track.tags, "TITLE", vec!["Second edit".into()])?;
@@ -293,7 +471,8 @@ fn recover_an_older_version_after_two_direct_saves() -> Result<()> {
     )?;
     assert!(second.error.is_none());
     let latest = fs::read(&path)?;
-    let mut history = Journal::open(&first.journal)?;
+    assert_eq!(s.leftovers(), 1);
+    let mut history = Journal::open(&first)?;
     assert_eq!(history.records[0].phase, Phase::Conflict);
     assert!(history.restore(0).is_err());
     assert!(history.cleanup(0).is_err());
@@ -306,7 +485,7 @@ fn recover_an_older_version_after_two_direct_saves() -> Result<()> {
     history.extract(0, &copy, &s.cancel)?;
     assert_eq!(fs::read(&copy)?, original);
     drop(history);
-    let mut history = Journal::open(&first.journal)?;
+    let mut history = Journal::open(&first)?;
     assert!(history.records[0].can_clean());
     fs::write(&copy, b"external change")?;
     assert!(history.cleanup(0).is_err());
@@ -325,22 +504,17 @@ fn crash_after_restore_swap_rebinds_the_retained_version() -> Result<()> {
     let s = Session::new()?;
     let item = s.item("04.mp3")?;
     let original = fs::read(&item.track.path)?;
-    let result = save::run(
-        s.plan(std::slice::from_ref(&item))?,
-        &s.journal,
-        &s.cancel,
-        |_| {},
-    )?;
+    let journal = s.save_keeping_original(&item)?;
     let latest = fs::read(&item.track.path)?;
-    let mut entry = Journal::open(&result.journal)?.records.remove(0);
+    let mut entry = Journal::open(&journal)?.records.remove(0);
     entry.phase = Phase::Restoring;
-    let mut log = fs::OpenOptions::new().append(true).open(&result.journal)?;
+    let mut log = fs::OpenOptions::new().append(true).open(&journal)?;
     writeln!(log, "{}", serde_json::to_string(&entry)?)?;
     log.sync_all()?;
     drop(log);
     save::storage::exchange(&entry.source, entry.temporary.as_ref().unwrap())?;
     // Simulate exit before the post-exchange journal entry was appended.
-    let mut j = Journal::open(&result.journal)?;
+    let mut j = Journal::open(&journal)?;
     assert_eq!(j.records[0].phase, Phase::Restored);
     assert_eq!(fs::read(&entry.source)?, original);
     let recovered = j.extract(0, &s.output.join("Displaced.mp3"), &s.cancel)?;
@@ -370,7 +544,11 @@ fn occupied_old_name_refuses_restore_without_leaving_an_interruption() -> Result
     assert_eq!(save::latest_interruption(&s.journal)?, None);
     fs::rename(path, s.folder.join("other.flac"))?;
     history.restore(0)?;
-    assert!(save::storage::matches(path, item.track.stamp));
+    assert_eq!(
+        media::read(path, &s.cancel)?.get("ALBUMARTIST"),
+        "North Pier"
+    );
+    assert_eq!(s.leftovers(), 0);
     assert_eq!(save::latest_interruption(&s.journal)?, None);
     Ok(())
 }

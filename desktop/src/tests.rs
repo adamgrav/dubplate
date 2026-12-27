@@ -469,7 +469,7 @@ fn batch_number_and_rename() {
 }
 
 #[test]
-fn save_review_restores_and_cleans() {
+fn save_review_leaves_no_copy_and_undoes() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().canonicalize().unwrap();
     let source = folder.join("01.flac");
@@ -503,14 +503,10 @@ fn save_review_restores_and_cleans() {
         mods: rune::Mods::SHIFT,
     });
     wait(&mut rt, |s| !s.ops.busy());
-    let copy = folder.join("Recovered.flac");
-    rt.click("extract-backup-0");
-    rt.frame(DT);
-    rt.resolve_file_dialog(Some(copy.clone())).unwrap();
-    wait(&mut rt, |s| !s.ops.busy());
-    assert!(rt.state.ops.error.is_none(), "{:?}", rt.state.ops.error);
-    assert_eq!(std::fs::read(&copy).unwrap(), original);
-    assert_eq!(rt.state.library.track().unwrap().title(), "New title");
+    // Only the saved file and the journal folder, without a hidden copy.
+    let count = || std::fs::read_dir(&folder).unwrap().count();
+    assert_eq!(count(), 2);
+    assert!(rt.find("extract-backup-0").is_none());
     rt.click("restore-0");
     rt.frame(DT);
     assert_eq!(rt.state.library.track().unwrap().title(), "New title");
@@ -518,14 +514,12 @@ fn save_review_restores_and_cleans() {
     wait(&mut rt, |s| !s.ops.busy());
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert_eq!(rt.state.library.track().unwrap().title(), "Breakwater");
-    rt.click("clean-all");
-    rt.frame(DT);
-    rt.click("confirm");
-    wait(&mut rt, |s| !s.ops.busy());
     assert_eq!(
         rt.state.ops.archive.as_ref().unwrap().entries[0].phase,
-        dubplate_engine::save::Phase::Cleaned
+        dubplate_engine::save::Phase::Restored
     );
+    assert!(rt.find("restore-0").is_none() && rt.find("clean-all").is_none());
+    assert_eq!(count(), 2);
 }
 #[test]
 fn demo_exports_copies_only() {

@@ -125,7 +125,6 @@ fn saves_keep_streams_permissions_dates_and_attributes() -> Result<()> {
     let report = save(dir.path(), edit(&path)?)?;
     assert_eq!(report.error, None);
     let mut journal = Journal::open(&report.journal)?;
-    let backup = journal.records[0].temporary.clone().unwrap();
     let hidden = |path: &Path| fs::metadata(path).map(|m| m.file_attributes() & 2 != 0);
     for restored in [false, true] {
         if restored {
@@ -141,10 +140,9 @@ fn saves_keep_streams_permissions_dates_and_attributes() -> Result<()> {
         assert_eq!(after.file_attributes(), before.file_attributes());
         assert_eq!(icacls(&path, &[])?, access);
         assert_eq!(fs::read(&origin)?, b"[ZoneTransfer]\r\nZoneId=3\r\n");
-        assert!(hidden(&backup)? && !hidden(&path)?);
+        assert!(!hidden(&path)?);
     }
     assert_eq!(fs::read(&path)?, original);
-    journal.cleanup(0)?;
     // The album and the journal folder remain.
     assert_eq!(fs::read_dir(dir.path())?.count(), 2);
     Ok(())

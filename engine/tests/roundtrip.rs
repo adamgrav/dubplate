@@ -441,7 +441,6 @@ fn album_swap_preserves_pcm_timing_and_restores_every_writable_format() -> Resul
         Journal::open(&result.journal)?.restore(i)?;
         assert!(!dest.exists());
         ensure!(fs::read(source)? == originals[i].0, "Restored bytes differ");
-        Journal::open(&result.journal)?.cleanup(i)?;
     }
     Ok(())
 }

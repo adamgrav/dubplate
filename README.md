@@ -158,11 +158,13 @@ Click the album title for a larger cover or the artwork to edit it.
 to check each track. Verify the files, fields, artwork and names before confirming.
 **Export copies** leaves originals and drafts in place. The demo only allows copies.
 On eligible files on local APFS or NTFS drives, **Update originals** replaces one verified file at
-a time and retains the old file beside it. An album can finish partially.
+a time and leaves no copy beside it. An album can finish partially.
 
-Open **History & recovery** with **⇧⌘H** to inspect each result, restore a file
-or export a retained version to a new name. Leave hidden `.dubplate-*` files in
-place. Cleanup can permanently remove the retained versions. Keep a separate backup.
+Open **History & recovery** with **⇧⌘H** to inspect each result or undo a save.
+Dubplate stores only what each save changed, such as the previous tags and artwork,
+with its own data. Undo needs the saved file unchanged, so undo later saves first.
+Versions up to 0.2.1 kept each original as a hidden `.dubplate-*` file. Use
+**Clean up** in History to remove those. Keep a separate backup.
 
 ## Convert audio
 
