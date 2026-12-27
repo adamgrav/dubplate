@@ -12,6 +12,7 @@ const previous = path.join(target, "ui-gallery");
 const fixtures = {
     album: ["file-tree","folders-only","sidebar-cover","track-0", "viewport", "tag-TITLE", "graph", "waveform"],
     spectrum: ["graph", "graph-legend", "scale", "fft", "png", "tag-TITLE"],
+    reveal: ["graph", "graph-legend", "track-0"],
     classic: ["graph", "graph-legend", "scale", "fft", "png"],
     inline: ["inline", "track-0", "viewport", "tag-ARTIST"],
     collection: ["file-tree", "parent-folder", "favorite", "favorites-0", "recent-0", "graph-a", "graph", "paired-metrics"],
