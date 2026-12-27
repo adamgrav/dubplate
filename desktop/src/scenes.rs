@@ -34,9 +34,8 @@ pub const ALL: &[Scene] = &[
 ];
 
 fn updates(s: &mut State) {
-    empty(s);
+    album(s);
     s.updates.visible = true;
-    s.prefs.auto_check = true;
     s.updates.phase = crate::update::Phase::Available;
     s.updates.version = "0.1.3".into();
 }

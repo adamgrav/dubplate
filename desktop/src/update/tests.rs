@@ -178,6 +178,43 @@ fn offline_defaults_and_restart_guards() {
 }
 
 #[test]
+fn toast_closes_by_itself_only_when_nothing_is_left_to_do() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    let past = std::time::Instant::now() - Duration::from_secs(1);
+    for (phase, closes) in [
+        (Phase::Current, true),
+        (Phase::Updated, true),
+        (Phase::Available, false),
+        (Phase::Ready, false),
+        (Phase::Failed, false),
+    ] {
+        s.updates.phase = phase;
+        s.show_updates(&mut tx);
+        assert!(!s.poll_toast(&mut tx));
+        assert_eq!(s.updates.until.is_some(), closes);
+        s.updates.until = closes.then_some(past);
+        assert_eq!(s.poll_toast(&mut tx), closes);
+        assert_eq!(s.updates.visible, !closes);
+    }
+}
+
+#[test]
+fn next_launch_reports_how_the_restart_went() {
+    let mut s = State::default();
+    s.report_update();
+    assert!(!s.updates.visible);
+    s.prefs.updating_from = Some("0.1.0".into());
+    s.report_update();
+    assert_eq!(s.updates.phase, Phase::Updated);
+    assert!(s.prefs.updating_from.is_none());
+    s.prefs.updating_from = Some(VERSION.into());
+    s.report_update();
+    assert_eq!(s.updates.phase, Phase::Failed);
+    assert!(s.updates.visible);
+}
+
+#[test]
 #[ignore = "uses the public GitHub release CDN"]
 fn public_download_redirects() {
     use std::io::Read;

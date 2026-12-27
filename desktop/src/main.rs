@@ -357,13 +357,6 @@ impl State {
         tx.instant();
     }
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.updates.visible {
-            if ev.key == Key::Escape {
-                self.updates.visible = false;
-                tx.instant();
-            }
-            return true;
-        }
         if self.ops.page == operations::Page::Drafts && ev.key == Key::Command('z') {
             self.draft_history(ev.mods.shift, tx);
             return true;
@@ -557,7 +550,8 @@ impl State {
         if changed {
             tx.instant();
         }
-        changed
+        // Outside the instant commit, so the toast can slide away.
+        changed | self.poll_toast(tx)
     }
 }
 

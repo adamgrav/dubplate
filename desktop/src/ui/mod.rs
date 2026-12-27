@@ -387,7 +387,20 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
         .item(PopupItem::new("clear", "Clear recent folders"))
         .item(PopupItem::new("layout", "Reset layout"))
         .separator()
-        .item(PopupItem::new("updates", "Software Updates…"))
+        .item(PopupItem::new("updates", "Check for Updates…"));
+    if crate::update::SUPPORTED {
+        menu = menu
+            .item(
+                PopupItem::new("daily-updates", "Check for updates daily")
+                    .checked(s.prefs.auto_check),
+            )
+            .item(
+                PopupItem::new("auto-download", "Download updates automatically")
+                    .checked(s.prefs.auto_download),
+            );
+    }
+    menu = menu
+        .separator()
         .item(PopupItem::new("help", "Dubplate Help"));
     if cfg!(windows) {
         // The Mac keeps this in its Help menu.
@@ -395,7 +408,18 @@ fn settings_menu(s: &mut State, tx: &mut Tx) {
     }
     tx.popup_menu(menu, "settings", |s: &mut State, pick, tx| {
         match pick {
-            Some("updates") => return s.show_updates(tx),
+            Some("updates") => return s.check_updates(tx),
+            Some("daily-updates") => {
+                s.prefs.auto_check = !s.prefs.auto_check;
+                s.prefs.auto_download &= s.prefs.auto_check;
+                s.schedule_check(tx);
+            }
+            // Automatic downloads need the daily check.
+            Some("auto-download") => {
+                s.prefs.auto_download = !s.prefs.auto_download;
+                s.prefs.auto_check |= s.prefs.auto_download;
+                s.schedule_check(tx);
+            }
             Some("help") => return s.help(tx),
             Some("licenses") => return crate::licenses(s, tx),
             Some("system") => s.prefs.theme = Theme::System,
@@ -972,14 +996,9 @@ fn status(s: &State, p: Palette) -> El {
                 .on_press(State::drafts_page),
         );
     }
-    if matches!(
-        s.updates.phase,
-        crate::update::Phase::Available
-            | crate::update::Phase::Ready
-            | crate::update::Phase::Manual
-    ) {
+    if let Some(title) = updates::pending(s) {
         bar = bar.child(
-            button("status-update", "Update available", p)
+            button("status-update", &title, p)
                 .h(24.)
                 .on_press(State::show_updates),
         );
@@ -1039,21 +1058,25 @@ fn status(s: &State, p: Palette) -> El {
     bar
 }
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // Pointer presses on buttons should leave Space and arrow keys with
-    // the workbench. Tab, text fields and accessibility retain focus.
-    cx.keyboard_focus_only();
-    let p = Palette::new(match s.prefs.theme {
+    // The toast sits over whichever page is open without replacing it.
+    let page = page(s, cx);
+    page.children(updates::toast(s, palette(s, cx), cx.window_size().0))
+}
+fn palette(s: &State, cx: &Cx<State>) -> Palette {
+    Palette::new(match s.prefs.theme {
         Theme::Light => false,
         Theme::Dark => true,
         Theme::System => cx.system_dark(),
-    });
+    })
+}
+fn page(s: &State, cx: &mut Cx<State>) -> El {
+    // Pointer presses on buttons should leave Space and arrow keys with
+    // the workbench. Tab, text fields and accessibility retain focus.
+    cx.keyboard_focus_only();
+    let p = palette(s, cx);
     // macOS draws native controls over a full-size content view. Rune
     // provides the current reservation including full-screen transitions.
     let insets = cx.chrome_insets();
-    if s.updates.visible {
-        cx.titlebar_height(TOOLBAR_HEIGHT);
-        return updates::view(s, p, insets);
-    }
     cx.titlebar_height(if s.ops.page == crate::operations::Page::Library {
         TOOLBAR_HEIGHT
     } else {

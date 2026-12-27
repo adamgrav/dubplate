@@ -34,6 +34,9 @@ const ID: &str = "io.github.adamgrav.Dubplate";
 #[cfg(any(target_os = "macos", windows))]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DAILY: rune::WakeKey = rune::WakeKey::new(0x445550);
+const TOAST: rune::WakeKey = rune::WakeKey::new(0x445551);
+/// How long the toast stays when there is nothing to do.
+const STAYS: Duration = Duration::from_secs(4);
 pub const RELEASES: &str = "https://github.com/adamgrav/dubplate/releases";
 
 #[derive(Default, PartialEq, Debug)]
@@ -42,8 +45,11 @@ pub enum Phase {
     Idle,
     Checking,
     Current,
+    /// The first launch of a new version.
+    Updated,
     Available,
-    Downloading,
+    /// How much has arrived, in percent.
+    Downloading(u64),
     Ready,
     Manual,
     Failed,
@@ -53,20 +59,23 @@ pub enum Event {
     Available(String, Arc<App>),
     Current,
     Manual,
-    Progress(String),
+    Progress(u64),
     Ready,
     Failed(String),
 }
 #[derive(Default)]
 pub struct Updates {
+    /// Whether the toast is open.
     pub visible: bool,
     pub phase: Phase,
     pub version: String,
+    /// Why the last step failed or a restart has to wait.
     pub detail: String,
     pub restarting: bool,
     platform: Option<Arc<App>>,
     task: Option<Job<Event>>,
     next: Option<std::time::Instant>,
+    until: Option<std::time::Instant>,
 }
 fn clock() -> u64 {
     SystemTime::now()
@@ -91,14 +100,67 @@ impl Updates {
     }
 }
 impl State {
-    pub fn show_updates(&mut self, tx: &mut Tx) {
-        self.poll_edits();
+    pub fn show_updates(&mut self, _: &mut Tx) {
         self.updates.visible = true;
-        tx.instant();
+        self.updates.until = None;
     }
     pub fn check_updates(&mut self, tx: &mut Tx) {
         self.show_updates(tx);
-        self.start_check();
+        if SUPPORTED {
+            self.start_check();
+        } else {
+            self.updates.phase = Phase::Manual;
+        }
+    }
+    /// Close the toast and forget results that need no answer. Pending updates
+    /// stay in the status bar.
+    pub fn hide_updates(&mut self, tx: &mut Tx) {
+        let u = &mut self.updates;
+        u.visible = false;
+        u.until = None;
+        u.detail.clear();
+        if matches!(u.phase, Phase::Current | Phase::Updated | Phase::Failed) {
+            u.phase = Phase::Idle;
+        }
+        tx.cancel_wake(TOAST);
+    }
+    /// Close the toast by itself once it has been read. Returns whether it closed.
+    pub fn poll_toast(&mut self, tx: &mut Tx) -> bool {
+        let u = &mut self.updates;
+        if !u.visible || !matches!(u.phase, Phase::Current | Phase::Updated) {
+            u.until = None;
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let left = u
+            .until
+            .get_or_insert(now + STAYS)
+            .saturating_duration_since(now);
+        if left.is_zero() {
+            self.hide_updates(tx);
+            return true;
+        }
+        tx.wake_after_key(TOAST, left);
+        false
+    }
+    pub fn open_releases(&mut self, tx: &mut Tx) {
+        if let Err(error) = tx.open_url(RELEASES) {
+            self.status = error.to_string();
+        }
+    }
+    /// Report how the last restart went, on the first launch after it.
+    pub fn report_update(&mut self) {
+        let Some(previous) = self.prefs.updating_from.take() else {
+            return;
+        };
+        self.persist();
+        self.updates.visible = true;
+        self.updates.phase = if previous == env!("CARGO_PKG_VERSION") {
+            self.updates.detail = format!("This is still Dubplate {previous}.");
+            Phase::Failed
+        } else {
+            Phase::Updated
+        };
     }
     fn start_check(&mut self) {
         if !SUPPORTED
@@ -121,15 +183,12 @@ impl State {
         if self.updates.phase != Phase::Available {
             return;
         }
-        self.updates.phase = Phase::Downloading;
+        self.updates.phase = Phase::Downloading(0);
         self.updates.run(&self.wake, move |out| {
-            stage(&app, &|step, n, total| {
-                let pct = n
-                    .saturating_mul(100)
-                    .checked_div(total)
-                    .map(|p| format!(" · {p}%"))
-                    .unwrap_or_default();
-                out.try_send(Event::Progress(format!("{}{pct}", step)));
+            stage(&app, &|n, total| {
+                if let Some(percent) = n.saturating_mul(100).checked_div(total) {
+                    out.try_send(Event::Progress(percent.min(100)));
+                }
             })?;
             Ok(Event::Ready)
         })
@@ -164,8 +223,8 @@ impl State {
         let mut changed = false;
         for event in Job::drain(&mut self.updates.task, 8) {
             changed = true;
-            if let Event::Progress(text) = event {
-                self.updates.detail = text;
+            if let Event::Progress(percent) = event {
+                self.updates.phase = Phase::Downloading(percent);
                 continue;
             }
             self.updates.task = None;
@@ -195,16 +254,25 @@ impl State {
         }
         changed
     }
-    pub fn restart_blocked(&self) -> bool {
-        self.transport.playing()
-            || self.ops.writing
-            || self.queue.running
-            || self.artwork.pending()
-            || self.editor.saving()
-            || self.editor.confirm_exit
+    /// What has to finish before a restart. Playback simply stops.
+    pub fn restart_waits(&self) -> Option<&'static str> {
+        if self.ops.writing {
+            Some("Restart once files are saved")
+        } else if self.queue.running {
+            Some("Restart once conversions finish")
+        } else if self.artwork.pending() {
+            Some("Restart once artwork is ready")
+        } else if self.editor.saving() {
+            Some("Restart once drafts are saved")
+        } else if self.editor.confirm_exit {
+            Some("Save drafts before restarting")
+        } else {
+            None
+        }
     }
     pub fn restart_update(&mut self, tx: &mut Tx) {
-        if self.updates.phase == Phase::Ready && !self.restart_blocked() {
+        if self.updates.phase == Phase::Ready && self.restart_waits().is_none() {
+            self.updates.detail.clear();
             self.updates.restarting = true;
             tx.request_quit();
         }
@@ -212,18 +280,24 @@ impl State {
     pub fn quit_for_update(&mut self, tx: &mut Tx) -> rune::QuitResponse {
         self.updates.restarting = false;
         self.poll_edits();
-        if self.restart_blocked() || !self.editor.safe_to_close() {
-            self.updates.detail = "Finish current work and save drafts before restarting.".into();
-        } else if let Some(app) = &self.updates.platform {
+        if let Some(reason) = self.restart_waits() {
+            self.updates.detail = reason.into();
+        } else if !self.editor.safe_to_close() {
+            self.updates.detail = "Save drafts before restarting".into();
+        } else if let Some(app) = self.updates.platform.clone() {
+            self.prefs.updating_from = Some(env!("CARGO_PKG_VERSION").into());
             self.persist();
-            match install(app) {
+            match install(&app) {
                 Ok(()) => return rune::QuitResponse::Quit,
                 Err(error) => {
+                    self.prefs.updating_from = None;
+                    self.persist();
                     self.updates.detail = error;
                     self.updates.phase = Phase::Failed;
                 }
             }
         }
+        self.updates.visible = true;
         tx.cancel_quit();
         rune::QuitResponse::Defer
     }

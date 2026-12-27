@@ -1557,25 +1557,19 @@ fn draft_window(base: &std::path::Path) -> Runtime<State> {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn update_screen_keeps_drafts_and_defers_restart_after_a_write_error() {
+fn update_toast_keeps_drafts_and_defers_restart_after_a_write_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = draft_window(dir.path());
     std::fs::write(dir.path().join("artwork"), b"occupied").unwrap();
     rt.state.set_field("TITLE", vec!["Pending edit".into()]);
     wait(&mut rt, |s| s.editor.storage_error.is_some());
     rt.state.updates.phase = update::Phase::Ready;
-    rt.state.show_updates(&mut Tx::default());
     rt.frame(DT);
-    rt.click("daily-updates");
+    rt.click("status-update");
     rt.frame(DT);
-    rt.click("auto-download");
-    rt.frame(DT);
-    assert!(rt.state.prefs.auto_download);
-    rt.click("daily-updates");
-    rt.frame(DT);
-    assert!(!rt.state.prefs.auto_check && !rt.state.prefs.auto_download);
-    assert!(rt.find("auto-download").is_none());
-    rt.state.updates.restarting = true;
+    assert!(rt.find("status-update").is_none());
+    rt.click("restart-update");
+    assert!(rt.state.updates.restarting);
     assert_eq!(
         rt.request_quit(rune::QuitReason::User),
         rune::QuitResponse::Defer
@@ -1583,10 +1577,82 @@ fn update_screen_keeps_drafts_and_defers_restart_after_a_write_error() {
     assert!(!rt.state.updates.restarting);
     assert!(rt.state.updates.detail.contains("drafts"));
     assert!(rt.state.editor.storage_error.is_some());
+    rt.frame(DT);
     rt.click("update-close");
     rt.frame(DT);
     assert!(!rt.state.updates.visible);
+    assert_eq!(rt.state.updates.phase, update::Phase::Ready);
+    assert!(rt.find("status-update").is_some());
     assert!(rt.state.editor.storage_error.is_some());
+}
+
+#[test]
+fn update_toast_leaves_the_page_usable_and_clear_of_its_controls() {
+    use operations::Page;
+    let mut rt = app().headless_runtime((970., 660.), Env::new(false, 1.));
+    open_demo(&mut rt);
+    rt.state.updates.version = "10.20.30".into();
+    rt.state.updates.visible = true;
+    for phase in [
+        update::Phase::Checking,
+        update::Phase::Available,
+        update::Phase::Downloading(100),
+        update::Phase::Ready,
+        update::Phase::Manual,
+        update::Phase::Failed,
+    ] {
+        rt.state.updates.phase = phase;
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let [x, y, w, h] = rt.presented("update-toast").unwrap().0;
+        let close = rt.presented("update-close").unwrap().0;
+        assert!(x >= 0. && x + w <= 970.);
+        assert!(close[0] + close[2] <= x + w);
+        assert!(y + h <= rt.presented("player").unwrap().0[1]);
+    }
+    // Its own surface keeps clicks from the fields it covers.
+    let [x, y, w, _] = rt.presented("update-toast").unwrap().0;
+    for step in 0..40 {
+        let point = (x + w * step as f32 / 40., y + 3.);
+        rt.pointer_down(point.0, point.1);
+        rt.pointer_up(point.0, point.1);
+        rt.frame(DT);
+        assert!(rt.state.editor.fields.iter().all(|f| !f.text.focused));
+    }
+    // The album underneath still takes clicks and keys.
+    rt.click("track-1");
+    rt.frame(DT);
+    assert!(rt.state.library.selected.contains(&1));
+    assert!(rt.state.updates.visible);
+    // Other pages keep the toast.
+    rt.state.ops.page = Page::Help;
+    rt.frame(DT);
+    assert!(rt.find("update-toast").is_some());
+    rt.click("update-close");
+    rt.frame(DT);
+    assert_eq!(rt.state.updates.phase, update::Phase::Idle);
+    assert_eq!(rt.state.ops.page, Page::Help);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn update_preferences_live_in_the_settings_menu() {
+    let mut rt = app().headless_runtime((970., 660.), Env::new(false, 1.));
+    rt.frame(DT);
+    for (pick, check, download) in [
+        ("auto-download", true, true),
+        ("daily-updates", false, false),
+        ("daily-updates", true, false),
+    ] {
+        rt.click("settings");
+        rt.frame(DT);
+        rt.resolve_popup(Some(pick)).unwrap();
+        rt.frame(DT);
+        assert_eq!(rt.state.prefs.auto_check, check);
+        assert_eq!(rt.state.prefs.auto_download, download);
+        assert!(!rt.state.updates.visible);
+    }
 }
 
 #[test]

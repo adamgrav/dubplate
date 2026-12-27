@@ -19,6 +19,8 @@ pub struct Settings {
     pub auto_check: bool,
     pub auto_download: bool,
     pub last_check: u64,
+    /// The version that last restarted to update, until the next launch.
+    pub updating_from: Option<String>,
     pub theme: Theme,
     pub volume: f32,
     pub encoding: dubplate_engine::convert::Settings,
@@ -50,6 +52,7 @@ impl Default for Settings {
             auto_check: false,
             auto_download: false,
             last_check: 0,
+            updating_from: None,
             theme: Theme::System,
             volume: 0.6,
             encoding: Default::default(),

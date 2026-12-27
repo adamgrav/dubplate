@@ -11,6 +11,7 @@ use rune::Tx;
 impl State {
     pub fn startup(&mut self, tx: &mut Tx) {
         self.schedule_check(tx);
+        self.report_update();
         if let Some(base) = self.ops.base.clone() {
             self.ops.notice_job = Some(Job::launch(Lane::Storage, &self.wake, move |out| {
                 let settled = save::settle(&base);

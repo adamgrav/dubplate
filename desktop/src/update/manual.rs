@@ -7,7 +7,7 @@ pub enum App {}
 pub fn check() -> Result<Event, String> {
     Err("This copy can’t check for updates.".into())
 }
-pub fn stage(app: &App, _: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String> {
+pub fn stage(app: &App, _: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
     match *app {}
 }
 pub fn install(app: &App) -> Result<(), String> {

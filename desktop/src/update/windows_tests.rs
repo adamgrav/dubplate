@@ -147,7 +147,7 @@ fn unsigned_and_altered_releases_are_refused() {
     let Ok(Event::Available(_, app)) = copy.look("0.1.1", cut) else {
         panic!("Expected an update");
     };
-    assert!(stage(&app, &|_, _, _| {}).is_err());
+    assert!(stage(&app, &|_, _| {}).is_err());
     assert!(install(&app).is_err());
     assert!(copy.original());
 }
@@ -160,7 +160,7 @@ fn supervisor_accepts_only_the_staged_update() {
     else {
         panic!("Expected an update");
     };
-    stage(&app, &|_, _, _| {}).unwrap();
+    stage(&app, &|_, _| {}).unwrap();
     assert!(copy.original());
     let staged = app.staged_dir().unwrap();
     assert!(staged.join("Helpers/ffmpeg.exe").is_file());
@@ -220,6 +220,6 @@ fn packaged_upgrade() {
     let Ok(Event::Available(_, app)) = found else {
         panic!("Expected an update");
     };
-    stage(&app, &|_, _, _| {}).unwrap();
+    stage(&app, &|_, _| {}).unwrap();
     install(&app).unwrap();
 }

@@ -123,8 +123,12 @@ pub fn supervise() {
     std::process::exit(code.unwrap_or(2))
 }
 
-pub fn stage(app: &App, report: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String> {
-    app.stage(&|step, n, total| report(step.as_str(), n, total))
+pub fn stage(app: &App, report: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    app.stage(&|step, n, total| {
+        if step.downloads() {
+            report(n, total)
+        }
+    })
 }
 pub fn install(app: &App) -> Result<(), String> {
     app.install()
