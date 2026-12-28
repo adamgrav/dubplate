@@ -25,6 +25,7 @@ lint:
     bash -n scripts/dmg/build.sh
     bash -n scripts/dmg/verify.sh
     bash -n scripts/notarize.sh
+    bash -n scripts/windows/remote.sh
     bash -n fixtures/generate.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
@@ -51,6 +52,10 @@ bundle:
 # Package programs that scripts/windows/build.ps1 built on a Windows PC.
 windows programs:
     node scripts/windows/package.cjs {{quote(programs)}} "$(nix build --no-link --print-out-paths .#media-tools-windows)" "$(nix build --no-link --print-out-paths .#media-notices-windows)"
+
+# Test, build or check on a Windows PC over SSH: test, build or check.
+windows-remote action: ensure-fixtures
+    bash scripts/windows/remote.sh {{quote(action)}}
 
 package: bundle
     bash scripts/package.sh

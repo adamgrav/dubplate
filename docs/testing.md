@@ -19,6 +19,7 @@ for the generator. The automated tests do not send sound to an output device.
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
 | `just package` | Bundle, extract and test the local ad hoc build, then write the DMG, ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
+| `just windows-remote <test, build or check>` | Test, build or check the Windows app on a PC over SSH |
 | `just windows <folder>` | Package programs built on Windows as an update ZIP and installer in `target/windows/<version>/` |
 
 Open `target/ui-gallery/index.html` to inspect the captures. Split, inline,
@@ -144,21 +145,33 @@ Keep access records out of fixtures.
 ## Windows packages
 
 The media tools and packages are built on the Mac. The programs are built on a
-64-bit Windows PC with Rust and the Visual Studio C++ tools. From the same commit, run
+64-bit Windows PC with Rust, the Visual Studio C++ tools and OpenSSH. Set
+`DUBPLATE_WINDOWS_HOST` to its SSH host. The default is `windows-pc`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1
+```sh
+nix develop -c just windows-remote test
+nix develop -c just windows-remote build
+nix develop -c just windows-remote check
 ```
 
-Copy `dubplate-desktop.exe` and `dubplate-setup.exe` from `target\packaged` to a folder on
-the Mac, then run `nix develop -c just windows <folder>`. Packaging rejects programs
-that need a separate C++ runtime or contain local folder names.
+- **test** copies the working tree, then runs Clippy and all tests on the PC. Run it after
+  changing saving, updates, file handling or the interface, not only before a release.
+- **build** needs a clean checkout. It builds the committed source on the PC and packages it
+  in `target/windows/<version>/`.
+- **check** runs the packaged app’s self-check and updates a disposable copy, including a
+  broken update that has to roll back. Sign in to the PC with the SSH account first,
+  because the updated app has to open a window.
 
-To run the tests on Windows, set `DUBPLATE_FFMPEG` to the `Helpers` folder of the package
-and keep the generated demo album in `target\samples`. Then use `cargo test` with
-`-p dubplate-engine`, `-p dubplate-desktop` and `-p dubplate-setup`.
+The scripts work in `dubplate-dev` in that account’s folder, at low priority with eight
+build jobs. They leave an installed Dubplate alone.
 
-To test an update of a disposable copy, sign in to the desktop, build the tests with
+Without SSH, run `scripts\windows\build.ps1` on the PC and copy `dubplate-desktop.exe` and
+`dubplate-setup.exe` from `target\packaged` to a folder on the Mac. Then run
+`nix develop -c just windows <folder>`. Packaging rejects programs that need a separate
+C++ runtime or contain local folder names. For tests, set `DUBPLATE_FFMPEG` to the
+`Helpers` folder of the package and keep the generated demo album in `target\samples`.
+
+To test an update by hand, sign in to the desktop, build the tests with
 `cargo test -p dubplate-desktop --no-run` and pass the reported program.
 
 ```powershell
@@ -191,10 +204,11 @@ Restore the same item on a new release machine. Changing the public key
 requires a migration for existing installations. Local builds and tests
 need no release credentials.
 
-Package the Windows programs first. The release includes them, and one signed manifest
-lists both platforms. To release for the Mac alone, set `DUBPLATE_MACOS_ONLY=1`. Windows
-copies then report an error when they check for updates, so avoid this once Windows
-has a release.
+Release both platforms together. Run `just windows-remote test`, `build` and `check` on
+the release commit first. The release includes the Windows packages, and one signed manifest
+lists both platforms. Packaging stops if the Windows programs are missing or come from
+different source. `DUBPLATE_MACOS_ONLY=1` skips Windows for an urgent Mac fix. Windows
+copies then report an error when they check for updates, so follow with a full release.
 
 Run `nix develop -c just notarize` from the intended release checkout.
 This signs a separate copy with hardened runtime and secure timestamps,

@@ -31,6 +31,9 @@ checkpoints.
 
 Choose verification appropriate to the change. Preserve unrelated work.
 
+Keep Mac and Windows in step. Test changes on both and release both together,
+as described in the testing guide.
+
 Commit coherent increments using Conventional Commits without seeking
 approval for each commit. Treat the entire Git history as public.
 Do not push or publish without explicit authorization.
