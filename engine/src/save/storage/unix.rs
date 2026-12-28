@@ -1,4 +1,5 @@
 //! Permission checks, attribute copies and atomic renames on Unix.
+#[cfg(not(target_os = "linux"))]
 use super::parent;
 use crate::media::Track;
 use anyhow::{Context, Result, ensure};

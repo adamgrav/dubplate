@@ -12,5 +12,5 @@ cargo test --locked -p dubplate-engine --no-run --message-format=json |
     while IFS=$'\t' read -r name executable; do
         cp "$executable" "$suite/$name"
     done
-for test in linux_outputs edition; do test -x "$suite/$test"; done
+for test in linux_outputs linux_updates recovery edition; do test -x "$suite/$test"; done
 nix build --impure --no-link -L -f nix/engine-vm.nix --argstr suite "$suite"

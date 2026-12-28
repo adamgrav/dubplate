@@ -289,6 +289,11 @@ fn interrupted_copies_keep_only_a_recognizable_private_stage() -> Result<()> {
 #[test]
 #[ignore = "reserves space on the disposable VM test disk only"]
 fn filesystem_full_during_staging() -> Result<()> {
+    fill_test_disk(false)?;
+    fill_test_disk(true)
+}
+
+fn fill_test_disk(update: bool) -> Result<()> {
     use rustix::fs::{FallocateFlags, fallocate};
     let root = Path::new("/mnt/work");
     assert_eq!(std::env::var("DUBPLATE_VM_ROOT")?, "/mnt/work");
@@ -300,7 +305,12 @@ fn filesystem_full_during_staging() -> Result<()> {
     let cancel = Cancel::default();
     let out = dir.join("out");
     fs::create_dir(&out)?;
-    let plan = save::Plan::build(vec![item.clone()], Mode::Copies(out.clone()), &cancel)?;
+    let mode = if update {
+        Mode::Update
+    } else {
+        Mode::Copies(out.clone())
+    };
+    let plan = save::Plan::build(vec![item.clone()], mode, &cancel)?;
     let filler = tempfile::tempfile_in(dir)?;
     let result = save::run(plan, &dir.join("journal"), &cancel, |record| {
         if record.phase == Phase::Staging {
@@ -325,6 +335,11 @@ fn filesystem_full_during_staging() -> Result<()> {
     assert!(message.contains("os error 28"), "{message}");
     item.track.stamp.check(&item.track.path)?;
     assert_eq!(fs::read_dir(out)?.count(), 0);
+    assert!(
+        fs::read_dir(dir)?
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".dubplate-"))
+    );
     Ok(())
 }
 

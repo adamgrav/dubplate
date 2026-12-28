@@ -238,6 +238,11 @@ mod tests {
     use std::io::Write;
     #[test]
     fn short_write_enospc_drops_the_private_stage_and_stops_before_the_next_track() -> Result<()> {
+        short_write(false)?;
+        short_write(true)
+    }
+
+    fn short_write(update: bool) -> Result<()> {
         let cancel = Cancel::default();
         let dir = tempfile::tempdir()?;
         let root = storage::canonicalize(dir.path())?;
@@ -253,10 +258,10 @@ mod tests {
         }
         let out = root.join("copies");
         fs::create_dir(&out)?;
-        let mode = if cfg!(target_os = "linux") {
-            Mode::Copies(out.clone())
-        } else {
+        let mode = if update {
             Mode::Update
+        } else {
+            Mode::Copies(out.clone())
         };
         let plan = Plan::build(items.clone(), mode, &cancel)?;
         let result = run_with_stage(

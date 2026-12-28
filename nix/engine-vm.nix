@@ -40,7 +40,11 @@ pkgs.testers.runNixOSTest {
       memorySize = 3072;
       cores = 4;
     };
-    users.users.editor.isNormalUser = true;
+    users.groups.album = { };
+    users.users.editor = {
+      isNormalUser = true;
+      extraGroups = [ "album" ];
+    };
     environment.systemPackages = [
       pkgs.e2fsprogs
       pkgs.btrfs-progs
@@ -60,6 +64,10 @@ pkgs.testers.runNixOSTest {
             machine.succeed(f"mkfs.{fs} {device} && mount {device} /mnt")
             machine.succeed("install -d -o editor -m 700 /mnt/work")
             machine.succeed("touch /mnt/dubplate-test-disk")
+            machine.succeed(f"install -m 644 {project}/target/samples/01.flac /mnt/work/foreign.flac")
+            machine.succeed("cd /mnt/work && for track in flags acl group; do install -o editor -m 640 foreign.flac $track.flac; done")
+            machine.succeed("cd /mnt/work && chgrp album group.flac && chattr +d flags.flac && setfacl -m u:nobody:r-- acl.flac")
+            machine.succeed("cd /mnt/work && install -d -o editor -m 700 inherited && setfacl -m d:u:nobody:r-- inherited")
             machine.succeed("mkdir /mnt/work/bind /mnt/work/readonly")
             machine.succeed("mount --bind /mnt/work /mnt/work/bind")
             machine.succeed("mount --bind /mnt/work /mnt/work/readonly && mount -o remount,bind,ro /mnt/work/readonly")
@@ -70,6 +78,7 @@ pkgs.testers.runNixOSTest {
                 "DUBPLATE_FFMPEG=${tools}/bin "
                 "DUBPLATE_PLOT_FONT=${pkgs.dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf; "
                 "set -e; for bin in ${tests}/*; do echo $bin; $bin --test-threads=2; done; "
+                "${tests}/linux_updates --ignored --test-threads=1; "
                 "${tests}/linux_outputs --ignored --test-threads=1"
             )
             print(machine.succeed("su -s /bin/sh editor -c " + shlex.quote(cmd), timeout=timedelta(minutes=10)))

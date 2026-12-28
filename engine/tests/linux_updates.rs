@@ -175,3 +175,40 @@ fn locked_original_and_edited_files_block_save_and_restore() -> Result<()> {
     assert_eq!(fs::read(&path)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires filesystem flags, ACLs and ownership fixtures from the VM"]
+fn real_access_controls_and_supplementary_group() -> Result<()> {
+    let path = std::env::var_os("DUBPLATE_VM_ROOT").expect("Run in the filesystem VM");
+    let root = Path::new(&path);
+    for name in ["foreign.flac", "flags.flac", "acl.flac"] {
+        let path = root.join(name);
+        let item = change(&path)?;
+        assert!(
+            Plan::build(vec![item.clone()], Mode::Update, &Cancel::default()).is_err(),
+            "{name}"
+        );
+        item.track.stamp.check(&path)?;
+    }
+    let file = root.join("group.flac");
+    let mut item = change(&file)?;
+    item.patch.rename(&file, "inherited/file.flac".into())?;
+    assert!(Plan::build(vec![item], Mode::Update, &Cancel::default()).is_err());
+    assert_eq!(fs::read_dir(root.join("inherited"))?.count(), 0);
+
+    let group = fs::metadata(&file)?.gid();
+    assert_ne!(group, rustix::process::getegid().as_raw());
+    let original = fs::read(&file)?;
+    let report = save::run(
+        plan(&file)?,
+        &root.join("operations"),
+        &Cancel::default(),
+        |_| {},
+    )?;
+    assert_eq!(report.error, None);
+    assert_eq!(fs::metadata(&file)?.gid(), group);
+    Journal::open(&report.journal)?.restore(0)?;
+    assert_eq!(fs::read(&file)?, original);
+    assert_eq!(fs::metadata(&file)?.gid(), group);
+    Ok(())
+}
