@@ -15,11 +15,40 @@ use crate::{
     tools::{self, Cancel},
 };
 use anyhow::{Context, Result, bail, ensure};
+use lofty::tag::{ItemKey, TagType};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 use tempfile::NamedTempFile;
+
+/// The field that the general reader shows for a standard frame or atom.
+fn reader_key(ty: TagType, id: &str) -> Option<String> {
+    ItemKey::from_key(ty, id).map(media::key)
+}
+const FREEFORM: &str = "----:com.apple.iTunes:";
+/// ID3 and MPEG-4 spell some custom names differently from Vorbis comments,
+/// such as "MusicBrainz Album Id". Show each under one name and write it back
+/// in the form that other programs look for.
+fn custom_key(ty: TagType, name: &str) -> String {
+    let id = if ty == TagType::Mp4Ilst {
+        format!("{FREEFORM}{name}")
+    } else {
+        name.to_owned()
+    };
+    ItemKey::from_key(ty, &id)
+        .filter(|k| {
+            name.contains(' ') && k.map_key(ty).is_some_and(|s| s.eq_ignore_ascii_case(&id))
+        })
+        .map_or_else(|| name.to_ascii_uppercase(), media::key)
+}
+fn custom_name(ty: TagType, key: &str) -> &str {
+    ItemKey::from_key(TagType::VorbisComments, key)
+        .and_then(|k| k.map_key(ty))
+        .map(|name| name.strip_prefix(FREEFORM).unwrap_or(name))
+        .filter(|name| name.contains(' '))
+        .unwrap_or(key)
+}
 
 pub(crate) fn native_fields(path: &Path) -> Result<Tags> {
     match media::demuxer(path) {

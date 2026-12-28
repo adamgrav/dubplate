@@ -212,10 +212,11 @@ impl Track {
     }
 }
 
-fn key(k: ItemKey) -> String {
+pub(crate) fn key(k: ItemKey) -> String {
     match k {
         ItemKey::Year => return "DATE".into(),
         ItemKey::IntegerBpm => return "BPM".into(),
+        ItemKey::ComposerSortOrder => return "COMPOSERSORT".into(),
         _ => {}
     }
     k.map_key(TagType::VorbisComments)

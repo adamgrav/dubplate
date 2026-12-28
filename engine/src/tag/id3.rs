@@ -7,6 +7,8 @@ use crate::{
     tools::Cancel,
 };
 use anyhow::{Context, Result, bail, ensure};
+use lofty::tag::TagType;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -38,6 +40,31 @@ const FIELDS: &[(&str, &str)] = &[
     ("TDRL", "RELEASEDATE"),
     ("TMOO", "MOOD"),
 ];
+/// The general reader names and decodes these. Edits have to replace the frame,
+/// because a custom field beside it would leave the old value for other programs.
+const OTHERS: &[&str] = &[
+    "TSST", "TIT1", "GRP1", "TOAL", "TOPE", "TOLY", "TSOC", "TEXT", "TRSN", "TRSO", "MVNM", "TOWN",
+    "TDTG", "TLEN", "TOFN", "TDEN", "WOAF", "WOAS", "WCOM", "WCOP", "WOAR", "WORS", "WPAY", "WPUB",
+    "TKEY", "TDES", "TCAT", "WFED", "TGID", "TKWD", "TLAN", "USLT", "UFID",
+];
+/// Credits stored together as pairs of role and name in TIPL, or IPLS in ID3v2.3.
+const ROLES: &[(&str, &str)] = &[
+    ("producer", "PRODUCER"),
+    ("arranger", "ARRANGER"),
+    ("engineer", "ENGINEER"),
+    ("DJ-mix", "DJMIXER"),
+    ("mix", "MIXER"),
+];
+const RECORDING_ID: &[u8] = b"http://musicbrainz.org\0";
+
+fn standard(key: &str) -> Option<&'static str> {
+    let other = |id: &&&str| super::reader_key(TagType::Id3v2, id).as_deref() == Some(key);
+    FIELDS
+        .iter()
+        .find(|f| f.1 == key)
+        .map(|f| f.0)
+        .or_else(|| OTHERS.iter().find(other).copied())
+}
 fn number(bytes: &[u8]) -> Result<usize> {
     ensure!(
         bytes.len() == 4 && bytes.iter().all(|b| *b < 128),
@@ -170,7 +197,7 @@ fn text(id: &str, data: &[u8]) -> Result<Option<(String, Vec<String>)>> {
             }
             ("COMMENT".into(), v)
         } else {
-            (desc.to_ascii_uppercase(), v)
+            (super::custom_key(TagType::Id3v2, desc), v)
         }
     } else {
         let key = match id {
@@ -260,7 +287,16 @@ fn frame(out: &mut Vec<u8>, version: u8, id: &str, bytes: &[u8]) -> Result<()> {
     out.extend(bytes);
     Ok(())
 }
-fn text_frame(out: &mut Vec<u8>, version: u8, key: &str, v: &[String]) -> Result<()> {
+/// The language and description of a replaced lyrics frame.
+type Lyrics = ([u8; 3], String);
+
+fn text_frame(
+    out: &mut Vec<u8>,
+    version: u8,
+    key: &str,
+    v: &[String],
+    lyrics: Option<&Lyrics>,
+) -> Result<()> {
     if v.is_empty() {
         return Ok(());
     }
@@ -282,19 +318,27 @@ fn text_frame(out: &mut Vec<u8>, version: u8, key: &str, v: &[String]) -> Result
             ensure!(v[0].len() == 4, "Use a four-digit year for ID3v2.3");
             if key == "DATE" { "TYER" } else { "TORY" }
         }
-        _ => FIELDS
-            .iter()
-            .find(|f| f.1 == key)
-            .map(|p| p.0)
-            .unwrap_or("TXXX"),
+        _ => standard(key).unwrap_or("TXXX"),
     };
+    if id.starts_with('W') || id == "UFID" {
+        ensure!(v.len() == 1, "{key} takes one value in an MP3");
+        ensure!(
+            v[0].is_ascii() && (id != "UFID" || v[0].len() <= 64),
+            "{key} needs plain characters in an MP3"
+        );
+        let owner = if id == "UFID" { RECORDING_ID } else { b"" };
+        return frame(out, version, id, &[owner, v[0].as_bytes()].concat());
+    }
     let mut data = vec![if version == 3 { 1 } else { 3 }];
-    if matches!(id, "COMM" | "TXXX") {
-        if id == "COMM" {
-            data.extend(b"eng");
-            utf(&mut data, "", version);
+    if matches!(id, "COMM" | "USLT" | "TXXX") {
+        if id == "TXXX" {
+            utf(&mut data, super::custom_name(TagType::Id3v2, key), version);
         } else {
-            utf(&mut data, key, version);
+            let (language, description) = lyrics
+                .filter(|_| id == "USLT")
+                .map_or((b"eng", ""), |(l, d)| (l, d.as_str()));
+            data.extend(language);
+            utf(&mut data, description, version);
         }
         data.push(0);
         if version == 3 {
@@ -302,6 +346,45 @@ fn text_frame(out: &mut Vec<u8>, version: u8, key: &str, v: &[String]) -> Result
         }
     }
     utf(&mut data, &v.join("\0"), version);
+    frame(out, version, id, &data)
+}
+
+/// Replace the changed roles in a list of people. Other roles keep their place.
+fn people(
+    out: &mut Vec<u8>,
+    version: u8,
+    id: &str,
+    data: &[u8],
+    new: &Tags,
+    placed: &mut BTreeSet<String>,
+) -> Result<()> {
+    let text = decode(data[0], &data[1..])?;
+    let entries: Vec<_> = text.trim_end_matches('\0').split('\0').collect();
+    let mut pairs = Vec::new();
+    for pair in entries.chunks(2) {
+        let role = ROLES.iter().find(|r| r.0 == pair[0]);
+        if !role.is_some_and(|r| new.contains_key(r.1)) {
+            pairs.push((pair[0], pair.get(1).copied().unwrap_or_default()));
+        }
+    }
+    for (role, key) in ROLES {
+        if let Some(names) = new.get(*key)
+            && placed.insert((*key).into())
+        {
+            pairs.extend(names.iter().map(|name| (*role, name.as_str())));
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let mut data = vec![if version == 3 { 1 } else { 3 }];
+    for value in pairs.iter().flat_map(|(role, name)| [role, name]) {
+        utf(&mut data, value, version);
+        data.push(0);
+        if version == 3 {
+            data.push(0);
+        }
+    }
     frame(out, version, id, &data)
 }
 
@@ -342,6 +425,9 @@ pub(super) fn write_header(
     }
     let mut out = Vec::new();
     let mut removed_comments = 0;
+    let mut lyrics: Option<Lyrics> = None;
+    // Fields that went back into a frame shared with others.
+    let mut placed = BTreeSet::new();
     if let Some(h) = &header {
         h.visit(input, true, |id, raw, data| {
             cancel.check()?;
@@ -365,6 +451,35 @@ pub(super) fn write_header(
                     .contains_key(data.get(pos).context("Missing APIC type")?)
             } else if matches!(id, "TDAT" | "TIME") && new.contains_key("DATE") {
                 true
+            } else if matches!(id, "TIPL" | "IPLS")
+                && ROLES.iter().any(|(_, key)| new.contains_key(*key))
+            {
+                ensure!(raw[9] == 0, "Compressed or flagged {id} is read-only");
+                people(&mut out, version, id, data, &new, &mut placed)?;
+                true
+            } else if id == "MVIN"
+                && ["MOVEMENT", "MOVEMENTTOTAL"]
+                    .iter()
+                    .any(|k| new.contains_key(*k))
+            {
+                let number = value(&effective, "MOVEMENT");
+                let total = value(&effective, "MOVEMENTTOTAL");
+                ensure!(
+                    total.is_empty() || !number.is_empty(),
+                    "Set MOVEMENT as well as MOVEMENTTOTAL for ID3"
+                );
+                if !number.is_empty() && placed.insert("MOVEMENT".into()) {
+                    let pair = if total.is_empty() {
+                        number.to_owned()
+                    } else {
+                        format!("{number}/{total}")
+                    };
+                    let mut data = vec![if version == 3 { 1 } else { 3 }];
+                    utf(&mut data, &pair, version);
+                    frame(&mut out, version, id, &data)?;
+                }
+                placed.extend(["MOVEMENT".into(), "MOVEMENTTOTAL".into()]);
+                true
             } else if let Some((key, _)) = text(id, data)? {
                 let target = new.contains_key(&key);
                 if target && id == "COMM" {
@@ -376,6 +491,22 @@ pub(super) fn write_header(
                 }
 
                 target
+            } else if id != "COMM"
+                && (id != "UFID" || data.starts_with(RECORDING_ID))
+                && let Some(key) = super::reader_key(TagType::Id3v2, id)
+                && new.contains_key(&key)
+            {
+                ensure!(OTHERS.contains(&id), "{key} is read-only in this MP3");
+                if id == "USLT" {
+                    ensure!(raw[9] == 0, "Compressed or flagged lyrics are read-only");
+                    ensure!(lyrics.is_none(), "Several language-specific lyrics exist");
+                    let text = decode(data[0], data.get(4..).context("Truncated lyrics")?)?;
+                    let (description, _) = text
+                        .split_once('\0')
+                        .context("Missing lyrics description")?;
+                    lyrics = Some((data[1..4].try_into()?, description.to_owned()));
+                }
+                true
             } else {
                 false
             };
@@ -388,8 +519,8 @@ pub(super) fn write_header(
             Ok(())
         })?;
     }
-    for (k, v) in &new {
-        text_frame(&mut out, version, k, v)?;
+    for (k, v) in new.iter().filter(|(k, _)| !placed.contains(*k)) {
+        text_frame(&mut out, version, k, v, lyrics.as_ref())?;
     }
     for pic in patch.art.values().flatten() {
         let mut bytes = vec![if version == 3 { 1 } else { 3 }];

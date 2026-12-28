@@ -7,6 +7,7 @@ use crate::{
     tools::Cancel,
 };
 use anyhow::{Context, Result, bail, ensure};
+use lofty::tag::TagType;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -34,6 +35,15 @@ const FIELDS: &[(&Code, &str)] = &[
     (b"cpil", "COMPILATION"),
     (b"tmpo", "BPM"),
 ];
+/// Text atoms that the general reader names and decodes. Edits replace the atom.
+const OTHERS: &[&Code] = &[
+    b"\xa9grp", b"\xa9wrk", b"\xa9mvn", b"\xa9dir", b"\xa9enc", b"tvsh", b"sosn", b"catg", b"purl",
+    b"egid", b"keyw", b"ldes", b"desc", b"xid ",
+];
+fn reader_key(code: &Code) -> Option<String> {
+    let id: String = code.iter().copied().map(char::from).collect();
+    super::reader_key(TagType::Mp4Ilst, &id)
+}
 const MAX: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -155,7 +165,10 @@ fn field(a: Atom<'_>) -> Result<Option<String>> {
         if get(b"mean") == Some(b"com.apple.iTunes")
             && let Some(n) = get(b"name")
         {
-            return Ok(Some(std::str::from_utf8(n)?.to_ascii_uppercase()));
+            return Ok(Some(super::custom_key(
+                TagType::Mp4Ilst,
+                std::str::from_utf8(n)?,
+            )));
         }
     }
     if &a.kind == b"gnre" {
@@ -216,14 +229,17 @@ fn render_field(key: &str, values: &[String]) -> Result<Vec<u8>> {
         return Ok(vec![]);
     }
     let mut body = Vec::new();
+    let other = |code: &&&Code| reader_key(code).as_deref() == Some(key);
     let code = if let Some((code, _)) = FIELDS.iter().find(|f| f.1 == key) {
+        *code
+    } else if let Some(code) = OTHERS.iter().find(other) {
         *code
     } else {
         let mut scope = vec![0; 4];
         scope.extend(b"com.apple.iTunes");
         body.extend(atom(b"mean", &scope)?);
         let mut name = vec![0; 4];
-        name.extend(key.as_bytes());
+        name.extend(super::custom_name(TagType::Mp4Ilst, key).as_bytes());
         body.extend(atom(b"name", &name)?);
         b"----"
     };
@@ -280,7 +296,15 @@ fn rewrite_list(old: &[u8], t: &Track, patch: &Patch) -> Result<Vec<u8>> {
         if &a.kind == b"covr" && patch.art.contains_key(&3) {
             continue;
         }
-        if field(a)?.is_some_and(|k| change.contains_key(&k)) {
+        if let Some(key) = field(a)? {
+            if change.contains_key(&key) {
+                continue;
+            }
+        } else if let Some(key) = reader_key(&a.kind).filter(|k| change.contains_key(k)) {
+            ensure!(
+                OTHERS.contains(&&a.kind),
+                "{key} is read-only in this MPEG-4 file"
+            );
             continue;
         }
         list.extend(a.raw);
