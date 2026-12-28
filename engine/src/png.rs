@@ -142,16 +142,12 @@ pub fn save(path: &Path, plots: &[Panel], cancel: &Cancel) -> Result<()> {
         cancel.check()?;
         canvas.draw(p, i as u32 * 950)?;
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Missing output folder")?)?;
-    let mut w = std::io::BufWriter::new(&mut tmp);
-    canvas.image.write_to(&mut w, image::ImageFormat::Png)?;
-    w.flush()?;
-    drop(w);
-    tmp.as_file().sync_all()?;
-    cancel.check()?;
-    tmp.persist_noclobber(path)
-        .context("Choose an unused image name")?;
-    Ok(())
+    crate::save::storage::write_image(path, |tmp| {
+        let mut w = std::io::BufWriter::new(tmp);
+        canvas.image.write_to(&mut w, image::ImageFormat::Png)?;
+        w.flush()?;
+        cancel.check()
+    })
 }
 
 #[cfg(test)]

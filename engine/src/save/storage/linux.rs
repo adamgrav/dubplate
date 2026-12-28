@@ -4,9 +4,12 @@ use super::{canonicalize, parent};
 use crate::edit::collision_key;
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{self, AtFlags, CWD, StatVfsMountFlags, StatxFlags};
+use std::collections::HashMap;
 use std::fs as stdfs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tempfile::NamedTempFile;
 
 fn mount(path: &Path) -> Result<u64> {
     let flag = StatxFlags::MNT_ID;
@@ -20,6 +23,10 @@ fn mount(path: &Path) -> Result<u64> {
 
 pub fn local(path: &Path, direct: bool) -> Result<()> {
     ensure!(!direct, "Direct saves are unavailable on Linux");
+    ensure!(
+        !stdfs::symlink_metadata(path)?.is_symlink(),
+        "Output is a symbolic link"
+    );
     let id = mount(path)?.to_string();
     // ext2, ext3 and ext4 share a statfs magic number. Ask the mount
     // namespace for the actual driver, failing closed without procfs.
@@ -73,32 +80,65 @@ pub(crate) fn journal_dir(path: &Path) -> Result<()> {
 
 /// Bind review to the deepest existing parent. During staging bind the
 /// actual output directory too, including any newly created components.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Directory {
     path: PathBuf,
     mount: u64,
     device: u64,
-    inode: u64,
+    // Keep the inode allocated. A removed folder can otherwise lend its
+    // inode number to its replacement before we next check the path.
+    handle: Arc<stdfs::File>,
 }
 
 impl Directory {
+    pub(crate) fn review(cache: &mut HashMap<PathBuf, Self>, path: &Path) -> Result<Self> {
+        if let Some(reviewed) = cache.get(path) {
+            return Ok(reviewed.clone());
+        }
+        let reviewed = Self::read(path)?;
+        cache.insert(path.into(), reviewed.clone());
+        Ok(reviewed)
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Self> {
-        let meta = stdfs::symlink_metadata(path)?;
+        let handle = stdfs::File::open(path)?;
+        let meta = handle.metadata()?;
         ensure!(meta.is_dir(), "Expected an output directory");
         Ok(Self {
             path: path.into(),
             mount: mount(path)?,
             device: meta.dev(),
-            inode: meta.ino(),
+            handle: Arc::new(handle),
         })
     }
 
     pub(crate) fn check(&self) -> Result<()> {
+        let meta = stdfs::symlink_metadata(&self.path)?;
         ensure!(
-            canonicalize(&self.path)? == self.path && Self::read(&self.path)? == *self,
+            canonicalize(&self.path)? == self.path
+                && meta.is_dir()
+                && mount(&self.path)? == self.mount
+                && meta.dev() == self.device
+                && meta.ino() == self.handle.metadata()?.ino(),
             "Output directory changed since review"
         );
-        local(&self.path, false)
+        local(&self.path, false)?;
+        super::writable(&self.path)
+    }
+
+    /// Do not let automatic tempfile cleanup unlink a different file if
+    /// the caller moved the parent or replaced the temporary name.
+    pub(crate) fn check_stage(&self, tmp: &mut NamedTempFile) -> Result<()> {
+        tmp.disable_cleanup(true);
+        let open = tmp.as_file().metadata()?;
+        let named = stdfs::symlink_metadata(tmp.path())?;
+        ensure!(
+            named.is_file() && named.dev() == open.dev() && named.ino() == open.ino(),
+            "Staging file was replaced"
+        );
+        tmp.disable_cleanup(false);
+        ensure!(named.nlink() == 1, "Staging file was linked");
+        self.check()
     }
 
     pub(super) fn check_child(&self, path: &Path) -> Result<()> {
@@ -108,6 +148,26 @@ impl Directory {
         );
         Ok(())
     }
+}
+
+/// Detect differently spelled parents in a batch before the first track
+/// creates a directory that would prevent a later track from being saved.
+pub(crate) fn check_folders<'a>(targets: impl Iterator<Item = &'a Path>) -> Result<()> {
+    let mut folders = HashMap::new();
+    for path in targets {
+        for dir in path.ancestors().skip(1) {
+            if let Some(other) = folders.insert(collision_key(dir), dir) {
+                ensure!(
+                    other == dir,
+                    "Ambiguous output folders: {} and {}",
+                    other.display(),
+                    dir.display()
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The exact name is checked separately, atomically at publication. Also

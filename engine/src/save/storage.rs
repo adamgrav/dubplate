@@ -10,7 +10,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::local;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Directory, check_spelling, journal_dir};
+pub(crate) use linux::{Directory, check_folders, check_spelling, journal_dir};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -35,6 +35,33 @@ pub fn missing(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
         Err(e) => Err(e.into()),
     }
+}
+/// Artwork and analysis exports share a single no-clobber publication path.
+pub(crate) fn write_image(
+    path: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> Result<()>,
+) -> Result<()> {
+    let dir = parent(path)?;
+    #[cfg(target_os = "linux")]
+    let reviewed = {
+        let reviewed = Directory::read(dir)?;
+        reviewed.check()?;
+        check_spelling(path)?;
+        reviewed
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    write(&mut tmp)?;
+    tmp.as_file().sync_all()?;
+    #[cfg(target_os = "linux")]
+    {
+        reviewed.check_stage(&mut tmp)?;
+        check_spelling(path)?;
+    }
+    tmp.persist_noclobber(path)
+        .context("Choose an unused image name")?;
+    #[cfg(target_os = "linux")]
+    sync_dir(dir)?;
+    Ok(())
 }
 /// Reject symlinks in derived subdirectories. The user-chosen root may
 /// itself be an alias (including macOS /var), resolved before planning.

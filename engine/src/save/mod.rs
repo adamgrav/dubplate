@@ -66,6 +66,8 @@ fn perform(
     staging.prepared = Some(Stamp::read(tmp.path())?);
     j.persist(index)?;
     report(&j.records[index]);
+    #[cfg(target_os = "linux")]
+    staging_dir.check_stage(&mut tmp)?;
     stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
         storage::preserve(t, &tmp)?;
@@ -78,6 +80,8 @@ fn perform(
     j.records[index].phase = Phase::Prepared;
     j.persist(index)?;
     report(&j.records[index]);
+    #[cfg(target_os = "linux")]
+    staging_dir.check_stage(&mut tmp)?;
     cancel.check()?;
     t.stamp.check(&t.path)?;
     t.stamp.check(&step.source)?;
@@ -85,8 +89,6 @@ fn perform(
         storage::canonicalize(&folder)? == folder,
         "Target folder changed"
     );
-    #[cfg(target_os = "linux")]
-    staging_dir.check()?;
     prepared.check(tmp.path())?;
     if step.source != step.destination || !update {
         #[cfg(target_os = "linux")]
@@ -197,7 +199,7 @@ fn run_with_stage(
     Ok(result)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod tests {
     use super::*;
     use std::fs;
@@ -217,7 +219,14 @@ mod tests {
             patch.put(&track.tags, "TITLE", vec!["Retitle".into()])?;
             items.push(Item { track, patch });
         }
-        let plan = Plan::build(items.clone(), Mode::Update, &cancel)?;
+        let out = root.join("copies");
+        fs::create_dir(&out)?;
+        let mode = if cfg!(target_os = "linux") {
+            Mode::Copies(out.clone())
+        } else {
+            Mode::Update
+        };
+        let plan = Plan::build(items.clone(), mode, &cancel)?;
         let result = run_with_stage(
             plan,
             &root.join("operations"),
@@ -234,6 +243,7 @@ mod tests {
         assert_eq!(j.records[0].phase, Phase::Failed);
         assert!(storage::missing(j.records[0].temporary.as_ref().unwrap())?);
         assert_eq!(j.records[1].phase, Phase::Pending);
+        assert_eq!(fs::read_dir(out)?.count(), 0);
         for i in items {
             i.track.stamp.check(&i.track.path)?;
         }

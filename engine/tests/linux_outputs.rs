@@ -140,3 +140,124 @@ fn mount_boundaries_in_the_disposable_vm() -> Result<()> {
     assert!(!root.join("new").exists());
     Ok(())
 }
+
+#[test]
+fn replacing_a_stage_never_truncates_or_unlinks_the_replacement() -> Result<()> {
+    for point in ["encode", "transfer", "verify"] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let item = source(root)?;
+        let cancel = Cancel::default();
+        let plan = convert::Plan::build(vec![item.clone()], root, Settings::default(), &cancel)?;
+        let mut replaced = None;
+        let result = convert::convert(&plan, &plan.tasks[0], &cancel, |progress| {
+            let at = match progress {
+                Progress::Encoding(_) => "encode",
+                Progress::Transferring => "transfer",
+                Progress::Checking => "verify",
+            };
+            if at == point && replaced.is_none() {
+                let name = fs::read_dir(root)
+                    .unwrap()
+                    .flatten()
+                    .find(|e| e.file_name().to_string_lossy().starts_with(".dubplate-"))
+                    .unwrap()
+                    .path();
+                fs::remove_file(&name).unwrap();
+                fs::write(&name, b"unrelated file").unwrap();
+                replaced = Some(name);
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(replaced.unwrap())?, b"unrelated file");
+        assert!(!plan.tasks[0].target.exists());
+        item.track.stamp.check(&item.track.path)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn aliases_in_the_batch_and_image_outputs_are_checked() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut first = source(root)?;
+    let mut second = first.clone();
+    let cancel = Cancel::default();
+    let duplicate = root.join("b.flac");
+    fs::copy(&first.track.path, &duplicate)?;
+    second.track = media::read(&duplicate, &cancel)?;
+    first
+        .patch
+        .rename(&first.track.path, "Disc/a.flac".into())?;
+    second
+        .patch
+        .rename(&second.track.path, "disc/b.flac".into())?;
+    let items = vec![first, second];
+    assert!(save::Plan::build(items.clone(), Mode::Copies(root.into()), &cancel).is_err());
+    let mut items = items;
+    for (item, artist) in items.iter_mut().zip(["Café", "CAFE\u{301}"]) {
+        item.patch
+            .put(&item.track.tags, "ARTIST", vec![artist.into()])?;
+    }
+    let settings = Settings {
+        template: "{artist}/{filename}".into(),
+        ..Settings::default()
+    };
+    assert!(convert::preview(items, &settings, &cancel).is_err());
+    assert!(!root.join("Disc").exists());
+
+    let picture = dubplate_engine::art::embedded(&duplicate)?.remove(0);
+    picture.export(&root.join("Cover.jpg"))?;
+    assert!(picture.export(&root.join("cover.JPG")).is_err());
+    assert!(!root.join("cover.JPG").exists());
+    Ok(())
+}
+
+#[test]
+fn interrupted_copies_keep_only_a_recognizable_private_stage() -> Result<()> {
+    use std::{env, process};
+    if let Some(dir) = env::var_os("DUBPLATE_COPY_TEST") {
+        let root = Path::new(&dir);
+        let point = env::var("DUBPLATE_COPY_PHASE")?;
+        let cancel = Cancel::default();
+        let plan = save::Plan::build(vec![source(root)?], Mode::Copies(root.join("out")), &cancel)?;
+        save::run(plan, &root.join("journal"), &cancel, |record| {
+            if format!("{:?}", record.phase) == point {
+                process::exit(57);
+            }
+        })?;
+        panic!("Did not reach {point}");
+    }
+    for phase in [Phase::Staging, Phase::Prepared, Phase::Completed] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let out = root.join("out");
+        fs::create_dir(&out)?;
+        let status = process::Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "interrupted_copies_keep_only_a_recognizable_private_stage",
+            ])
+            .env("DUBPLATE_COPY_TEST", root)
+            .env("DUBPLATE_COPY_PHASE", format!("{phase:?}"))
+            .status()?;
+        assert_eq!(status.code(), Some(57));
+        let path = save::journals(&root.join("journal"))?.remove(0);
+        let mut j = save::Journal::open(&path)?;
+        let r = &j.records[0];
+        assert_eq!(r.phase, phase);
+        r.original.check(&r.source)?;
+        assert_eq!(r.destination.exists(), phase == Phase::Completed);
+        if phase != Phase::Completed {
+            j.cleanup(0)?;
+            assert_eq!(fs::read_dir(out)?.count(), 0);
+        } else {
+            assert_eq!(
+                media::read(&r.destination, &Cancel::default())?.get("TITLE"),
+                "Edited"
+            );
+            assert_eq!(fs::read_dir(out)?.count(), 1);
+        }
+    }
+    Ok(())
+}

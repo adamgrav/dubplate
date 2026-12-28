@@ -633,6 +633,8 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             reviewed: None,
         });
     }
+    #[cfg(target_os = "linux")]
+    storage::check_folders(tasks.iter().map(|t| t.target.as_path()))?;
     for task in &tasks {
         for ancestor in task.target.ancestors().skip(1) {
             ensure!(
@@ -656,6 +658,8 @@ impl Plan {
         storage::writable(&root)?;
         storage::local(&root, false)?;
         let mut tasks = preview(items, &settings, cancel)?;
+        #[cfg(target_os = "linux")]
+        let mut directories = std::collections::HashMap::new();
         let mut required = 8_000_000u64;
         for task in &mut tasks {
             cancel.check()?;
@@ -674,7 +678,7 @@ impl Plan {
             storage::local(&existing, false)?;
             #[cfg(target_os = "linux")]
             {
-                task.reviewed = Some(storage::Directory::read(&existing)?);
+                task.reviewed = Some(storage::Directory::review(&mut directories, &existing)?);
             }
             ensure!(
                 storage::missing(&task.target)?,
@@ -799,7 +803,7 @@ pub enum Progress {
 fn encode(
     task: &Task,
     settings: &Settings,
-    path: &Path,
+    tmp: &NamedTempFile,
     cancel: &Cancel,
     report: &mut impl FnMut(Progress),
 ) -> Result<()> {
@@ -815,7 +819,21 @@ fn encode(
     ]);
     tools::input(&mut cmd, &t.path)?;
     encoding(&mut cmd, task, settings)?;
-    cmd.arg(path);
+    #[cfg(not(target_os = "linux"))]
+    cmd.arg(tmp.path());
+    #[cfg(target_os = "linux")]
+    {
+        // Give the child a seekable descriptor for the already-open inode.
+        // Reopening a name with -y after a progress callback could truncate
+        // someone else's replacement. FFmpeg has -nostdin, so fd 0 is free.
+        let muxer = match settings.format {
+            Format::Aac | Format::Alac => "ipod",
+            Format::Adts => "adts",
+            other => other.extension(),
+        };
+        cmd.stdin(tmp.as_file().try_clone()?)
+            .args(["-f", muxer, "/proc/self/fd/0"]);
+    }
     report(Progress::Encoding(0.));
     tools::stream(&mut cmd, cancel, Duration::from_secs(12 * 3600), |input| {
         let mut last = Instant::now();
@@ -1077,16 +1095,32 @@ pub fn convert_verified(
     let tmp = tag::temporary(&dir, plan.settings.format.extension())?;
     let identity = media::Stamp::read(tmp.path())?;
     check_headroom(t, plan.settings.format, cancel)?;
-    encode(task, &plan.settings, tmp.path(), cancel, &mut report).context("Encoding failed")?;
+    let encoded = encode(task, &plan.settings, &tmp, cancel, &mut report);
+    #[cfg(target_os = "linux")]
+    let mut tmp = tmp;
+    #[cfg(target_os = "linux")]
+    staging_dir.check_stage(&mut tmp)?;
+    encoded.context("Encoding failed")?;
     let after = media::Stamp::read(tmp.path())?;
     ensure!(
         identity.inode == after.inode && identity.device == after.device,
         "Temporary output changed"
     );
     report(Progress::Transferring);
+    #[cfg(target_os = "linux")]
+    {
+        staging_dir.check_stage(&mut tmp)?;
+        after.check(tmp.path())?;
+    }
     let tmp =
         transfer(tmp, task, &plan.settings, &dir, cancel).context("Metadata transfer failed")?;
+    #[cfg(target_os = "linux")]
+    let mut tmp = tmp;
+    let before = media::Stamp::read(tmp.path())?;
     report(Progress::Checking);
+    #[cfg(target_os = "linux")]
+    staging_dir.check_stage(&mut tmp)?;
+    before.check(tmp.path())?;
     verify(tmp.path(), task, &plan.settings, cancel).context("Output verification failed")?;
     tmp.as_file().sync_all()?;
     t.stamp.check(&t.path)?;
@@ -1096,9 +1130,11 @@ pub fn convert_verified(
         "Destination folder changed"
     );
     #[cfg(target_os = "linux")]
-    staging_dir.check()?;
-    let before = media::Stamp::read(tmp.path())?;
+    staging_dir.check_stage(&mut tmp)?;
+    before.check(tmp.path())?;
     storage::publish(tmp.path(), &task.target)?;
+    #[cfg(target_os = "linux")]
+    tmp.disable_cleanup(true);
     storage::sync_dir(&dir)?;
     let installed = media::Stamp::read(&task.target)?;
     ensure!(

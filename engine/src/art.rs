@@ -86,14 +86,10 @@ impl Picture {
     }
     pub fn export(&self, path: &Path) -> Result<()> {
         use std::io::Write;
-        let mut tmp = tempfile::NamedTempFile::new_in(
-            path.parent().context("Missing artwork output directory")?,
-        )?;
-        tmp.write_all(&self.data)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist_noclobber(path)
-            .context("Choose an unused image name")?;
-        Ok(())
+        crate::save::storage::write_image(path, |tmp| {
+            tmp.write_all(&self.data)?;
+            Ok(())
+        })
     }
     /// Decode upright. Encoding again drops the note that asks for rotation.
     fn decode(&self) -> Result<DynamicImage> {

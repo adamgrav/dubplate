@@ -57,6 +57,8 @@ impl Plan {
         let mut targets = HashSet::new();
         let mut volumes = HashMap::<u64, (PathBuf, u64)>::new();
         let mut steps = Vec::new();
+        #[cfg(target_os = "linux")]
+        let mut directories = HashMap::new();
         let mut bytes = 0u64;
         for item in items {
             cancel.check()?;
@@ -118,7 +120,7 @@ impl Plan {
                 .saturating_add(fields)
                 .saturating_add(65536);
             #[cfg(target_os = "linux")]
-            let reviewed = storage::Directory::read(&existing)?;
+            let reviewed = storage::Directory::review(&mut directories, &existing)?;
             let budget = volumes.entry(device).or_insert((existing, 4 * 1024 * 1024));
             budget.1 = budget.1.saturating_add(required);
             bytes = bytes.saturating_add(required);
@@ -133,6 +135,8 @@ impl Plan {
                 required,
             });
         }
+        #[cfg(target_os = "linux")]
+        storage::check_folders(steps.iter().map(|s| s.destination.as_path()))?;
         for step in &steps {
             cancel.check()?;
             let dest = &step.destination;
