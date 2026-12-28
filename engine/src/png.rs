@@ -23,15 +23,20 @@ struct Canvas {
 }
 impl Canvas {
     fn new(height: u32) -> Result<Self> {
-        let font = [
+        let defaults = [
             "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             r"C:\Windows\Fonts\arial.ttf",
-        ]
-        .iter()
-        .find_map(|p| FontArc::try_from_vec(std::fs::read(p).ok()?).ok())
-        .context("Could not load a system font for the plot")?;
+        ];
+        let configured = std::env::var_os("DUBPLATE_PLOT_FONT");
+        let font = configured
+            .as_deref()
+            .map(Path::new)
+            .into_iter()
+            .chain(defaults.map(Path::new))
+            .find_map(|p| FontArc::try_from_vec(std::fs::read(p).ok()?).ok())
+            .context("Could not load a system font for the plot")?;
         Ok(Self {
             image: RgbaImage::from_pixel(1760, height, Rgba([25, 25, 34, 255])),
             font,

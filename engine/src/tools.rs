@@ -229,7 +229,7 @@ mod tests {
                     Instant::now()
                 });
                 let error = stream(
-                    Command::new("/bin/sleep").arg("5"),
+                    Command::new("sleep").arg("5"),
                     &cancel,
                     Duration::from_secs(3),
                     |mut input| Ok(input.read(&mut [0])?),
