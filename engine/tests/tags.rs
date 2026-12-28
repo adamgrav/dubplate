@@ -210,3 +210,33 @@ fn m4a_grouping_and_identifiers_are_replaced() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn numeric_mp3_genres_are_named() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    for (version, stored, names) in [
+        (3, "(17)", &["Rock"][..]),
+        (3, "17", &["Rock"]),
+        (3, "(17)Rock", &["Rock"]),
+        (3, "(4)Eurodisco", &["Disco", "Eurodisco"]),
+        (3, "(17)(RX)", &["Rock", "Remix"]),
+        (3, "(17)((Live)", &["Rock", "(Live)"]),
+        (4, "17\08\0Own", &["Rock", "Jazz", "Own"]),
+        (4, "(Live) Rock", &["(Live) Rock"]),
+        (4, "(255)", &["(255)"]),
+        (4, "1987", &["1987"]),
+    ] {
+        let path = mp3(dir.path(), version, &[("TCON", text(stored))])?;
+        let t = media::read(&path, &cancel)?;
+        assert_eq!(t.tags["GENRE"], names, "{stored}");
+        // Other edits leave the stored form alone.
+        let copy = edit(&t, dir.path(), &[("TITLE", &["New"])])?;
+        assert_eq!(count(copy.path(), stored)?, 1);
+    }
+    let path = mp3(dir.path(), 4, &[("TCON", text("Pop"))])?;
+    let t = media::read(&path, &cancel)?;
+    let copy = edit(&t, dir.path(), &[("GENRE", &["(17)"])])?;
+    assert_eq!(media::read(copy.path(), &cancel)?.tags["GENRE"], ["Rock"]);
+    Ok(())
+}

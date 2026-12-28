@@ -276,6 +276,13 @@ fn verify(t: &Track, changes: &Patch, path: &Path, cancel: &Cancel) -> Result<()
             }
         }
     }
+    // A typed "(17)" is a genre number to every reader.
+    if media::demuxer(&t.path) == Some("mp3")
+        && changes.fields.contains_key("GENRE")
+        && let Some(v) = expected.get_mut("GENRE")
+    {
+        *v = id3::genres(v);
+    }
     if expected != reread.tags {
         for k in expected.keys().chain(reread.tags.keys()) {
             ensure!(

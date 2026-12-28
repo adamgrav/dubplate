@@ -7,7 +7,7 @@ use crate::{
     tools::Cancel,
 };
 use anyhow::{Context, Result, bail, ensure};
-use lofty::tag::TagType;
+use lofty::{id3::v1::GENRES, tag::TagType};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -183,6 +183,42 @@ fn decode(encoding: u8, bytes: &[u8]) -> Result<String> {
         _ => bail!("Unknown ID3 text encoding"),
     })
 }
+/// Older tags name a genre by its number, as 17 or (17), with optional text
+/// after it. Two opening parentheses stand for a literal one.
+fn genre(value: &str, names: &mut Vec<String>) {
+    let named = |code: &str| match code {
+        "RX" => Some("Remix"),
+        "CR" => Some("Cover"),
+        _ if code.bytes().all(|b| b.is_ascii_digit()) => {
+            GENRES.get(code.parse::<usize>().ok()?).copied()
+        }
+        _ => None,
+    };
+    let mut add = |name: &str| {
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    };
+    let mut rest = value;
+    while let Some((code, after)) = rest.strip_prefix('(').and_then(|s| s.split_once(')')) {
+        let Some(name) = named(code) else { break };
+        add(name);
+        rest = after;
+    }
+    if rest.starts_with("((") {
+        rest = &rest[1..];
+    }
+    if !rest.is_empty() || value.is_empty() {
+        add(named(rest).unwrap_or(rest));
+    }
+}
+pub(super) fn genres(values: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    for value in values {
+        genre(value, &mut names);
+    }
+    names
+}
 fn text(id: &str, data: &[u8]) -> Result<Option<(String, Vec<String>)>> {
     if !id.starts_with('T') && id != "COMM" {
         return Ok(None);
@@ -215,14 +251,15 @@ fn text(id: &str, data: &[u8]) -> Result<Option<(String, Vec<String>)>> {
         };
         (key.to_owned(), text.as_str())
     };
-    Ok(Some((
-        key,
-        values
-            .trim_end_matches('\0')
-            .split('\0')
-            .map(str::to_owned)
-            .collect(),
-    )))
+    let mut values: Vec<_> = values
+        .trim_end_matches('\0')
+        .split('\0')
+        .map(str::to_owned)
+        .collect();
+    if id == "TCON" {
+        values = genres(&values);
+    }
+    Ok(Some((key, values)))
 }
 
 pub(crate) fn fields(path: &Path, tags: &mut Tags) -> Result<u8> {
