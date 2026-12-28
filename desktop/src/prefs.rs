@@ -2,6 +2,7 @@ use crate::library::Column;
 use anyhow::{Context, Result};
 use dubplate_engine::{analysis::Channel, raster::Scale};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -109,12 +110,78 @@ pub fn store(file: &Path, data: &impl Serialize) -> Result<()> {
     temp.persist(file)?;
     Ok(())
 }
+/// Lists that can lose a single entry. A conversion preset cannot, because its
+/// remaining values may not work together.
+const LISTS: &[&str] = &["columns", "widths", "recent", "favorites", "presets"];
+
+/// Read every value that still makes sense, and name the settings that don't.
+fn recover(bytes: &[u8]) -> (Settings, Vec<String>) {
+    if let Ok(settings) = serde_json::from_slice(bytes) {
+        return (settings, vec![]);
+    }
+    let Ok(Value::Object(stored)) = serde_json::from_slice(bytes) else {
+        return (Settings::default(), vec!["all settings".into()]);
+    };
+    let reads = |key: &str, value: Value| {
+        let one = Value::Object([(key.to_owned(), value)].into_iter().collect());
+        serde_json::from_value::<Settings>(one).is_ok()
+    };
+    let mut kept = serde_json::Map::new();
+    let mut reset = Vec::new();
+    for (key, value) in stored {
+        if reads(&key, value.clone()) {
+            kept.insert(key, value);
+            continue;
+        }
+        reset.push(key.replace('_', " "));
+        let rest = match value {
+            Value::Array(items) => items
+                .into_iter()
+                .filter(|item| reads(&key, vec![item.clone()].into()))
+                .collect(),
+            Value::Object(entries) => Value::Object(
+                entries
+                    .into_iter()
+                    .filter(|(name, item)| {
+                        let one = [(name.clone(), item.clone())].into_iter().collect();
+                        reads(&key, Value::Object(one))
+                    })
+                    .collect(),
+            ),
+            _ => continue,
+        };
+        if LISTS.contains(&key.as_str()) && reads(&key, rest.clone()) {
+            kept.insert(key, rest);
+        }
+    }
+    let settings = serde_json::from_value(Value::Object(kept)).unwrap_or_default();
+    (settings, reset)
+}
+
 impl Settings {
-    pub fn load() -> Self {
-        let mut settings: Self = data_dir()
-            .and_then(|d| fs::read(d.join("preferences.json")).ok())
-            .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default();
+    /// The settings, and a message if some of them could not be read.
+    pub fn load() -> (Self, Option<String>) {
+        data_dir().map_or_else(Default::default, |dir| Self::read(&dir))
+    }
+    fn read(dir: &Path) -> (Self, Option<String>) {
+        let file = dir.join("preferences.json");
+        let Ok(bytes) = fs::read(&file) else {
+            return Default::default();
+        };
+        let (settings, reset) = recover(&bytes);
+        let notice = (!reset.is_empty()).then(|| {
+            // The next change replaces the file, so set the original aside.
+            let copy = "preferences-damaged.json";
+            let saved = match fs::copy(&file, dir.join(copy)) {
+                Ok(_) => format!("The earlier file is kept as {copy}."),
+                Err(e) => format!("The earlier file could not be kept: {e}"),
+            };
+            format!("Could not read preferences: {}. {saved}", reset.join(", "))
+        });
+        (settings.checked(), notice)
+    }
+    fn checked(mut self) -> Self {
+        let settings = &mut self;
         if settings.columns.is_empty()
             || settings
                 .columns
@@ -127,7 +194,7 @@ impl Settings {
             settings.fft = 2048;
         }
         settings.volume = settings.volume.clamp(0., 1.);
-        settings
+        self
     }
     pub fn save(&self) {
         if let Some(dir) = data_dir()
@@ -140,5 +207,61 @@ impl Settings {
         self.recent.retain(|p| p != &folder);
         self.recent.insert(0, folder);
         self.recent.truncate(8);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(change: impl FnOnce(&mut Value)) -> (Settings, Option<String>, bool) {
+        let mut settings = Settings {
+            theme: Theme::Dark,
+            volume: 0.25,
+            favorites: vec!["/Music".into()],
+            ..Settings::default()
+        };
+        settings.presets.insert("Phone".into(), Default::default());
+        settings.presets.insert("Car".into(), Default::default());
+        let mut value = serde_json::to_value(settings).unwrap();
+        change(&mut value);
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = match value {
+            Value::String(text) => text.into_bytes(),
+            other => serde_json::to_vec(&other).unwrap(),
+        };
+        fs::write(dir.path().join("preferences.json"), &bytes).unwrap();
+        let (settings, notice) = Settings::read(dir.path());
+        let copy = fs::read(dir.path().join("preferences-damaged.json")).ok();
+        assert!(copy.as_ref().is_none_or(|c| *c == bytes));
+        (settings, notice, copy.is_some())
+    }
+
+    #[test]
+    fn a_damaged_value_leaves_the_other_preferences_alone() {
+        let (s, notice, copied) = read(|v| v["added_later"] = 1.into());
+        assert_eq!((s.volume, notice, copied), (0.25, None, false));
+
+        let (s, notice, copied) = read(|v| {
+            v["theme"] = "Sepia".into();
+            v["presets"]["Car"]["format"] = "Wax".into();
+            v["columns"] = serde_json::json!(["Title", "Mystery", "Artist"]);
+            v["encoding"]["format"] = "Wax".into();
+            v["encoding"]["quality"] = 128.into();
+        });
+        assert_eq!((s.theme, s.volume), (Theme::System, 0.25));
+        assert_eq!(s.favorites, [PathBuf::from("/Music")]);
+        assert_eq!(s.presets.keys().collect::<Vec<_>>(), ["Phone"]);
+        assert_eq!(s.columns, [Column::Title, Column::Artist]);
+        assert_eq!(s.encoding, Default::default());
+        let notice = notice.unwrap();
+        for name in ["theme", "presets", "columns", "encoding"] {
+            assert!(notice.contains(name), "{notice}");
+        }
+        assert!(copied && !notice.contains("volume"));
+
+        let (s, notice, copied) = read(|v| *v = "{\"volume\": 0.2".into());
+        assert_eq!(s.volume, Settings::default().volume);
+        assert!(copied && notice.unwrap().contains("all settings"));
     }
 }

@@ -63,6 +63,8 @@ pub struct State {
     pub updates: update::Updates,
     pub search: TextEdit,
     pub status: String,
+    /// Said in the status line of the first album that opens.
+    notice: Option<String>,
     pub wake: Waker,
     pub drag_over: bool,
     pub layout: Layout,
@@ -89,6 +91,7 @@ impl Default for State {
             updates: Default::default(),
             search: TextEdit::new(""),
             status: String::new(),
+            notice: None,
             wake: std::sync::Arc::new(|| {}),
             drag_over: false,
             layout: Layout::Split,
@@ -101,8 +104,10 @@ impl Default for State {
 }
 impl State {
     fn boot() -> Self {
+        let (prefs, notice) = Settings::load();
         Self {
-            prefs: Settings::load(),
+            prefs,
+            notice,
             ops: operations::Operations::setup(),
             editor: editor::Editor::load(),
             ephemeral: false,
@@ -164,7 +169,7 @@ impl State {
         self.search = TextEdit::new("");
         self.batch.active = false;
         self.batch.invalidate();
-        self.status.clear();
+        self.status = self.notice.take().unwrap_or_default();
         if self
             .browser
             .show(&paths, demo, self.prefs.folders_only, &self.wake)
