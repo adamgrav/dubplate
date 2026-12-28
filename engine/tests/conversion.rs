@@ -633,3 +633,52 @@ fn float_audio_above_full_scale_is_not_clipped_silently() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn several_covers_of_one_type_are_reported_at_review() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples");
+    let input = dir.path().join("Two covers.flac");
+    // Repeat the picture block of the demo track.
+    let mut bytes = std::fs::read(samples.join("01.flac"))?;
+    let mut at = 4;
+    loop {
+        let size = u32::from_be_bytes([0, bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let end = at + 4 + size as usize;
+        if bytes[at] & 127 == 6 {
+            let mut copy = bytes[at..end].to_vec();
+            copy[0] = 6;
+            bytes.splice(at..at, copy);
+            break;
+        }
+        at = end;
+    }
+    std::fs::write(&input, bytes)?;
+    assert_eq!(art::embedded(&input)?.len(), 2);
+    let mut item = Item {
+        track: media::read(&input, &cancel)?,
+        patch: Patch::default(),
+    };
+    let build = |item: &Item, format, metadata| {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.metadata = metadata;
+        Plan::build(vec![item.clone()], dir.path(), settings, &cancel)
+    };
+    use convert::Metadata::{TagsOnly, WithArt};
+    let error = format!("{:#}", build(&item, Format::Mp3, WithArt).unwrap_err());
+    assert!(
+        error.contains("Two covers.flac: Several Front images"),
+        "{error}"
+    );
+    build(&item, Format::Mp3, TagsOnly)?;
+    let plan = build(&item, Format::Aac, WithArt)?;
+    let output = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+    assert_eq!(art::embedded(&output)?.len(), 1);
+    // Choosing one cover settles it.
+    let cover = art::Picture::from_file(&samples.join("cover.jpg"), 3)?;
+    item.patch.art.insert(3, Some(cover));
+    build(&item, Format::Mp3, WithArt)?;
+    Ok(())
+}

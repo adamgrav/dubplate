@@ -593,7 +593,16 @@ impl Plan {
         let mut required = 8_000_000u64;
         for task in &mut tasks {
             cancel.check()?;
-            task.item.track.stamp.check(&task.item.track.path)?;
+            let source = &task.item.track.path;
+            task.item.track.stamp.check(source)?;
+            // Find artwork that cannot be carried over before encoding anything.
+            artwork(&task.item, &settings).with_context(|| {
+                source
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })?;
             task.target = root.join(&task.target);
             let existing = storage::folder(&root, &task.target, false)?;
             storage::local(&existing, false)?;
@@ -756,6 +765,30 @@ fn encode(
         Ok(())
     })
 }
+/// The pictures that an output takes, at most one of each type.
+fn artwork(item: &Item, p: &Settings) -> Result<Vec<art::Picture>> {
+    if p.metadata != Metadata::WithArt {
+        return Ok(vec![]);
+    }
+    let mut pictures = item.patch.pictures(&art::embedded(&item.track.path)?);
+    if matches!(p.format, Format::Aac | Format::Alac) {
+        let front = pictures.iter().position(|p| p.kind == 3).unwrap_or(0);
+        pictures = pictures.into_iter().skip(front).take(1).collect();
+        for pic in &mut pictures {
+            pic.kind = 3;
+            pic.description.clear();
+        }
+    }
+    let mut kinds = HashSet::new();
+    for pic in &pictures {
+        ensure!(
+            kinds.insert(pic.kind),
+            "Several {} images. Choose Tags only or replace them with one in Artwork.",
+            pic.name()
+        );
+    }
+    Ok(pictures)
+}
 fn transfer(
     tmp: NamedTempFile,
     task: &Task,
@@ -774,31 +807,8 @@ fn transfer(
             patch.put(&output.tags, &k, v)?;
         }
     }
-    if p.metadata == Metadata::WithArt {
-        let pictures = task
-            .item
-            .patch
-            .pictures(&art::embedded(&task.item.track.path)?);
-        if matches!(p.format, Format::Aac | Format::Alac) {
-            if let Some(mut pic) = pictures
-                .iter()
-                .find(|p| p.kind == 3)
-                .or_else(|| pictures.first())
-                .cloned()
-            {
-                pic.kind = 3;
-                pic.description.clear();
-                patch.art.insert(3, Some(pic));
-            }
-        } else {
-            for pic in pictures {
-                ensure!(
-                    !patch.art.contains_key(&pic.kind),
-                    "Multiple images of one type. Choose Tags only or adjust the artwork."
-                );
-                patch.art.insert(pic.kind, Some(pic));
-            }
-        }
+    for pic in artwork(&task.item, p)? {
+        patch.art.insert(pic.kind, Some(pic));
     }
     if patch.is_empty() {
         return Ok(tmp);

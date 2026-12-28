@@ -61,7 +61,8 @@ Converting a lossy source to a lossless format cannot recover discarded informat
 
 Conversion starts from the edited view of each track. **Tags + artwork** carries
 portable descriptive fields and supported pictures. M4A takes the front image
-or the first available picture. Other tagged presets accept one picture per role.
+or the first available picture. Other tagged presets accept one picture per role,
+and review names a file that has more.
 **Tags only** omits pictures. **Audio only** omits all source metadata. An encoder
 may add its own identification.
 
@@ -115,7 +116,8 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    depth and decoded duration. For recognized lossless sources with a known depth
    and lossless outputs at the same rate and at least that depth, it also compares
    the decoded 32-bit integer PCM streams. Resampling and bit-depth reduction can
-   change samples.
+   change samples. A floating-point source that exceeds full scale is refused for
+   lossless output, because whole-number samples would clip it.
 4. Direct updates require a writable local APFS volume and an owned, writable,
    single-link file with ordinary permissions. The macOS document tracking flag
    is allowed on its own. Other flags block replacement. Dubplate copies filesystem
@@ -150,7 +152,8 @@ are disabled. A mounted share can still involve network access by the OS when re
 
 ## Recovery
 
-- **Unsaved drafts** (⇧⌘S) lists staged changes. If a source changes, review the
+- **Unsaved drafts** (⇧⌘S) lists staged changes. A draft stays usable after its drive
+  is reconnected or only file attributes change. If a source changes, review the
   draft separately before discarding it. A failed draft write keeps the window
   open so you can retry or export your edits.
 - **History & recovery** (⇧⌘H) lists saves and copies, including incomplete
