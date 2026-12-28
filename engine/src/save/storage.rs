@@ -5,6 +5,12 @@ use std::fs as stdfs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::local;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{Directory, check_spelling, journal_dir};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -38,22 +44,37 @@ pub fn folder(root: &Path, target: &Path, create: bool) -> Result<PathBuf> {
         .context("Output left the selected folder")?;
     let mut at = root.to_path_buf();
     ensure!(canonicalize(root)? == root, "Output folder moved");
+    #[cfg(target_os = "linux")]
+    let volume = {
+        local(root, false)?;
+        Directory::read(root)?
+    };
     for component in rel.components() {
         let std::path::Component::Normal(part) = component else {
             bail!("Unexpected output path")
         };
         let next = at.join(part);
+        #[cfg(target_os = "linux")]
+        check_spelling(&next)?;
         if missing(&next)? {
             if !create {
                 break;
             }
             stdfs::create_dir(&next)?;
+            #[cfg(target_os = "linux")]
+            sync_dir(&at)?;
         }
         ensure!(
             stdfs::symlink_metadata(&next)?.is_dir(),
             "Output path includes a file or link"
         );
+        #[cfg(target_os = "linux")]
+        volume.check_child(&next)?;
         at = next;
+    }
+    #[cfg(target_os = "linux")]
+    if at == parent(target)? {
+        check_spelling(target)?;
     }
     writable(&at)?;
     Ok(at)

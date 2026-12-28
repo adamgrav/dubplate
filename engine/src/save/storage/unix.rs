@@ -51,7 +51,7 @@ pub fn local(path: &Path, apfs: bool) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn local(_path: &Path, apfs: bool) -> Result<()> {
     ensure!(
         !apfs,
@@ -98,7 +98,7 @@ pub fn direct(t: &Track) -> Result<()> {
         "No permission to replace this file. Check permissions in Finder or export a copy.",
     )?;
     writable(parent(&t.path)?)?;
-    local(&t.path, true)
+    super::local(&t.path, true)
 }
 
 #[cfg(target_os = "macos")]
@@ -209,6 +209,8 @@ pub fn exchange(a: &Path, b: &Path) -> Result<()> {
     Ok(())
 }
 pub fn publish(a: &Path, b: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    super::check_spelling(b)?;
     fs::renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE)
         .with_context(|| format!("Cannot publish {} without overwriting", b.display()))?;
     Ok(())

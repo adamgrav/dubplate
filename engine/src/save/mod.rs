@@ -48,12 +48,16 @@ fn perform(
     // Windows, so nobody may write from before staging until the exchange.
     let _hold = update.then(|| storage::hold(&t.path)).transpose()?;
     t.stamp.check(&t.path)?;
+    #[cfg(target_os = "linux")]
+    step.reviewed.check()?;
     let folder = storage::folder(&step.root, &step.destination, true)?;
     storage::local(&folder, update)?;
     ensure!(
         storage::device(&folder)? == step.device,
         "Output volume changed"
     );
+    #[cfg(target_os = "linux")]
+    let staging_dir = storage::Directory::read(&folder)?;
     storage::space(&folder, step.required)?;
     let mut tmp = tag::temporary(&folder, &media::extension(&t.path))?;
     let staging = &mut j.records[index];
@@ -81,8 +85,12 @@ fn perform(
         storage::canonicalize(&folder)? == folder,
         "Target folder changed"
     );
+    #[cfg(target_os = "linux")]
+    staging_dir.check()?;
     prepared.check(tmp.path())?;
     if step.source != step.destination || !update {
+        #[cfg(target_os = "linux")]
+        storage::check_spelling(&step.destination)?;
         ensure!(
             storage::missing(&step.destination)?,
             "Destination appeared after review"

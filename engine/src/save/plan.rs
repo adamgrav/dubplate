@@ -28,6 +28,8 @@ pub struct Step {
     pub destination: PathBuf,
     pub required: u64,
     pub device: u64,
+    #[cfg(target_os = "linux")]
+    pub(super) reviewed: storage::Directory,
 }
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -115,6 +117,8 @@ impl Plan {
                 .saturating_add(artwork)
                 .saturating_add(fields)
                 .saturating_add(65536);
+            #[cfg(target_os = "linux")]
+            let reviewed = storage::Directory::read(&existing)?;
             let budget = volumes.entry(device).or_insert((existing, 4 * 1024 * 1024));
             budget.1 = budget.1.saturating_add(required);
             bytes = bytes.saturating_add(required);
@@ -124,6 +128,8 @@ impl Plan {
                 root,
                 destination,
                 device,
+                #[cfg(target_os = "linux")]
+                reviewed,
                 required,
             });
         }

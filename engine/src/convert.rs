@@ -331,6 +331,8 @@ pub struct Task {
     pub skipped: Vec<String>,
     pub required: u64,
     pub audio_bytes: Option<u64>,
+    #[cfg(target_os = "linux")]
+    reviewed: Option<storage::Directory>,
 }
 /// Estimates describe audio data, excluding tags, artwork and container
 /// overhead. The space check uses a separate, more conservative budget.
@@ -627,6 +629,8 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             skipped,
             required: size,
             audio_bytes,
+            #[cfg(target_os = "linux")]
+            reviewed: None,
         });
     }
     for task in &tasks {
@@ -668,6 +672,10 @@ impl Plan {
             task.target = root.join(&task.target);
             let existing = storage::folder(&root, &task.target, false)?;
             storage::local(&existing, false)?;
+            #[cfg(target_os = "linux")]
+            {
+                task.reviewed = Some(storage::Directory::read(&existing)?);
+            }
             ensure!(
                 storage::missing(&task.target)?,
                 "Already exists: {}",
@@ -1055,10 +1063,17 @@ pub fn convert_verified(
     cancel.check()?;
     let t = &task.item.track;
     t.stamp.check(&t.path)?;
+    #[cfg(target_os = "linux")]
+    task.reviewed
+        .as_ref()
+        .context("Review the output directory first")?
+        .check()?;
     let dir = storage::folder(&plan.root, &task.target, true)?;
     storage::local(&dir, false)?;
     ensure!(storage::missing(&task.target)?, "Output already exists");
     storage::space(&dir, task.required.saturating_mul(2))?;
+    #[cfg(target_os = "linux")]
+    let staging_dir = storage::Directory::read(&dir)?;
     let tmp = tag::temporary(&dir, plan.settings.format.extension())?;
     let identity = media::Stamp::read(tmp.path())?;
     check_headroom(t, plan.settings.format, cancel)?;
@@ -1080,6 +1095,8 @@ pub fn convert_verified(
         storage::canonicalize(&dir)? == dir,
         "Destination folder changed"
     );
+    #[cfg(target_os = "linux")]
+    staging_dir.check()?;
     let before = media::Stamp::read(tmp.path())?;
     storage::publish(tmp.path(), &task.target)?;
     storage::sync_dir(&dir)?;

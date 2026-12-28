@@ -253,6 +253,9 @@ impl Journal {
         std::mem::take(&mut self.records)
     }
     pub(super) fn create(base: &Path, plan: &Plan) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        storage::journal_dir(base)?;
+        #[cfg(not(target_os = "linux"))]
         fs::create_dir_all(base)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let tmp = tempfile::Builder::new()
@@ -370,6 +373,8 @@ impl Journal {
     }
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(fs::symlink_metadata(path)?.is_file(), "Not a journal file");
+        #[cfg(target_os = "linux")]
+        storage::local(path, false)?;
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         file.try_lock().context("Operation is still active")?;
         let mut input = BufReader::new(&file);

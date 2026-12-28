@@ -178,6 +178,8 @@ pub fn temporary(directory: &Path, extension: &str) -> Result<NamedTempFile> {
         !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_alphanumeric()),
         "Invalid file extension"
     );
+    #[cfg(target_os = "linux")]
+    crate::save::storage::local(directory, false)?;
     Ok(tempfile::Builder::new()
         .prefix(".dubplate-")
         .suffix(&format!(".{extension}"))
