@@ -1,5 +1,7 @@
 { pkgs }:
 let
+  inherit (pkgs) lib;
+  host = pkgs.stdenv.hostPlatform;
   inherit (pkgs)
     ffmpeg-headless
     libopus
@@ -8,6 +10,20 @@ let
     libogg
     ;
   flags = import ./media-flags.nix;
+  platformFlags =
+    if host.isDarwin then
+      [
+        "--cc=clang"
+        "--cxx=clang++"
+        "--host-cc=clang"
+        "--arch=aarch64"
+        "--target_os=darwin"
+      ]
+    else
+      [
+        "--arch=${host.parsed.cpu.name}"
+        "--target_os=linux"
+      ];
 in
 pkgs.stdenv.mkDerivation {
   pname = "dubplate-media-tools";
@@ -15,7 +31,8 @@ pkgs.stdenv.mkDerivation {
   nativeBuildInputs = [
     pkgs.pkg-config
     pkgs.perl
-  ];
+  ]
+  ++ lib.optional host.isx86 pkgs.nasm;
   buildInputs = [
     libopus
     lame
@@ -26,16 +43,7 @@ pkgs.stdenv.mkDerivation {
   postPatch = "patchShebangs .";
   configurePlatforms = [ ];
   setOutputFlags = false;
-  configureFlags = [
-    "--cc=clang"
-    "--cxx=clang++"
-    "--host-cc=clang"
-    "--arch=aarch64"
-    "--target_os=darwin"
-  ]
-  ++ flags.base
-  ++ [ "--enable-pthreads" ]
-  ++ flags.codecs;
+  configureFlags = platformFlags ++ flags.base ++ [ "--enable-pthreads" ] ++ flags.codecs;
   enableParallelBuilding = true;
   installTargets = [ "install-progs" ];
   postInstall = ''

@@ -1,0 +1,61 @@
+# Invocation through scripts/test-linux-vm.sh, after Cargo has resolved the
+# locked workspace and fixtures have been generated with full FFmpeg.
+{ suite }:
+let
+  project = builtins.getFlake (toString ../.);
+  pkgs = import project.inputs.nixpkgs { system = "x86_64-linux"; };
+  tools = project.packages.x86_64-linux.media-tools;
+  tests = builtins.path {
+    path = suite;
+    name = "engine-tests";
+  };
+  samples = builtins.path {
+    path = ../target/samples;
+    name = "samples";
+  };
+  # Tests refer to CARGO_MANIFEST_DIR/../target/samples at compile time.
+  root = builtins.toJSON (toString ../.);
+in
+pkgs.testers.runNixOSTest {
+  name = "dubplate-filesystems";
+  nodes.machine = {
+    virtualisation = {
+      emptyDiskImages = [
+        1024
+        1024
+      ];
+      memorySize = 3072;
+      cores = 4;
+    };
+    users.users.editor.isNormalUser = true;
+    environment.systemPackages = [
+      pkgs.e2fsprogs
+      pkgs.btrfs-progs
+      pkgs.acl
+      pkgs.stdenv.cc.cc.lib
+    ];
+  };
+  testScript = ''
+    import shlex
+    machine.start()
+    machine.wait_for_unit("multi-user.target")
+    project = shlex.quote(${root})
+    machine.succeed(f"mkdir -p {project}/engine {project}/target && cp -r ${samples} {project}/target/samples && chmod -R u+w {project}/target/samples")
+    for fs, device in [("ext4", "/dev/vdb"), ("btrfs", "/dev/vdc")]:
+        with subtest(fs):
+            machine.succeed(f"mkfs.{fs} {device} && mount {device} /mnt")
+            machine.succeed("install -d -o editor -m 700 /mnt/work")
+            machine.succeed("mkdir /mnt/work/bind /mnt/work/readonly")
+            machine.succeed("mount --bind /mnt/work /mnt/work/bind")
+            machine.succeed("mount --bind /mnt/work /mnt/work/readonly && mount -o remount,bind,ro /mnt/work/readonly")
+            cmd = (
+                "cd /mnt/work && export TMPDIR=/mnt/work DUBPLATE_VM_ROOT=/mnt/work "
+                "DUBPLATE_FFMPEG=${tools}/bin "
+                "DUBPLATE_PLOT_FONT=${pkgs.dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf; "
+                "set -e; for bin in ${tests}/*; do echo $bin; $bin --test-threads=2; done; "
+                "${tests}/linux_outputs --ignored"
+            )
+            print(machine.succeed("su -s /bin/sh editor -c " + shlex.quote(cmd), timeout=600))
+            machine.succeed("umount /mnt/work/readonly /mnt/work/bind && umount /mnt")
+  '';
+}

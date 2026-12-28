@@ -28,6 +28,7 @@ lint:
     bash -n scripts/publish.sh
     bash -n scripts/windows/remote.sh
     bash -n fixtures/generate.sh
+    bash -n scripts/test-linux-vm.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
     node --check scripts/simulate.cjs
@@ -39,6 +40,29 @@ lint:
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 check: lint test build
+
+# Keep test outputs on the local checkout's filesystem even with /tmp on tmpfs.
+engine-temp := if os() == "linux" { justfile_directory() + "/target/engine-tmp" } else { env("TMPDIR", "/tmp") }
+
+check-engine: ensure-fixtures
+    cargo fmt --package dubplate-engine --check
+    rustfmt --edition 2024 --check fixtures/*.rs
+    nixfmt --check flake.nix nix/*.nix
+    bash -n fixtures/generate.sh
+    bash -n scripts/test-linux-vm.sh
+    cargo clippy --locked -p dubplate-engine --all-targets --all-features -- -D warnings
+    cargo build --locked -p dubplate-engine
+    mkdir -p {{quote(engine-temp)}}
+    TMPDIR={{quote(engine-temp)}} cargo test --locked -p dubplate-engine
+
+check-engine-tools: ensure-fixtures
+    nix build -L --out-link target/media-tools .#media-tools
+    mkdir -p {{quote(engine-temp)}}
+    TMPDIR={{quote(engine-temp)}} DUBPLATE_FFMPEG="$PWD/target/media-tools/bin" cargo test --locked -p dubplate-engine
+
+[linux]
+test-engine-vm: ensure-fixtures
+    bash scripts/test-linux-vm.sh
 
 snapshot: ensure-fixtures
     cargo run --locked -p dubplate-desktop --features snapshots -- --scene album --chrome --scale 1 --snap target/dubplate.png
