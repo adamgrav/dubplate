@@ -1,11 +1,15 @@
 //! Linux writes are for local, caller-controlled trees. Check the actual
 //! mount, including bind mounts, rather than inferring it from a path prefix.
+pub(super) mod attributes;
 use super::{canonicalize, parent};
 use crate::edit::collision_key;
+use crate::{media::Track, tag};
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{self, AtFlags, CWD, OFlags, StatVfsMountFlags, StatxFlags};
 use std::collections::HashMap;
 use std::fs as stdfs;
+use std::fs::File;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,11 +26,8 @@ fn mount(path: &Path) -> Result<u64> {
 }
 
 pub fn local(path: &Path, direct: bool) -> Result<()> {
-    ensure!(!direct, "Direct saves are unavailable on Linux");
-    ensure!(
-        !stdfs::symlink_metadata(path)?.is_symlink(),
-        "Output is a symbolic link"
-    );
+    let meta = stdfs::symlink_metadata(path)?;
+    ensure!(!meta.is_symlink(), "Output is a symbolic link");
     let id = mount(path)?.to_string();
     // ext2, ext3 and ext4 share a statfs magic number. Ask the mount
     // namespace for the actual driver, failing closed without procfs.
@@ -47,7 +48,58 @@ pub fn local(path: &Path, direct: bool) -> Result<()> {
             .contains(StatVfsMountFlags::RDONLY),
         "Volume is read-only"
     );
+    if direct {
+        if meta.is_dir() {
+            attributes::check_folder(&Directory::read(path)?.handle)?;
+            super::writable(path)?;
+        } else {
+            fingerprint(path)?;
+        }
+    }
     Ok(())
+}
+
+fn open_file(path: &Path) -> Result<File> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    Ok(File::from(fs::open(path, flags, fs::Mode::empty())?))
+}
+
+pub(crate) fn fingerprint(path: &Path) -> Result<String> {
+    attributes::fingerprint(&open_file(path)?)
+}
+
+/// Recheck the two directories together on recovery, including bind mounts.
+pub(crate) fn check_pair(a: &Path, b: &Path) -> Result<()> {
+    let (a, b) = (parent(a)?, parent(b)?);
+    local(a, true)?;
+    if a != b {
+        local(b, true)?;
+        Directory::read(a)?.check_child(b)?;
+    }
+    Ok(())
+}
+
+pub fn direct(t: &Track) -> Result<()> {
+    ensure!(
+        t.codec == "FLAC" && tag::supported(t),
+        "Linux direct updates require a writable FLAC. Export a copy instead."
+    );
+    t.stamp.check(&t.path)?;
+    let dir = parent(&t.path)?;
+    local(dir, true)?;
+    Directory::read(dir)?.check_child(&t.path)?;
+    check_spelling(&t.path)?;
+    local(&t.path, true)?;
+    t.stamp.check(&t.path)
+}
+
+/// Cooperative writers hold the original and the replacement independently.
+/// flock follows the open inode through the exchange and subsequent rename.
+pub fn hold(path: &Path) -> Result<File> {
+    let file = open_file(path)?;
+    file.try_lock()
+        .context("Another writer is using this file")?;
+    Ok(file)
 }
 
 /// The journal directory can be new. Validate the nearest existing
@@ -71,11 +123,11 @@ pub(crate) fn journal_dir(path: &Path) -> Result<()> {
             "Invalid journal path"
         );
         let next = at.join(part);
-        stdfs::create_dir(&next)?;
+        stdfs::DirBuilder::new().mode(0o700).create(&next)?;
         super::sync_dir(&at)?;
         at = next;
     }
-    Ok(())
+    attributes::check_folder(&Directory::read(&at)?.handle)
 }
 
 /// Bind review to the deepest existing parent. During staging bind the
@@ -91,6 +143,11 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
+    pub(crate) fn check_direct(&self) -> Result<()> {
+        self.check()?;
+        attributes::check_folder(&self.handle)
+    }
+
     pub(crate) fn review(cache: &mut HashMap<PathBuf, Self>, path: &Path) -> Result<Self> {
         if let Some(reviewed) = cache.get(path) {
             return Ok(reviewed.clone());

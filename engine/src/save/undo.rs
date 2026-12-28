@@ -30,6 +30,13 @@ pub struct Undo {
     /// The reconstructed original while a restore is in progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebuilt: Option<Stamp>,
+    /// Also bind the preserved filesystem metadata and the verified delta.
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    pub(crate) metadata: String,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    pub(crate) delta: String,
 }
 
 pub(super) fn digest(path: &Path, cancel: &Cancel) -> Result<String> {
@@ -88,11 +95,51 @@ pub(super) fn record(original: &Path, edited: &Path, path: &Path, cancel: &Cance
         before,
         after: digest(edited, cancel)?,
         rebuilt: None,
+        #[cfg(target_os = "linux")]
+        metadata: super::storage::fingerprint(original)?,
+        #[cfg(target_os = "linux")]
+        delta: digest(tmp.path(), cancel)?,
     };
     tmp.persist_noclobber(path)
         .context("Cannot store the undo data")?;
     sync_dir(folder)?;
     Ok(undo)
+}
+
+#[cfg(target_os = "linux")]
+impl Undo {
+    pub(super) fn check_version(&self, path: &Path, expected: &str, cancel: &Cancel) -> Result<()> {
+        let stamp = Stamp::read(path)?;
+        ensure!(
+            super::storage::fingerprint(path)? == self.metadata,
+            "File metadata changed since staging"
+        );
+        ensure!(
+            digest(path, cancel)? == expected,
+            "File content changed since staging"
+        );
+        stamp.check(path)
+    }
+
+    pub(super) fn check_delta(&self, path: &Path) -> Result<()> {
+        let stamp = Stamp::read(path)?;
+        ensure!(
+            digest(path, &Cancel::default())? == self.delta,
+            "The undo data changed"
+        );
+        stamp.check(path)
+    }
+
+    pub(super) fn verify_rebuild(&self, edited: &Path, path: &Path) -> Result<()> {
+        self.check_delta(path)?;
+        let mut hash = blake3::Hasher::new();
+        rebuild(edited, path, &mut hash, &Cancel::default())?;
+        ensure!(
+            hash.finalize().to_hex().as_str() == self.before,
+            "Cannot reconstruct the original from the saved file and undo data"
+        );
+        Ok(())
+    }
 }
 
 /// Reproduce the original from the edited file. Callers compare the digest.

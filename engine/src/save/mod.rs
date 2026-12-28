@@ -49,7 +49,11 @@ fn perform(
     let _hold = update.then(|| storage::hold(&t.path)).transpose()?;
     t.stamp.check(&t.path)?;
     #[cfg(target_os = "linux")]
-    step.reviewed.check()?;
+    if update {
+        step.reviewed.check_direct()?;
+    } else {
+        step.reviewed.check()?;
+    }
     let folder = storage::folder(&step.root, &step.destination, true)?;
     storage::local(&folder, update)?;
     ensure!(
@@ -59,6 +63,10 @@ fn perform(
     let staging_dir = storage::Stage::new(&folder)?;
     storage::space(&folder, step.required)?;
     let mut tmp = tag::temporary(&folder, &media::extension(&t.path))?;
+    #[cfg(target_os = "linux")]
+    if update {
+        tmp.as_file().try_lock()?;
+    }
     let staging = &mut j.records[index];
     staging.phase = Phase::Staging;
     staging.temporary = Some(tmp.path().to_path_buf());
@@ -95,6 +103,18 @@ fn perform(
     }
     if update {
         storage::direct(t)?;
+        #[cfg(target_os = "linux")]
+        {
+            let record = &j.records[index];
+            record.verify_versions(Phase::Prepared)?;
+            let undo = record
+                .undo
+                .as_ref()
+                .context("Missing verified undo record")?;
+            undo.check_version(&step.source, &undo.before, cancel)?;
+            undo.check_delta(&j.undo_path(index))?;
+            cancel.check()?;
+        }
     }
     let (_handle, temp) = tmp.keep()?;
     if update {
@@ -114,10 +134,19 @@ fn perform(
         if step.destination != step.source {
             j.persist(index)?;
             report(&j.records[index]);
+            #[cfg(target_os = "linux")]
+            {
+                j.records[index].verify_versions(Phase::Swapped)?;
+                ensure!(
+                    matches(&step.source, prepared) && matches(&temp, t.stamp),
+                    "The files changed during the rename"
+                );
+            }
             if let Err(error) = storage::publish(&step.source, &step.destination) {
                 if matches(&step.source, prepared) && matches(&temp, t.stamp) {
                     storage::exchange(&step.source, &temp)?;
                     sync_dir(parent(&step.source)?)?;
+                    sync_dir(&folder)?;
                     let record = &mut j.records[index];
                     record.phase = Phase::Restored;
                     record.retained = Some(Stamp::read(&temp)?);
@@ -135,10 +164,18 @@ fn perform(
         "Published file changed. Inspect the recovery record."
     );
     let record = &mut j.records[index];
+    #[cfg(target_os = "linux")]
+    if update {
+        record.verify_versions(Phase::Completed)?;
+    }
     record.installed = Some(Stamp::read(&step.destination)?);
     record.phase = Phase::Completed;
     j.persist(index)?;
     report(&j.records[index]);
+    #[cfg(target_os = "linux")]
+    if update {
+        j.records[index].verify_versions(Phase::Completed)?;
+    }
     Ok(())
 }
 

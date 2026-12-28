@@ -167,6 +167,63 @@ impl Record {
         })
     }
     fn infer(&self) -> Result<Phase> {
+        let phase = self.infer_by_identity()?;
+        #[cfg(target_os = "linux")]
+        if self.update {
+            self.verify_versions(phase)?;
+        }
+        Ok(phase)
+    }
+
+    /// Rename changes ctime. Before a destructive action the remaining
+    /// stamp fields are insufficient, especially after an interrupted swap.
+    #[cfg(target_os = "linux")]
+    pub(super) fn verify_versions(&self, phase: Phase) -> Result<()> {
+        use Phase::*;
+        if !matches!(phase, Prepared | Swapped | Completed | Restoring | Restored)
+            || (phase == Restored && self.undo.is_none() && self.temporary.is_none())
+        {
+            return Ok(());
+        }
+        self.check_paths()?;
+        storage::check_pair(&self.source, &self.destination)?;
+        ensure!(
+            media::extension(&self.source) == "flac"
+                && media::extension(&self.destination) == "flac",
+            "Only FLAC updates can be recovered on Linux"
+        );
+        let undo = self
+            .undo
+            .as_ref()
+            .context("Missing verified Linux undo record")?;
+        let cancel = Cancel::default();
+        let (active, retained) = if phase == Restored || phase == Prepared {
+            (&undo.before, &undo.after)
+        } else {
+            (&undo.after, &undo.before)
+        };
+        if phase != Prepared {
+            let path = if phase == Completed {
+                &self.destination
+            } else {
+                &self.source
+            };
+            undo.check_version(path, active, &cancel)?;
+        }
+        if let Some(tmp) = &self.temporary
+            && !missing(tmp)?
+        {
+            undo.check_version(tmp, retained, &cancel)?;
+        } else {
+            ensure!(
+                matches!(phase, Completed | Restored),
+                "Missing staged or retained file"
+            );
+        }
+        Ok(())
+    }
+
+    fn infer_by_identity(&self) -> Result<Phase> {
         use Phase::*;
         if let Some(undo) = &self.undo
             && (matches!(self.phase, Completed | Conflict)
@@ -325,12 +382,42 @@ impl Journal {
         if self.records[index].undo.is_some() {
             let path = self.undo_path(index);
             if !missing(&path)? {
+                #[cfg(target_os = "linux")]
+                self.records[index]
+                    .undo
+                    .as_ref()
+                    .unwrap()
+                    .check_delta(&path)?;
                 fs::remove_file(&path)?;
                 storage::sync_dir(parent(&path)?)?;
             }
             self.records[index].undo = None;
         }
         Ok(())
+    }
+    /// Hold both names until the last whole copy is no longer needed.
+    #[cfg(target_os = "linux")]
+    fn verify_displaced(&self, index: usize) -> Result<(File, File)> {
+        let r = &self.records[index];
+        let tmp = r.temporary.as_ref().context("Missing displaced file")?;
+        let installed = if r.phase == Phase::Completed {
+            &r.destination
+        } else {
+            &r.source
+        };
+        let locks = (storage::hold(installed)?, storage::hold(tmp)?);
+        let active = Stamp::read(installed)?;
+        let retained = Stamp::read(tmp)?;
+        r.verify_versions(r.phase)?;
+        if r.phase == Phase::Completed {
+            r.undo
+                .as_ref()
+                .context("Missing undo data")?
+                .verify_rebuild(installed, &self.undo_path(index))?;
+        }
+        active.check(installed)?;
+        retained.check(tmp)?;
+        Ok(locks)
     }
     /// Remove the hidden file that a verified update or restore displaced.
     /// Leave anything whose identity isn't in the record.
@@ -354,6 +441,8 @@ impl Journal {
             _ => return Ok(()),
         }
         if !gone {
+            #[cfg(target_os = "linux")]
+            let _locks = self.verify_displaced(index)?;
             let known = [
                 Some(r.original),
                 r.prepared,
@@ -475,18 +564,24 @@ impl Journal {
         );
         if let Some(undo) = &r.undo
             && (r.phase == Phase::Completed || undo.rebuilt.is_some())
+            && (!cfg!(target_os = "linux") || r.temporary.is_none() || undo.rebuilt.is_some())
         {
             self.revert(index)?;
             let _ = self.tidy(index);
             return Ok(());
         }
-        let backup = r.temporary.context("No retained original")?;
+        let backup = r.temporary.clone().context("No retained original")?;
         let new = r.prepared.context("No installed copy")?;
         storage::local(parent(&r.source)?, true)?;
         let move_back = r.source != r.destination && r.phase == Phase::Completed;
         if move_back {
             ensure!(missing(&r.source)?, "The old name is occupied");
         }
+        #[cfg(target_os = "linux")]
+        let _locks = (
+            storage::hold(if move_back { &r.destination } else { &r.source })?,
+            storage::hold(&backup)?,
+        );
         storage::available(if move_back { &r.destination } else { &r.source })?;
         storage::available(&backup)?;
         self.records[index].phase = Phase::Restoring;
@@ -506,6 +601,8 @@ impl Journal {
             matches(&r.source, new) && matches(&backup, r.original),
             "Interrupted restore. Check both file identities."
         );
+        #[cfg(target_os = "linux")]
+        r.verify_versions(Phase::Swapped)?;
         storage::exchange(&r.source, &backup)?;
         storage::sync_dir(parent(&r.source)?)?;
         storage::sync_dir(parent(&backup)?)?;
@@ -513,6 +610,11 @@ impl Journal {
             matches(&r.source, r.original) && matches(&backup, new),
             "Check the restored files"
         );
+        #[cfg(target_os = "linux")]
+        {
+            r.verify_versions(Phase::Restored)?;
+            drop(_locks);
+        }
         let done = &mut self.records[index];
         done.phase = Phase::Restored;
         done.recovered = None;
@@ -531,12 +633,19 @@ impl Journal {
         let moved = r.source != r.destination;
         storage::local(parent(&r.source)?, true)?;
         let _hold;
+        #[cfg(target_os = "linux")]
+        let _replacement;
         if r.phase == Phase::Completed {
             let undo = r.undo.as_ref().context("The undo data is missing")?;
             if moved {
                 ensure!(missing(&r.source)?, "The old name is occupied");
             }
             _hold = Some(storage::hold(&r.destination)?);
+            #[cfg(target_os = "linux")]
+            {
+                r.verify_versions(Phase::Completed)?;
+                undo.check_delta(&self.undo_path(index))?;
+            }
             let track = media::read(&r.destination, &cancel)?;
             storage::direct(&track)?;
             let folder = parent(&r.destination)?;
@@ -546,6 +655,10 @@ impl Journal {
                 "The file changed after this save"
             );
             let mut tmp = tag::temporary(folder, &media::extension(&r.destination))?;
+            #[cfg(target_os = "linux")]
+            {
+                _replacement = storage::hold(tmp.path())?;
+            }
             undo::rebuild(
                 &r.destination,
                 &self.undo_path(index),
@@ -571,6 +684,8 @@ impl Journal {
             let (_file, temp) = tmp.keep()?;
             storage::sync_dir(folder)?;
             if moved {
+                #[cfg(target_os = "linux")]
+                self.records[index].verify_versions(Phase::Completed)?;
                 if let Err(error) = storage::publish(&r.destination, &r.source) {
                     // Nothing moved, so there is no unfinished restore.
                     fs::remove_file(temp)?;
@@ -582,28 +697,38 @@ impl Journal {
             }
         } else {
             _hold = Some(storage::hold(&r.source)?);
+            #[cfg(target_os = "linux")]
+            {
+                _replacement =
+                    storage::hold(r.temporary.as_ref().context("Missing restored file")?)?;
+            }
         }
         let r = self.records[index].clone();
-        let temp = r.temporary.context("No reconstructed original")?;
+        let temp = r.temporary.as_ref().context("No reconstructed original")?;
         let edited = r.installed.context("Missing file identity")?;
         let rebuilt = r
             .undo
+            .as_ref()
             .and_then(|u| u.rebuilt)
             .context("Missing file identity")?;
         ensure!(
-            matches(&r.source, edited) && matches(&temp, rebuilt),
+            matches(&r.source, edited) && matches(temp, rebuilt),
             "Interrupted restore. Check both file identities."
         );
-        storage::exchange(&r.source, &temp)?;
+        #[cfg(target_os = "linux")]
+        r.verify_versions(Phase::Restoring)?;
+        storage::exchange(&r.source, temp)?;
         storage::sync_dir(parent(&r.source)?)?;
-        storage::sync_dir(parent(&temp)?)?;
+        storage::sync_dir(parent(temp)?)?;
         ensure!(
-            matches(&r.source, rebuilt) && matches(&temp, edited),
+            matches(&r.source, rebuilt) && matches(temp, edited),
             "Check the restored files"
         );
+        #[cfg(target_os = "linux")]
+        r.verify_versions(Phase::Restored)?;
         let done = &mut self.records[index];
         done.phase = Phase::Restored;
-        done.retained = Some(Stamp::read(&temp)?);
+        done.retained = Some(Stamp::read(temp)?);
         done.installed = Some(Stamp::read(&r.source)?);
         done.message = None;
         self.persist(index)
@@ -664,6 +789,10 @@ impl Journal {
         };
         #[cfg(target_os = "linux")]
         storage::local(parent(backup)?, r.update)?;
+        #[cfg(target_os = "linux")]
+        let _locks = (r.update && matches!(r.phase, Phase::Completed | Phase::Restored))
+            .then(|| self.verify_displaced(index))
+            .transpose()?;
         if let Some(retained) = r.retained {
             retained.check(backup)?;
         }

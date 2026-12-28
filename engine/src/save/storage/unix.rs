@@ -59,6 +59,7 @@ pub fn local(_path: &Path, apfs: bool) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(not(target_os = "linux"))]
 pub fn direct(t: &Track) -> Result<()> {
     // Check permissions and flags on the same metadata as the stamp.
     let meta = t.stamp.checked_metadata(&t.path)?;
@@ -136,6 +137,11 @@ pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
         "Source changed before copying attributes"
     );
     let times = stdfs::FileTimes::new().set_modified(meta.modified()?);
+    #[cfg(target_os = "linux")]
+    let times = {
+        super::linux::attributes::copy(&source, tmp)?;
+        times.set_accessed(meta.accessed()?)
+    };
     #[cfg(target_os = "macos")]
     let times = {
         use std::os::macos::fs::FileTimesExt;
@@ -155,6 +161,12 @@ pub fn preserve(t: &Track, tmp: &tempfile::NamedTempFile) -> Result<()> {
     ensure!(
         new.mtime() == meta.mtime() && new.mtime_nsec() == meta.mtime_nsec(),
         "Could not retain modification time"
+    );
+    #[cfg(target_os = "linux")]
+    ensure!(
+        super::linux::attributes::fingerprint(&source)?
+            == super::linux::attributes::fingerprint(tmp)?,
+        "Could not retain Linux file attributes"
     );
     #[cfg(target_os = "macos")]
     ensure!(
@@ -216,6 +228,7 @@ pub fn publish(a: &Path, b: &Path) -> Result<()> {
     Ok(())
 }
 /// The checks around an exchange notice other writers through ctime.
+#[cfg(not(target_os = "linux"))]
 pub fn hold(_: &Path) -> Result<()> {
     Ok(())
 }

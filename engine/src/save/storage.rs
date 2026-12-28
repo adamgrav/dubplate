@@ -9,9 +9,11 @@ use tempfile::NamedTempFile;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::local;
+pub(crate) use linux::{
+    Directory, check_folders, check_pair, check_spelling, fingerprint, journal_dir,
+};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Directory, check_folders, check_spelling, journal_dir};
+pub use linux::{direct, hold, local};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

@@ -1,5 +1,5 @@
 //! Exercise failure windows of direct saves only on project-generated, disposable copies.
-#![cfg(any(target_os = "macos", windows))]
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
 use anyhow::Result;
 use dubplate_engine::{
     edit::Patch,
@@ -69,6 +69,7 @@ impl Session {
             .collect()
     }
     /// A save as versions up to 0.2.1 made it, with the original kept whole.
+    #[cfg(not(target_os = "linux"))]
     fn save_keeping_original(&self, item: &Item) -> Result<PathBuf> {
         let path = &item.track.path;
         let tmp = tag::prepare(&item.track, &item.patch, &self.folder, &self.cancel)?;
@@ -100,8 +101,20 @@ impl Session {
 #[test]
 fn export_then_update_rename_and_restore() -> Result<()> {
     let s = Session::new()?;
-    let mut items = vec![s.item("01.flac")?, s.item("03.m4a")?, s.item("04.mp3")?];
-    items[1].patch.name = Some("Disc 1/03 - Low Water.m4a".into());
+    let names = if cfg!(target_os = "linux") {
+        ["01.flac", "02.flac", "05.flac"]
+    } else {
+        ["01.flac", "03.m4a", "04.mp3"]
+    };
+    let mut items = vec![s.item(names[0])?, s.item(names[1])?, s.item(names[2])?];
+    items[1].patch.name = Some(
+        if cfg!(target_os = "linux") {
+            "Disc 1/03 - Low Water.flac"
+        } else {
+            "Disc 1/03 - Low Water.m4a"
+        }
+        .into(),
+    );
     let export = Plan::build(items.clone(), Mode::Copies(s.output.clone()), &s.cancel)?;
     let result = save::run(export, &s.journal, &s.cancel, |_| {})?;
     assert!(result.error.is_none(), "{:?}", result.error);
@@ -190,7 +203,12 @@ fn crashed_move_recovers_from_last_complete_record() -> Result<()> {
 #[test]
 fn external_edit_between_stage_and_swap_stops_album() -> Result<()> {
     let s = Session::new()?;
-    let items = vec![s.item("01.flac")?, s.item("02.flac")?, s.item("03.m4a")?];
+    let names = if cfg!(target_os = "linux") {
+        ["01.flac", "02.flac", "05.flac"]
+    } else {
+        ["01.flac", "02.flac", "03.m4a"]
+    };
+    let items = vec![s.item(names[0])?, s.item(names[1])?, s.item(names[2])?];
     let report = save::run(s.plan(&items)?, &s.journal, &s.cancel, |r| {
         if r.index == 1 && r.phase == Phase::Prepared {
             let open = fs::OpenOptions::new().append(true).open(&r.source);
@@ -258,6 +276,12 @@ fn no_space_cancellation_and_later_changes() -> Result<()> {
         .set_modified(modified)?;
     assert!(j.restore(0).is_err());
     assert!(fs::read(&path)? == bytes);
+    #[cfg(target_os = "linux")]
+    {
+        drop(j);
+        j = Journal::open(&ok.journal)?;
+        assert_eq!(j.records[0].phase, Phase::Conflict);
+    }
     fs::write(&path, b"edited")?;
     assert!(j.restore(0).is_err());
     drop(j);
@@ -411,13 +435,32 @@ fn an_interrupted_undo_resumes_or_starts_over() -> Result<()> {
     // reconstructed original is in place.
     for stop in 0..3 {
         let s = Session::new()?;
-        let mut item = s.item("03.m4a")?;
-        item.patch.name = Some("renamed.m4a".into());
+        let (fixture, renamed) = if cfg!(target_os = "linux") {
+            ("05.flac", "renamed.flac")
+        } else {
+            ("03.m4a", "renamed.m4a")
+        };
+        let mut item = s.item(fixture)?;
+        item.patch.name = Some(renamed.into());
         let original = fs::read(&item.track.path)?;
         let report = save::run(s.plan(&[item])?, &s.journal, &s.cancel, |_| {})?;
         let mut r = Journal::open(&report.journal)?.records.remove(0);
-        let rebuilt = s.folder.join(".dubplate-undo.m4a");
+        let rebuilt = s.folder.join(format!(
+            ".dubplate-undo.{}",
+            media::extension(Path::new(renamed))
+        ));
         fs::write(&rebuilt, &original)?;
+        #[cfg(target_os = "linux")]
+        {
+            // A real restore also copies the saved metadata before recording
+            // the rebuilt version. Simulate that step on this synthetic file.
+            let meta = fs::metadata(&r.destination)?;
+            fs::set_permissions(&rebuilt, meta.permissions())?;
+            fs::File::options()
+                .write(true)
+                .open(&rebuilt)?
+                .set_modified(meta.modified()?)?;
+        }
         r.phase = Phase::Restoring;
         r.temporary = Some(rebuilt.clone());
         r.installed = Some(media::Stamp::read(&r.destination)?);
@@ -451,6 +494,7 @@ fn an_interrupted_undo_resumes_or_starts_over() -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn recover_an_original_kept_by_an_earlier_version() -> Result<()> {
     let s = Session::new()?;
@@ -499,6 +543,7 @@ fn recover_an_original_kept_by_an_earlier_version() -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn crash_after_restore_swap_rebinds_the_retained_version() -> Result<()> {
     let s = Session::new()?;
