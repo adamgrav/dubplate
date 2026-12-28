@@ -622,6 +622,21 @@ impl Journal {
             // Finish what a crash or a busy file prevented. The displaced
             // file stays recorded if this fails again.
             let _ = journal.tidy(index);
+            // A whole retained version can still be restored without a
+            // delta. Once it is gone, never offer an unusable restore.
+            #[cfg(target_os = "linux")]
+            {
+                let path = journal.undo_path(index);
+                let r = &mut journal.records[index];
+                if r.phase == Phase::Completed
+                    && r.temporary.is_none()
+                    && let Some(undo) = &r.undo
+                    && let Err(error) = undo.check_delta(&path)
+                {
+                    r.phase = Phase::Conflict;
+                    r.message = Some(format!("Cannot use undo data: {error:#}"));
+                }
+            }
         }
         Ok(journal)
     }
@@ -771,7 +786,11 @@ impl Journal {
                 self.records[index].verify_versions(Phase::Completed)?;
                 if let Err(error) = storage::publish(&r.destination, &r.source) {
                     // Nothing moved, so there is no unfinished restore.
+                    #[cfg(target_os = "linux")]
+                    rebuilt.check(&temp)?;
                     fs::remove_file(temp)?;
+                    #[cfg(target_os = "linux")]
+                    storage::sync_dir(folder)?;
                     self.records[index] = r;
                     self.persist(index)?;
                     return Err(error);
@@ -843,8 +862,15 @@ impl Journal {
         storage::writable(&dir)?;
         storage::local(&dir, false)?;
         storage::space(&dir, stamp.size.saturating_add(1024 * 1024))?;
+        #[cfg(target_os = "linux")]
+        let directory = storage::Directory::read(&dir)?;
         let mut tmp = tag::temporary(&dir, &media::extension(name))?;
         tag::exact_copy(source, &mut tmp, cancel)?;
+        #[cfg(target_os = "linux")]
+        {
+            directory.check_stage(&mut tmp)?;
+            storage::check_spelling(&target)?;
+        }
         let prepared = Stamp::read(tmp.path())?;
         cancel.check()?;
         stamp.check(source)?;

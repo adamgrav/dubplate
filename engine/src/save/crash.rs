@@ -91,6 +91,62 @@ fn restart_across_save_and_restore() -> Result<()> {
 }
 
 #[test]
+fn missing_delta_requires_a_verified_whole_original() -> Result<()> {
+    for (point, retained) in [("Completed", true), ("displaced-removed", false)] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let log = interrupted(root, point)?;
+        fs::remove_file(log.with_extension("0.undo"))?;
+        let mut j = Journal::open(&log)?;
+        assert_eq!(j.records[0].can_restore(), retained);
+        if retained {
+            let original = fs::read(j.records[0].temporary.as_ref().unwrap())?;
+            j.restore(0)?;
+            assert_eq!(fs::read(root.join("original.flac"))?, original);
+            drop(j);
+            assert_eq!(Journal::open(&log)?.records[0].phase, Phase::Restored);
+        } else {
+            let edited = fs::read(&j.records[0].destination)?;
+            assert_eq!(j.records[0].phase, Phase::Conflict);
+            assert!(j.restore(0).is_err());
+            assert_eq!(fs::read(&j.records[0].destination)?, edited);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn changed_edition_keeps_the_whole_original_available_for_extraction() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let log = interrupted(root, "Completed")?;
+    let path = root.join("Sub/new.flac");
+    let mtime = fs::metadata(&path)?.modified()?;
+    let mut changed = fs::read(&path)?;
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&path, &changed)?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(mtime)?;
+    let mut j = Journal::open(&log)?;
+    let backup = j.records[0].temporary.clone().unwrap();
+    let original = fs::read(&backup)?;
+    assert_eq!(j.records[0].phase, Phase::Conflict);
+    assert!(j.restore(0).is_err());
+    assert!(j.cleanup(0).is_err());
+    let output = root.join("recovered.flac");
+    fs::write(root.join("RECOVERED.flac"), b"occupied")?;
+    assert!(j.extract(0, &output, &Cancel::default()).is_err());
+    assert!(!output.exists());
+    let copy = j.extract(0, &root.join("safe.flac"), &Cancel::default())?;
+    assert_eq!(fs::read(copy)?, original);
+    assert_eq!(fs::read(backup)?, original);
+    assert_eq!(fs::read(&path)?, changed);
+    Ok(())
+}
+
+#[test]
 fn a_modified_reconstruction_is_never_installed_on_restart() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let log = interrupted(tmp.path(), "restore-renamed")?;
