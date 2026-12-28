@@ -1,6 +1,6 @@
 //! Embedded image discovery and bounded thumbnail decoding.
 use anyhow::{Context, Result, ensure};
-use image::ImageReader;
+use image::{DynamicImage, ImageDecoder, ImageReader, metadata::Orientation};
 use lofty::{file::TaggedFileExt, probe::Probe};
 use std::io::Cursor;
 use std::path::Path;
@@ -38,10 +38,19 @@ impl Picture {
     pub fn digest(&self) -> [u8; 32] {
         blake3::hash(&self.data).into()
     }
+    /// The size as shown, after any rotation that the image asks for.
     pub fn dimensions(&self) -> Result<(u32, u32)> {
-        Ok(ImageReader::new(Cursor::new(&self.data[..]))
+        let mut decoder = ImageReader::new(Cursor::new(&self.data[..]))
             .with_guessed_format()?
-            .into_dimensions()?)
+            .into_decoder()?;
+        let (w, h) = decoder.dimensions();
+        Ok(match orientation(&mut decoder) {
+            Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH => (h, w),
+            _ => (w, h),
+        })
     }
     pub fn name(&self) -> &'static str {
         match self.kind {
@@ -86,7 +95,8 @@ impl Picture {
             .context("Choose an unused image name")?;
         Ok(())
     }
-    fn decode(&self) -> Result<image::DynamicImage> {
+    /// Decode upright. Encoding again drops the note that asks for rotation.
+    fn decode(&self) -> Result<DynamicImage> {
         ensure!(
             self.data.len() <= MAX_PICTURE_BYTES,
             "Picture exceeds 32 MiB"
@@ -103,8 +113,14 @@ impl Picture {
         limits.max_image_width = Some(12000);
         limits.max_image_height = Some(12000);
         limits.max_alloc = Some(192 * 1024 * 1024);
-        reader.limits(limits);
-        reader.decode().context("Cannot decode picture")
+        reader.limits(limits.clone());
+        let mut decoder = reader.into_decoder().context("Cannot decode picture")?;
+        limits.reserve(decoder.total_bytes())?;
+        decoder.set_limits(limits)?;
+        let orientation = orientation(&mut decoder);
+        let mut image = DynamicImage::from_decoder(decoder).context("Cannot decode picture")?;
+        image.apply_orientation(orientation);
+        Ok(image)
     }
     pub fn thumbnail(&self, side: u32) -> Result<Thumbnail> {
         let image = self.decode()?;
@@ -119,6 +135,11 @@ impl Picture {
             rgba: small.into_raw(),
         })
     }
+}
+
+/// Damaged camera details are no reason to refuse an image.
+fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
+    decoder.orientation().unwrap_or(Orientation::NoTransforms)
 }
 
 pub struct Thumbnail {
@@ -187,5 +208,34 @@ mod tests {
         pic.export(&path).unwrap();
         assert_eq!(image::image_dimensions(&path).unwrap(), (320, 320));
         assert!(pic.export(&path).is_err());
+    }
+    #[test]
+    fn a_rotated_photo_stays_upright_when_resized() {
+        // Stored on its side: the red top of the picture is at the left.
+        let stored = image::RgbImage::from_fn(200, 100, |x, _| {
+            image::Rgb(if x < 100 { [220, 0, 0] } else { [0, 0, 220] })
+        });
+        let mut data = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 95)
+            .encode_image(&stored)
+            .unwrap();
+        // An EXIF block with one entry, orientation 6: rotate 90 degrees clockwise.
+        let mut exif = b"\xff\xe1\0\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        exif.extend(b"\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0");
+        data.splice(2..2, exif);
+        let photo = Picture {
+            kind: 3,
+            description: String::new(),
+            mime: "image/jpeg".into(),
+            data: data.into(),
+        };
+        assert_eq!(photo.dimensions().unwrap(), (100, 200));
+        for picture in [photo.clone(), photo.resized(64).unwrap()] {
+            let shown = picture.thumbnail(64).unwrap();
+            assert_eq!((shown.w, shown.h), (32, 64));
+            let (top, bottom) = (&shown.rgba[..3], &shown.rgba[shown.rgba.len() - 4..]);
+            assert!(top[0] > 180 && top[2] < 60, "{top:?}");
+            assert!(bottom[2] > 180 && bottom[0] < 60, "{bottom:?}");
+        }
     }
 }
