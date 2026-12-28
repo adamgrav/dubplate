@@ -2,9 +2,11 @@
 # locked workspace and fixtures have been generated with full FFmpeg.
 { suite }:
 let
-  project = builtins.getFlake (toString ../.);
-  pkgs = import project.inputs.nixpkgs { system = "x86_64-linux"; };
-  tools = project.packages.x86_64-linux.media-tools;
+  # This is evaluated with -f so the two generated inputs below can be
+  # imported explicitly. Never copy the whole working tree into the store.
+  lock = builtins.fromJSON (builtins.readFile ../flake.lock);
+  pkgs = import (builtins.fetchTree lock.nodes.nixpkgs.locked) { system = "x86_64-linux"; };
+  tools = import ./media-tools.nix { inherit pkgs; };
   tests = builtins.path {
     path = suite;
     name = "engine-tests";

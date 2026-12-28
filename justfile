@@ -29,6 +29,7 @@ lint:
     bash -n scripts/windows/remote.sh
     bash -n fixtures/generate.sh
     bash -n scripts/test-linux-vm.sh
+    bash -n scripts/test-engine-consumer.sh
     node --check scripts/icon.cjs
     node --check scripts/bundle.cjs
     node --check scripts/simulate.cjs
@@ -50,6 +51,7 @@ check-engine: ensure-fixtures
     nixfmt --check flake.nix nix/*.nix
     bash -n fixtures/generate.sh
     bash -n scripts/test-linux-vm.sh
+    bash -n scripts/test-engine-consumer.sh
     cargo clippy --locked -p dubplate-engine --all-targets --all-features -- -D warnings
     cargo build --locked -p dubplate-engine
     mkdir -p {{quote(engine-temp)}}
@@ -59,6 +61,10 @@ check-engine-tools: ensure-fixtures
     nix build -L --out-link target/media-tools .#media-tools
     mkdir -p {{quote(engine-temp)}}
     TMPDIR={{quote(engine-temp)}} DUBPLATE_FFMPEG="$PWD/target/media-tools/bin" cargo test --locked -p dubplate-engine
+
+check-engine-consumer: ensure-fixtures
+    nix build -L --out-link target/media-tools .#media-tools
+    bash scripts/test-engine-consumer.sh
 
 [linux]
 test-engine-vm: ensure-fixtures
