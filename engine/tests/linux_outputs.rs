@@ -138,6 +138,11 @@ fn mount_boundaries_in_the_disposable_vm() -> Result<()> {
     assert!(storage::local(Path::new("/run"), false).is_err());
     assert!(storage::folder(root, &root.join("bind/new/a.flac"), true).is_err());
     assert!(!root.join("new").exists());
+    assert!(!root.join("bind/new").exists());
+    if root.join("sub").exists() {
+        assert!(storage::folder(root, &root.join("sub/new/a.flac"), true).is_err());
+        assert!(!root.join("sub/new").exists());
+    }
     Ok(())
 }
 
@@ -259,5 +264,47 @@ fn interrupted_copies_keep_only_a_recognizable_private_stage() -> Result<()> {
             assert_eq!(fs::read_dir(out)?.count(), 1);
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "reserves space on the disposable VM test disk only"]
+fn filesystem_full_during_staging() -> Result<()> {
+    use rustix::fs::{FallocateFlags, fallocate};
+    let root = Path::new("/mnt/work");
+    assert_eq!(std::env::var("DUBPLATE_VM_ROOT")?, "/mnt/work");
+    assert!(Path::new("/mnt/dubplate-test-disk").is_file());
+    assert!(fs2::total_space(root)? <= 1024 * 1024 * 1024);
+    let tmp = tempfile::tempdir_in(root)?;
+    let dir = tmp.path();
+    let item = source(dir)?;
+    let cancel = Cancel::default();
+    let out = dir.join("out");
+    fs::create_dir(&out)?;
+    let plan = save::Plan::build(vec![item.clone()], Mode::Copies(out.clone()), &cancel)?;
+    let filler = tempfile::tempfile_in(dir)?;
+    let result = save::run(plan, &dir.join("journal"), &cancel, |record| {
+        if record.phase == Phase::Staging {
+            // Reserve the remaining space only after the actual space checks.
+            let mut offset = 0;
+            for step in [64 << 20, 1 << 20, 256 << 10] {
+                loop {
+                    match fallocate(&filler, FallocateFlags::empty(), offset, step) {
+                        Ok(()) => offset += step,
+                        Err(rustix::io::Errno::NOSPC) => break,
+                        Err(e) => panic!("Cannot reserve test space: {e}"),
+                    }
+                }
+            }
+        }
+    });
+    filler.set_len(0)?;
+    let message = match result {
+        Ok(report) => report.error.expect("Unexpected success on a full disk"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(message.contains("os error 28"), "{message}");
+    item.track.stamp.check(&item.track.path)?;
+    assert_eq!(fs::read_dir(out)?.count(), 0);
     Ok(())
 }

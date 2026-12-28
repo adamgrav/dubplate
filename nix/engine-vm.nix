@@ -42,20 +42,23 @@ pkgs.testers.runNixOSTest {
     machine.start()
     machine.wait_for_unit("multi-user.target")
     project = shlex.quote(${root})
-    machine.succeed(f"mkdir -p {project}/engine {project}/target && cp -r ${samples} {project}/target/samples && chmod -R u+w {project}/target/samples")
+    machine.succeed(f"mkdir -p /mnt {project}/engine {project}/target && cp -r ${samples} {project}/target/samples && chmod -R u+w {project}/target/samples")
     for fs, device in [("ext4", "/dev/vdb"), ("btrfs", "/dev/vdc")]:
         with subtest(fs):
             machine.succeed(f"mkfs.{fs} {device} && mount {device} /mnt")
             machine.succeed("install -d -o editor -m 700 /mnt/work")
+            machine.succeed("touch /mnt/dubplate-test-disk")
             machine.succeed("mkdir /mnt/work/bind /mnt/work/readonly")
             machine.succeed("mount --bind /mnt/work /mnt/work/bind")
             machine.succeed("mount --bind /mnt/work /mnt/work/readonly && mount -o remount,bind,ro /mnt/work/readonly")
+            if fs == "btrfs":
+                machine.succeed("btrfs subvolume create /mnt/work/sub && chown editor /mnt/work/sub")
             cmd = (
                 "cd /mnt/work && export TMPDIR=/mnt/work DUBPLATE_VM_ROOT=/mnt/work "
                 "DUBPLATE_FFMPEG=${tools}/bin "
                 "DUBPLATE_PLOT_FONT=${pkgs.dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf; "
                 "set -e; for bin in ${tests}/*; do echo $bin; $bin --test-threads=2; done; "
-                "${tests}/linux_outputs --ignored"
+                "${tests}/linux_outputs --ignored --test-threads=1"
             )
             print(machine.succeed("su -s /bin/sh editor -c " + shlex.quote(cmd), timeout=600))
             machine.succeed("umount /mnt/work/readonly /mnt/work/bind && umount /mnt")
