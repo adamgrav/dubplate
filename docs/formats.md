@@ -120,7 +120,7 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    the decoded 32-bit integer PCM streams. Resampling and bit-depth reduction can
    change samples. A floating-point source that exceeds full scale is refused for
    lossless output, because whole-number samples would clip it.
-4. Direct updates require a writable local APFS volume and an owned, writable,
+4. On macOS, direct updates require a writable local APFS volume and an owned, writable,
    single-link file with ordinary permissions. The macOS document tracking flag
    is allowed on its own. Other flags block replacement. Dubplate copies filesystem
    metadata and checks permissions, ownership, creation and modification times,
@@ -129,6 +129,9 @@ known matching layout for surround, and a sample rate up to 192 kHz.
    staged version atomically, verifies it and then removes the original. A rename
    needs a second filesystem operation. The journal tracks
    each step.
+
+The [Linux engine](linux-engine.md#updating-originals) supports direct updates
+only for eligible FLACs in controlled local ext4 and Btrfs directories.
 
 On macOS, a new staging file can already have its own access entry in
 `com.apple.macl`. The system metadata copy can combine that entry with the

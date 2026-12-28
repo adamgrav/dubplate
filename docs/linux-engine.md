@@ -2,7 +2,8 @@
 
 The `dubplate-engine` crate runs headlessly on x86_64 Linux. An application can
 read tracks and artwork, analyze audio, preview edits, export edited copies and
-convert to new files. It needs no display, sound device, account or running
+convert to new files. It can also update eligible local FLACs and restore
+earlier versions. It needs no display, sound device, account or running
 service. The Rune desktop app remains a Mac and Windows application.
 
 ## Try it
@@ -87,3 +88,38 @@ after checking every result. The caller owns job persistence, source selection,
 quotas and the lifetime of those directories. A killed conversion can leave
 a hidden temporary file there. Retire a private batch only once its workers
 have stopped. Never remove hidden files by name from an unrelated directory.
+
+## Updating originals
+
+Use `save::Mode::Update` only after the user approves replacement. Build a
+fresh plan and call `save::run` with a private, persistent journal directory.
+Keep the journal and its undo files together. Never open journals from an
+untrusted source. Serialize saves, recovery and all other writers to the tree.
+File locks are advisory. A program with an open descriptor can ignore them.
+In particular, keep the tree out of reach of concurrent network clients.
+
+Direct updates support single-link regular FLAC files on writable local ext4
+and Btrfs. The caller must own the file and its source and destination folders.
+Use ordinary owner-readable and owner-writable files without execute or special
+bits. Group and public write access, directory ACLs and file flags other than
+the ordinary ext4 extent flag block updates. Only visible `user.*` file
+attributes are supported. A visible file ACL or security label blocks the
+operation. Unprivileged processes cannot see every privileged attribute.
+Avoid managed trees that rely on hidden metadata.
+
+Dubplate checks owner, group, permissions, modification time and supported
+attributes on the replacement. The inode, creation time and change time can
+change. Reading can update access time. A save verifies the encoded audio
+and reconstructs the original byte for byte from the edited file and its undo
+data before discarding the displaced original. The exchange is atomic per file.
+A requested rename is a separate no-replace operation on the same filesystem.
+
+After an interruption, enumerate `save::journals` and call `save::Journal::open`
+on the relevant journal. Opening can read entire files, finish cleanup and
+record the outcome. Run it off the UI thread. Check each record before acting.
+Use `restore(index)` when `can_restore()` is true. An occupied old name blocks
+restore. On a conflict, keep both versions and the journal. If
+`can_extract()` is true, use `extract` with a fresh name to copy the retained
+version. Reserve `cleanup` for explicitly discarding an unfinished stage or
+giving up recovery data. Compact undo depends on the saved version and cannot
+replace a separate backup.

@@ -13,8 +13,12 @@ even when the system temporary directory is on tmpfs.
 
 With KVM available to the Nix builder, `just test-engine-vm` compiles the
 locked engine tests and runs the binaries with the restricted media tools as
-an unprivileged user on fresh ext4 and Btrfs disks. It also checks a read-only
-mount and a bind mount. The VM receives only the test programs and synthetic
+an unprivileged user on fresh ext4 and Btrfs disks. It runs the otherwise
+ignored checks for mount boundaries, read-only storage, full disks, ownership,
+groups, ACLs and file flags. Recovery tests stop child processes during save
+and restore, then reopen the journal and compare the recovered bytes. These
+tests simulate process death while the OS keeps running. The VM receives
+only the test programs and synthetic
 fixtures as project inputs. It does not mount a host media directory.
 
 ## Pick a check
