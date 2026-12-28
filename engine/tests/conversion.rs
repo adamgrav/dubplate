@@ -588,3 +588,48 @@ fn measure_conversion() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn float_audio_above_full_scale_is_not_clipped_silently() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    // A sine on either side of full scale.
+    for (level, fits) in [(0.9f32, true), (1.25, false)] {
+        let input = dir.path().join(format!("{level}.wav"));
+        let samples: Vec<u8> = (0..48000)
+            .map(|n| (n as f32 * std::f32::consts::TAU / 48.).sin() * level)
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let size = samples.len() as u32;
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((36 + size).to_le_bytes());
+        wave.extend(b"WAVEfmt \x10\0\0\0");
+        wave.extend([3, 0, 1, 0]); // floating point, one channel
+        wave.extend(48000u32.to_le_bytes());
+        wave.extend(192000u32.to_le_bytes());
+        wave.extend([4, 0, 32, 0]);
+        wave.extend(b"data");
+        wave.extend(size.to_le_bytes());
+        wave.extend(samples);
+        std::fs::write(&input, wave)?;
+        for format in [Format::Wav, Format::Flac, Format::Aac] {
+            let mut settings = Settings::default();
+            settings.switch(format);
+            settings.template = format!("{level}/{format:?} {{title}}");
+            let track = media::read(&input, &cancel)?;
+            let mut patch = Patch::default();
+            patch.put(&track.tags, "TITLE", vec!["Tone".into()])?;
+            let item = Item { track, patch };
+            let plan = Plan::build(vec![item], dir.path(), settings, &cancel)?;
+            let result = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {});
+            if fits || !format.lossless() {
+                result?;
+            } else {
+                let message = format!("{:#}", result.unwrap_err());
+                assert!(message.contains("1.94 dB above full scale"), "{message}");
+                assert!(!plan.tasks[0].target.exists());
+            }
+        }
+    }
+    Ok(())
+}

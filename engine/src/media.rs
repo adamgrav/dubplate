@@ -243,6 +243,8 @@ fn display_file_type(ty: FileType) -> &'static str {
 #[derive(Deserialize, Debug)]
 pub struct StreamInfo {
     #[serde(default)]
+    pub sample_fmt: String,
+    #[serde(default)]
     pub codec_name: String,
     #[serde(default)]
     pub sample_rate: String,
@@ -298,7 +300,7 @@ pub fn probe(path: &Path, cancel: &Cancel) -> Result<ProbeInfo> {
     let mut cmd = tools::command("ffprobe");
     tools::input(&mut cmd, path)?;
     cmd.args(["-select_streams","a","-show_entries",
-        "stream=codec_name,sample_rate,channels,channel_layout,bits_per_raw_sample,bits_per_sample,duration,bit_rate:format=duration,bit_rate:format_tags:stream_tags",
+        "stream=codec_name,sample_fmt,sample_rate,channels,channel_layout,bits_per_raw_sample,bits_per_sample,duration,bit_rate:format=duration,bit_rate:format_tags:stream_tags",
         "-of","json"]);
     let info: ProbeInfo =
         serde_json::from_slice(&tools::output(&mut cmd, cancel, 4 * 1024 * 1024)?)?;

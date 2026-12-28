@@ -373,6 +373,7 @@ pub struct Plan {
     pub settings: Settings,
     pub tasks: Vec<Task>,
 }
+const LOSSLESS_SOURCES: &[&str] = &["FLAC", "WAV", "AIFF", "ALAC", "WavPack", "APE"];
 const TRANSFER: &[&str] = &[
     "TITLE",
     "SUBTITLE",
@@ -805,6 +806,64 @@ fn transfer(
     tag::prepare(&output, &patch, dir, cancel)
 }
 
+/// Floating-point audio can exceed full scale. Whole-number samples cannot, and
+/// comparing both files as whole numbers clips each the same way. Look first.
+fn check_headroom(t: &Track, format: Format, cancel: &Cancel) -> Result<()> {
+    if !format.lossless() || !LOSSLESS_SOURCES.contains(&t.codec.as_str()) {
+        return Ok(());
+    }
+    let probe = media::probe(&t.path, cancel)?;
+    if !["flt", "dbl"]
+        .iter()
+        .any(|p| probe.audio().sample_fmt.starts_with(p))
+    {
+        return Ok(());
+    }
+    let mut cmd = tools::command("ffmpeg");
+    tools::input(&mut cmd, &t.path)?;
+    cmd.args([
+        "-map",
+        "0:a:0",
+        "-c:a",
+        "pcm_f32le",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]);
+    let peak = tools::stream(
+        &mut cmd,
+        cancel,
+        Duration::from_secs(12 * 3600),
+        |mut input| {
+            let mut buf = vec![0; 128 * 1024];
+            let mut held = 0;
+            let mut peak = 0f32;
+            loop {
+                cancel.check()?;
+                let got = input.read(&mut buf[held..])?;
+                if got == 0 {
+                    break;
+                }
+                let (samples, rest) = buf[..held + got].as_chunks::<4>();
+                peak = samples
+                    .iter()
+                    .fold(peak, |p, b| p.max(f32::from_le_bytes(*b).abs()));
+                held = rest.len();
+                let end = samples.len() * 4;
+                buf.copy_within(end..end + held, 0);
+            }
+            Ok(peak)
+        },
+    )?;
+    ensure!(
+        peak <= 1.,
+        "This floating-point file peaks {:.2} dB above full scale and {} would clip it. Lower its level first or export a copy.",
+        (20. * peak.log10()).max(0.01),
+        format.label()
+    );
+    Ok(())
+}
+
 fn pcm(path: &Path, cancel: &Cancel) -> Result<(u64, blake3::Hash)> {
     let mut cmd = tools::command("ffmpeg");
     tools::input(&mut cmd, path)?;
@@ -897,10 +956,7 @@ fn verify(temp: &Path, task: &Task, settings: &Settings, cancel: &Cancel) -> Res
         && t.bits > 0
         && task.rate == t.rate
         && settings.format.lossless()
-        && matches!(
-            t.codec.as_str(),
-            "FLAC" | "WAV" | "AIFF" | "ALAC" | "WavPack" | "APE"
-        )
+        && LOSSLESS_SOURCES.contains(&t.codec.as_str())
     {
         ensure!(
             decoded == pcm(&t.path, cancel)?,
@@ -934,6 +990,7 @@ pub fn convert_verified(
     storage::space(&dir, task.required.saturating_mul(2))?;
     let tmp = tag::temporary(&dir, plan.settings.format.extension())?;
     let identity = media::Stamp::read(tmp.path())?;
+    check_headroom(t, plan.settings.format, cancel)?;
     encode(task, &plan.settings, tmp.path(), cancel, &mut report).context("Encoding failed")?;
     let after = media::Stamp::read(tmp.path())?;
     ensure!(
