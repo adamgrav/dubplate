@@ -666,13 +666,16 @@ impl Plan {
             let source = &task.item.track.path;
             task.item.track.stamp.check(source)?;
             // Find artwork that cannot be carried over before encoding anything.
-            artwork(&task.item, &settings).with_context(|| {
+            let pictures = artwork(&task.item, &settings).with_context(|| {
                 source
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned()
             })?;
+            for picture in pictures {
+                task.required = task.required.saturating_add(picture.data.len() as u64);
+            }
             task.target = root.join(&task.target);
             let existing = storage::folder(&root, &task.target, false)?;
             storage::local(&existing, false)?;
@@ -1090,36 +1093,26 @@ pub fn convert_verified(
     storage::local(&dir, false)?;
     ensure!(storage::missing(&task.target)?, "Output already exists");
     storage::space(&dir, task.required.saturating_mul(2))?;
-    #[cfg(target_os = "linux")]
-    let staging_dir = storage::Directory::read(&dir)?;
-    let tmp = tag::temporary(&dir, plan.settings.format.extension())?;
+    let staging = storage::Stage::new(&dir)?;
+    let mut tmp = tag::temporary(&dir, plan.settings.format.extension())?;
     let identity = media::Stamp::read(tmp.path())?;
     check_headroom(t, plan.settings.format, cancel)?;
-    let encoded = encode(task, &plan.settings, &tmp, cancel, &mut report);
-    #[cfg(target_os = "linux")]
-    let mut tmp = tmp;
-    #[cfg(target_os = "linux")]
-    staging_dir.check_stage(&mut tmp)?;
-    encoded.context("Encoding failed")?;
+    staging
+        .observe(&mut tmp, |file| {
+            encode(task, &plan.settings, file, cancel, &mut report)
+        })?
+        .context("Encoding failed")?;
     let after = media::Stamp::read(tmp.path())?;
     ensure!(
         identity.inode == after.inode && identity.device == after.device,
         "Temporary output changed"
     );
-    report(Progress::Transferring);
-    #[cfg(target_os = "linux")]
-    {
-        staging_dir.check_stage(&mut tmp)?;
-        after.check(tmp.path())?;
-    }
-    let tmp =
+    staging.observe(&mut tmp, |_| report(Progress::Transferring))?;
+    after.check(tmp.path())?;
+    let mut tmp =
         transfer(tmp, task, &plan.settings, &dir, cancel).context("Metadata transfer failed")?;
-    #[cfg(target_os = "linux")]
-    let mut tmp = tmp;
     let before = media::Stamp::read(tmp.path())?;
-    report(Progress::Checking);
-    #[cfg(target_os = "linux")]
-    staging_dir.check_stage(&mut tmp)?;
+    staging.observe(&mut tmp, |_| report(Progress::Checking))?;
     before.check(tmp.path())?;
     verify(tmp.path(), task, &plan.settings, cancel).context("Output verification failed")?;
     tmp.as_file().sync_all()?;
@@ -1129,8 +1122,7 @@ pub fn convert_verified(
         storage::canonicalize(&dir)? == dir,
         "Destination folder changed"
     );
-    #[cfg(target_os = "linux")]
-    staging_dir.check_stage(&mut tmp)?;
+    staging.check(&mut tmp)?;
     before.check(tmp.path())?;
     storage::publish(tmp.path(), &task.target)?;
     #[cfg(target_os = "linux")]

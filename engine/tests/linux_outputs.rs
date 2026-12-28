@@ -360,3 +360,50 @@ fn moving_a_directory_during_encoding_keeps_the_new_location_untouched() -> Resu
     );
     item.track.stamp.check(&item.track.path)
 }
+
+#[test]
+fn unwinding_a_callback_does_not_remove_a_replacement() -> Result<()> {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    for copy in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let item = source(root)?;
+        let cancel = Cancel::default();
+        let out = root.join("output");
+        fs::create_dir(&out)?;
+        let replace = || {
+            let path = fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, b"unrelated").unwrap();
+            panic!("simulated consumer panic");
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+            if copy {
+                let plan =
+                    save::Plan::build(vec![item.clone()], Mode::Copies(out.clone()), &cancel)?;
+                save::run(plan, &root.join("journal"), &cancel, |r| {
+                    if r.phase == Phase::Prepared {
+                        replace()
+                    }
+                })?;
+            } else {
+                let plan =
+                    convert::Plan::build(vec![item.clone()], &out, Settings::default(), &cancel)?;
+                convert::convert(&plan, &plan.tasks[0], &cancel, |p| {
+                    if matches!(p, Progress::Checking) {
+                        replace()
+                    }
+                })?;
+            }
+            Ok(())
+        }));
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&out)?.count(), 1);
+        assert_eq!(
+            fs::read(fs::read_dir(&out)?.next().unwrap()?.path())?,
+            b"unrelated"
+        );
+        item.track.stamp.check(&item.track.path)?;
+    }
+    Ok(())
+}

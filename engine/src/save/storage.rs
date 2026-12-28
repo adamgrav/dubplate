@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::fs as stdfs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -19,6 +20,48 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// Keep the staging name bound to the open file through caller callbacks.
+pub(crate) struct Stage {
+    #[cfg(target_os = "linux")]
+    directory: Directory,
+}
+
+impl Stage {
+    pub(crate) fn new(_directory: &Path) -> Result<Self> {
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            directory: Directory::read(_directory)?,
+        })
+    }
+
+    pub(crate) fn check(&self, _tmp: &mut NamedTempFile) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.directory.check_stage(_tmp)?;
+        Ok(())
+    }
+
+    pub(crate) fn observe<T>(
+        &self,
+        tmp: &mut NamedTempFile,
+        run: impl FnOnce(&NamedTempFile) -> T,
+    ) -> Result<T> {
+        #[cfg(not(target_os = "linux"))]
+        return Ok(run(tmp));
+        #[cfg(target_os = "linux")]
+        {
+            use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+            // A callback can panic after moving the directory or the file.
+            // Only re-arm cleanup for our inode, even while unwinding.
+            tmp.disable_cleanup(true);
+            let result = catch_unwind(AssertUnwindSafe(|| run(tmp)));
+            let checked = self.check(tmp);
+            let value = result.unwrap_or_else(|panic| resume_unwind(panic));
+            checked?;
+            Ok(value)
+        }
+    }
+}
 
 /// Resolve links. Windows paths avoid the verbatim prefix when they can.
 pub fn canonicalize(path: &Path) -> Result<PathBuf> {

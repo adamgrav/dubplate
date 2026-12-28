@@ -56,8 +56,7 @@ fn perform(
         storage::device(&folder)? == step.device,
         "Output volume changed"
     );
-    #[cfg(target_os = "linux")]
-    let staging_dir = storage::Directory::read(&folder)?;
+    let staging_dir = storage::Stage::new(&folder)?;
     storage::space(&folder, step.required)?;
     let mut tmp = tag::temporary(&folder, &media::extension(&t.path))?;
     let staging = &mut j.records[index];
@@ -65,9 +64,7 @@ fn perform(
     staging.temporary = Some(tmp.path().to_path_buf());
     staging.prepared = Some(Stamp::read(tmp.path())?);
     j.persist(index)?;
-    report(&j.records[index]);
-    #[cfg(target_os = "linux")]
-    staging_dir.check_stage(&mut tmp)?;
+    staging_dir.observe(&mut tmp, |_| report(&j.records[index]))?;
     stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
         storage::preserve(t, &tmp)?;
@@ -79,9 +76,7 @@ fn perform(
     j.records[index].prepared = Some(prepared);
     j.records[index].phase = Phase::Prepared;
     j.persist(index)?;
-    report(&j.records[index]);
-    #[cfg(target_os = "linux")]
-    staging_dir.check_stage(&mut tmp)?;
+    staging_dir.observe(&mut tmp, |_| report(&j.records[index]))?;
     cancel.check()?;
     t.stamp.check(&t.path)?;
     t.stamp.check(&step.source)?;
