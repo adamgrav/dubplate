@@ -129,8 +129,11 @@ impl Row {
     pub fn shown(&self) -> Option<&Track> {
         self.edited.as_ref().or(self.track.as_ref())
     }
-    pub fn sync(&mut self, history: &dubplate_engine::edit::History) {
+    pub fn sync(&mut self, history: &mut dubplate_engine::edit::History) {
         self.conflict = false;
+        if let Some(t) = &self.track {
+            history.relocate(t);
+        }
         let earlier = self.edited.take();
         if let Some(t) = &self.track
             && let Some(entry) = history.pending().get(&self.path)

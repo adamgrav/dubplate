@@ -23,6 +23,8 @@ struct StoredPicture {
 #[derive(Serialize, Deserialize)]
 struct Stored {
     stamp: Stamp,
+    #[serde(default)]
+    source: Option<[u8; 32]>,
     fields: Tags,
     name: Option<PathBuf>,
     art: BTreeMap<u8, Option<StoredPicture>>,
@@ -154,6 +156,7 @@ impl Session {
                 path.clone(),
                 Stored {
                     stamp: entry.stamp,
+                    source: entry.source,
                     fields: entry.patch.fields.clone(),
                     name: entry.patch.name.clone(),
                     art,
@@ -240,6 +243,7 @@ fn decode(base: &Path, bytes: &[u8]) -> Result<Drafts> {
             path,
             Entry {
                 stamp: item.stamp,
+                source: item.source,
                 patch: Patch {
                     name: item.name,
                     fields: item.fields,

@@ -280,7 +280,7 @@ impl State {
         self.editor.revision += 1;
         for path in paths {
             if let Some(&i) = self.library.index.get(&path) {
-                self.library.rows[i].sync(&self.editor.history);
+                self.library.rows[i].sync(&mut self.editor.history);
             }
         }
         if rebind {

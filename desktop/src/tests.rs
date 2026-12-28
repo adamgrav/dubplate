@@ -1324,6 +1324,47 @@ fn reload_keeps_filter_order_selection_and_marks_external_edits() {
 }
 
 #[test]
+fn a_draft_survives_changes_that_leave_the_file_alone() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("01.flac");
+    std::fs::copy(library::samples().join("01.flac"), &path).unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    rt.frame(DT);
+    rt.drop_files(vec![d.path().into()], Some((400., 300.)));
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.scan.is_none()
+    });
+    rt.state.set_field("ALBUM", vec!["Draft".into()]);
+    let stamp = rt
+        .state
+        .library
+        .current()
+        .unwrap()
+        .track
+        .as_ref()
+        .unwrap()
+        .stamp;
+    // This moves the change time, like a new Finder tag would.
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    for time in [std::time::SystemTime::UNIX_EPOCH, modified] {
+        file.set_modified(time).unwrap();
+    }
+    drop(file);
+    rt.key(KeyEvent::from(Key::Command('r')));
+    wait(&mut rt, |s| {
+        s.library.loaded == 1 && s.library.scan.is_none()
+    });
+    let row = rt.state.library.current().unwrap();
+    // Windows stamps leave out the change time.
+    assert_eq!(row.track.as_ref().unwrap().stamp != stamp, cfg!(unix));
+    assert_eq!(row.shown().unwrap().get("ALBUM"), "Draft");
+    assert_eq!(rt.state.editor.conflicts, 0);
+    rt.state.set_field("TITLE", vec!["Still editable".into()]);
+    assert_eq!(rt.state.library.track().unwrap().title(), "Still editable");
+}
+
+#[test]
 fn guide_preserves_the_working_album() {
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
     open_demo(&mut rt);

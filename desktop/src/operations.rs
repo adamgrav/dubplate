@@ -810,7 +810,7 @@ impl State {
                         row.error = Some(msg);
                     }
                 }
-                row.sync(&self.editor.history);
+                row.sync(&mut self.editor.history);
             }
         }
         self.library.bytes = self

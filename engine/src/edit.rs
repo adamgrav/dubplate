@@ -360,7 +360,23 @@ pub fn collision_key(path: &Path) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub stamp: Stamp,
+    /// A digest of the tags that were edited. Drafts up to 0.3.0 have none.
+    pub source: Option<[u8; 32]>,
     pub patch: Patch,
+}
+impl Entry {
+    /// Remounting a drive can change its device number, and the system can
+    /// touch attributes. Neither writes to the file. A tag editor can restore
+    /// the modification time, so a new change time also needs the same tags.
+    fn describes(&self, t: &Track) -> bool {
+        let (old, new) = (self.stamp, t.stamp);
+        (old.inode, old.size, old.modified) == (new.inode, new.size, new.modified)
+            && (old.changed == new.changed || self.source == Some(digest(&t.tags)))
+    }
+}
+fn digest(tags: &Tags) -> [u8; 32] {
+    let bytes = serde_json::to_vec(tags).expect("tags are plain text");
+    blake3::hash(&bytes).into()
 }
 /// Every keystroke looks up each selected track several times. Ordered maps
 /// compare paths by component, which dominated typing in large selections.
@@ -400,6 +416,18 @@ impl History {
         let slot = Arc::new(Mutex::new(Some(self.pending.clone())));
         self.lent = Some(Snapshot(slot.clone()));
         Snapshot(slot)
+    }
+    /// Keep a draft whose file still has the same contents. Call this whenever
+    /// a track or a draft for it arrives, before comparing their stamps.
+    pub fn relocate(&mut self, t: &Track) {
+        if self
+            .pending
+            .get(&t.path)
+            .is_some_and(|e| e.stamp != t.stamp && e.describes(t))
+            && let Some(entry) = Arc::make_mut(&mut self.pending).get_mut(&t.path)
+        {
+            entry.stamp = t.stamp;
+        }
     }
     fn current(&self, t: &Track) -> Result<Option<&Entry>> {
         let Some(e) = self.pending.get(&t.path) else {
@@ -450,9 +478,12 @@ impl History {
             update(i, t, &mut patch)?;
             let entry = (!patch.is_empty()).then_some(Entry {
                 stamp: t.stamp,
+                source: before
+                    .and_then(|e| e.source)
+                    .or_else(|| Some(digest(&t.tags))),
                 patch,
             });
-            if before != entry.as_ref() {
+            if before.map(|e| &e.patch) != entry.as_ref().map(|e| &e.patch) {
                 changes.push((t.path.clone(), entry));
             }
         }
@@ -782,6 +813,40 @@ mod tests {
         h.saved(path);
         let drafts = waiting.take().unwrap();
         assert!(drafts.contains_key(path) && !h.pending().contains_key(path));
+        Ok(())
+    }
+    #[test]
+    fn a_draft_follows_its_file_until_the_contents_change() -> Result<()> {
+        let track = album().remove(0);
+        let mut h = History::default();
+        h.edit([&track], None, |_, t, p| {
+            p.put(&t.tags, "TITLE", vec!["Draft".into()])
+        })?;
+        let usable = |mut h: History, change: &dyn Fn(&mut Track)| {
+            let mut t = track.clone();
+            change(&mut t);
+            h.relocate(&t);
+            h.patch(&t).is_ok()
+        };
+        let restored = |known: bool| {
+            let mut drafts = h.pending().clone();
+            if !known {
+                drafts.get_mut(&track.path).unwrap().source = None;
+            }
+            History::restore(drafts)
+        };
+        let retag = |t: &mut Track| {
+            t.stamp.changed.0 += 1;
+            t.tags.insert("TITLE".into(), vec!["Elsewhere".into()]);
+        };
+        assert!(usable(restored(true), &|t| t.stamp.device += 1));
+        assert!(usable(restored(true), &|t| t.stamp.changed.0 += 1));
+        assert!(!usable(restored(true), &retag));
+        assert!(!usable(restored(true), &|t| t.stamp.modified.0 += 1));
+        assert!(!usable(restored(true), &|t| t.stamp.size += 1));
+        assert!(!usable(restored(true), &|t| t.stamp.inode += 1));
+        assert!(usable(restored(false), &|t| t.stamp.device += 1));
+        assert!(!usable(restored(false), &|t| t.stamp.changed.0 += 1));
         Ok(())
     }
     #[test]

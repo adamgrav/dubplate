@@ -487,7 +487,7 @@ impl State {
                     Found::Tracks(batch) => {
                         for (index, track) in batch {
                             self.library.loaded(index, track);
-                            self.library.rows[index].sync(&self.editor.history);
+                            self.library.rows[index].sync(&mut self.editor.history);
                         }
                     }
                     Found::Error(message) => {
