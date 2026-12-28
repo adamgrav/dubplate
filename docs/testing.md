@@ -5,6 +5,18 @@ the generated [Tidal Studies album](../fixtures/README.md) and disposable files.
 Use a writable local APFS volume for the recovery tests, or NTFS on Windows. Keep `target/samples/` reserved
 for the generator. The automated tests do not send sound to an output device.
 
+## Linux engine checks
+
+On x86_64 Linux follow the [engine guide](linux-engine.md). Use a checkout
+on writable ext4 or Btrfs. The engine recipes put test files under `target/`
+even when the system temporary directory is on tmpfs.
+
+With KVM available to the Nix builder, `just test-engine-vm` compiles the
+locked engine tests and runs the binaries with the restricted media tools as
+an unprivileged user on fresh ext4 and Btrfs disks. It also checks a read-only
+mount and a bind mount. The VM receives only the test programs and synthetic
+fixtures as project inputs. It does not mount a host media directory.
+
 ## Pick a check
 
 | Command | What it exercises |

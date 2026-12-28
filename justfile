@@ -63,6 +63,7 @@ check-engine-tools: ensure-fixtures
     TMPDIR={{quote(engine-temp)}} DUBPLATE_FFMPEG="$PWD/target/media-tools/bin" cargo test --locked -p dubplate-engine
 
 check-engine-consumer: ensure-fixtures
+    cargo build --locked -p dubplate-engine
     nix build -L --out-link target/media-tools .#media-tools
     bash scripts/test-engine-consumer.sh
 

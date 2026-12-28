@@ -39,4 +39,9 @@ consumer="$CARGO_TARGET_DIR/debug/edition-consumer"
 "$consumer" "$work/input.flac" "$work/out"
 test -s "$work/out/input.m4a"
 cmp "$work/input.flac" target/samples/01.flac
-"$DUBPLATE_FFMPEG/ffprobe" -v error -select_streams a:0 -show_entries stream=codec_name,channels,sample_rate,bit_rate:format_tags=title "$work/out/input.m4a"
+"$DUBPLATE_FFMPEG/ffprobe" -v error -select_streams a:0 \
+    -show_entries stream=codec_name,channels,sample_rate,bit_rate:format_tags=title \
+    "$work/out/input.m4a" | tee "$work/probe"
+for field in codec_name=aac channels=2 sample_rate=48000 "TAG:title=Breakwater (Everyday)"; do
+    grep -Fxq "$field" "$work/probe"
+done

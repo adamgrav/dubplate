@@ -14,6 +14,17 @@ let
   samples = builtins.path {
     path = ../target/samples;
     name = "samples";
+    filter =
+      path: type:
+      type == "regular"
+      && builtins.elem (baseNameOf path) [
+        "01.flac"
+        "02.flac"
+        "03.m4a"
+        "04.mp3"
+        "05.flac"
+        "cover.jpg"
+      ];
   };
   # Tests refer to CARGO_MANIFEST_DIR/../target/samples at compile time.
   root = builtins.toJSON (toString ../.);
@@ -38,6 +49,7 @@ pkgs.testers.runNixOSTest {
     ];
   };
   testScript = ''
+    from datetime import timedelta
     import shlex
     machine.start()
     machine.wait_for_unit("multi-user.target")
@@ -60,7 +72,7 @@ pkgs.testers.runNixOSTest {
                 "set -e; for bin in ${tests}/*; do echo $bin; $bin --test-threads=2; done; "
                 "${tests}/linux_outputs --ignored --test-threads=1"
             )
-            print(machine.succeed("su -s /bin/sh editor -c " + shlex.quote(cmd), timeout=600))
+            print(machine.succeed("su -s /bin/sh editor -c " + shlex.quote(cmd), timeout=timedelta(minutes=10)))
             machine.succeed("umount /mnt/work/readonly /mnt/work/bind && umount /mnt")
   '';
 }

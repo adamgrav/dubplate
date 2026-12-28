@@ -204,7 +204,8 @@ for a development window, `just check` for the workspace and `just simulate`
 for randomized interaction tests. The [testing guide](docs/testing.md) covers
 replay, visual checks, independent verification and profiling.
 
-The [Rust engine](engine/src) owns media, edits and file operations. The
+The [Rust engine](engine/src) owns media, edits and file operations. It can
+also run [headlessly on x86_64 Linux](docs/linux-engine.md). The
 [desktop](desktop/src) uses [Rune](https://github.com/anomalyco/rune) throughout.
 Keep slow work off the UI thread, test changes with generated material, and
 include a focused regression test with a fix. Use Conventional Commits. Reproduce
