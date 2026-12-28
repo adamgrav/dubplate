@@ -67,6 +67,10 @@ pub struct Record {
     /// existed kept the whole original at `temporary` instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Undo>,
+    /// An unfinished undo delta or restore, before it takes its final role.
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) scratch: Option<(PathBuf, Stamp)>,
 }
 impl Record {
     pub fn can_restore(&self) -> bool {
@@ -350,6 +354,8 @@ impl Journal {
                 retained: None,
                 recovered: None,
                 undo: None,
+                #[cfg(target_os = "linux")]
+                scratch: None,
             });
             journal.append(index)?;
         }
@@ -377,6 +383,66 @@ impl Journal {
     }
     pub(super) fn undo_path(&self, index: usize) -> PathBuf {
         self.path.with_extension(format!("{index}.undo"))
+    }
+    pub(super) fn register_scratch(&mut self, _index: usize, _path: &Path) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            self.records[_index].scratch = Some((_path.into(), Stamp::read(_path)?));
+            self.persist(_index)?;
+        }
+        Ok(())
+    }
+
+    /// These files have no committed content yet. Never unlink an unknown
+    /// name, even in a private journal directory, after a process exit.
+    #[cfg(target_os = "linux")]
+    fn discard_scratch(&mut self, index: usize) -> Result<()> {
+        let r = &self.records[index];
+        let Some((path, stamp)) = &r.scratch else {
+            return Ok(());
+        };
+        let delta = r.undo.is_none();
+        let (dir, prefix) = if delta {
+            (parent(&self.path)?, ".dubplate-delta-")
+        } else {
+            (parent(&r.destination)?, ".dubplate-")
+        };
+        ensure!(
+            r.update
+                && parent(path)? == dir
+                && path != &r.destination
+                && path != &r.source
+                && path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .starts_with(prefix),
+            "Unexpected unfinished recovery file"
+        );
+        storage::local(dir, true)?;
+        let mut path = path.clone();
+        // A crash between publishing the delta and marking the edit
+        // prepared leaves the same inode at its final name.
+        if delta && missing(&path)? {
+            path = self.undo_path(index);
+        }
+        if !missing(&path)? {
+            let _lock = storage::hold(&path)?;
+            let now = Stamp::read(&path)?;
+            ensure!(
+                now.device == stamp.device && now.inode == stamp.inode,
+                "Recovery file was replaced"
+            );
+            if let Some(undo) = &r.undo {
+                r.verify_versions(Phase::Completed)?;
+                undo.verify_rebuild(&r.destination, &self.undo_path(index))?;
+            }
+            now.check(&path)?;
+            fs::remove_file(&path)?;
+            storage::sync_dir(dir)?;
+        }
+        self.records[index].scratch = None;
+        self.persist(index)
     }
     fn forget_undo(&mut self, index: usize) -> Result<()> {
         if self.records[index].undo.is_some() {
@@ -422,6 +488,8 @@ impl Journal {
     /// Remove the hidden file that a verified update or restore displaced.
     /// Leave anything whose identity isn't in the record.
     pub(super) fn tidy(&mut self, index: usize) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.discard_scratch(index)?;
         let r = &self.records[index];
         let (Some(undo), Some(tmp)) = (&r.undo, &r.temporary) else {
             return Ok(());
@@ -455,6 +523,12 @@ impl Journal {
                 "The displaced file changed"
             );
             fs::remove_file(tmp)?;
+            #[cfg(all(test, target_os = "linux"))]
+            super::crash::stop(if r.phase == Phase::Restored {
+                "restore-cleaned"
+            } else {
+                "displaced-removed"
+            });
             storage::sync_dir(parent(tmp)?)?;
         }
         let restored = r.phase == Phase::Restored;
@@ -553,6 +627,10 @@ impl Journal {
     }
 
     pub fn restore(&mut self, index: usize) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if self.records.get(index).is_some_and(|r| r.scratch.is_some()) {
+            self.discard_scratch(index)?;
+        }
         let r = self
             .records
             .get(index)
@@ -655,6 +733,7 @@ impl Journal {
                 "The file changed after this save"
             );
             let mut tmp = tag::temporary(folder, &media::extension(&r.destination))?;
+            self.register_scratch(index, tmp.path())?;
             #[cfg(target_os = "linux")]
             {
                 _replacement = storage::hold(tmp.path())?;
@@ -665,6 +744,8 @@ impl Journal {
                 tmp.as_file_mut(),
                 &cancel,
             )?;
+            #[cfg(all(test, target_os = "linux"))]
+            super::crash::stop("restore-written");
             ensure!(
                 undo::digest(tmp.path(), &cancel)? == undo.before,
                 "The undo data does not match this file"
@@ -683,6 +764,8 @@ impl Journal {
             self.persist(index)?;
             let (_file, temp) = tmp.keep()?;
             storage::sync_dir(folder)?;
+            #[cfg(all(test, target_os = "linux"))]
+            super::crash::stop("restore-ready");
             if moved {
                 #[cfg(target_os = "linux")]
                 self.records[index].verify_versions(Phase::Completed)?;
@@ -694,6 +777,8 @@ impl Journal {
                     return Err(error);
                 }
                 storage::sync_dir(folder)?;
+                #[cfg(all(test, target_os = "linux"))]
+                super::crash::stop("restore-renamed");
             }
         } else {
             _hold = Some(storage::hold(&r.source)?);
@@ -718,6 +803,8 @@ impl Journal {
         #[cfg(target_os = "linux")]
         r.verify_versions(Phase::Restoring)?;
         storage::exchange(&r.source, temp)?;
+        #[cfg(all(test, target_os = "linux"))]
+        super::crash::stop("restore-exchanged");
         storage::sync_dir(parent(&r.source)?)?;
         storage::sync_dir(parent(temp)?)?;
         ensure!(
@@ -777,6 +864,10 @@ impl Journal {
     }
     /// Called only on an explicit cleanup action, never during startup or save.
     pub fn cleanup(&mut self, index: usize) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if self.records.get(index).is_some_and(|r| r.scratch.is_some()) {
+            self.discard_scratch(index)?;
+        }
         let r = self.records.get(index).context("No such operation")?;
         ensure!(
             r.can_clean() && r.infer()? == r.phase,
@@ -843,6 +934,8 @@ pub fn settle(base: &Path) -> Result<usize> {
     for path in journals(base)? {
         let mut pending = std::collections::HashSet::new();
         let mut copies = std::collections::HashSet::new();
+        #[cfg(target_os = "linux")]
+        let mut scratch = std::collections::HashSet::new();
         let mut displaced = std::collections::HashMap::new();
         for line in BufReader::new(File::open(&path)?).split(b'\n') {
             // History reports damaged journals. One in use can be unreadable.
@@ -860,6 +953,12 @@ pub fn settle(base: &Path) -> Result<usize> {
                 }
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if record.scratch.is_some() {
+                scratch.insert(record.index);
+            } else {
+                scratch.remove(&record.index);
+            }
             // Records from before undo data existed keep their originals.
             let finished =
                 record.undo.is_some() && !matches!(record.phase, Phase::Conflict | Phase::Cleaned);
@@ -873,6 +972,8 @@ pub fn settle(base: &Path) -> Result<usize> {
             .flatten()
             .any(|tmp| !missing(&tmp).unwrap_or(true));
         pending.retain(|tmp| storage::unsettled(tmp));
+        #[cfg(target_os = "linux")]
+        let displaced = displaced || !scratch.is_empty();
         if pending.is_empty() && !displaced && copies.is_empty() {
             continue;
         }

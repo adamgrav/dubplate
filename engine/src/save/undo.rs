@@ -47,7 +47,13 @@ pub(super) fn digest(path: &Path, cancel: &Cancel) -> Result<String> {
 
 /// Write the undo file for replacing `original` with `edited`, then prove that
 /// it reproduces every byte before the original can be removed.
-pub(super) fn record(original: &Path, edited: &Path, path: &Path, cancel: &Cancel) -> Result<Undo> {
+pub(super) fn record(
+    original: &Path,
+    edited: &Path,
+    path: &Path,
+    cancel: &Cancel,
+    register: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Undo> {
     let old = std::fs::metadata(original)?.len();
     let new = std::fs::metadata(edited)?.len();
     let head = common_start(original, edited, cancel)?;
@@ -74,7 +80,10 @@ pub(super) fn record(original: &Path, edited: &Path, path: &Path, cancel: &Cance
     let (cost, plan) = best.context("No undo data")?;
     let folder = parent(path)?;
     super::storage::space(folder, cost.saturating_add(65536))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".dubplate-delta-")
+        .tempfile_in(folder)?;
+    register(tmp.path())?;
     {
         let mut out = BufWriter::new(tmp.as_file_mut());
         out.write_all(MAGIC)?;
@@ -84,6 +93,8 @@ pub(super) fn record(original: &Path, edited: &Path, path: &Path, cancel: &Cance
         out.flush()?;
     }
     tmp.as_file().sync_all()?;
+    #[cfg(all(test, target_os = "linux"))]
+    super::crash::stop("delta-written");
     let before = digest(original, cancel)?;
     let mut hash = blake3::Hasher::new();
     rebuild(edited, tmp.path(), &mut hash, cancel)?;
@@ -458,7 +469,7 @@ mod tests {
             fs::write(&a, &old)?;
             fs::write(&b, &new)?;
             let path = dir.path().join(format!("{n}.undo"));
-            let undo = record(&a, &b, &path, &cancel)?;
+            let undo = record(&a, &b, &path, &cancel, |_| Ok(()))?;
             let mut out = vec![];
             rebuild(&b, &path, &mut out, &cancel)?;
             assert!(out == old, "case {n}");

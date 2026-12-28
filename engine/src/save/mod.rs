@@ -2,6 +2,8 @@
 //! Before atomic exchange we relinquish the tempfile's automatic cleanup: its
 //! path will hold the original and must survive an error, a panic or a crash.
 //! Once the update is verified, a compact undo record takes its place.
+#[cfg(all(test, target_os = "linux"))]
+mod crash;
 mod journal;
 mod plan;
 pub mod storage;
@@ -76,7 +78,15 @@ fn perform(
     stage(t, &step.item.patch, &mut tmp, cancel)?;
     if update {
         storage::preserve(t, &tmp)?;
-        let undo = undo::record(&t.path, tmp.path(), &j.undo_path(index), cancel)?;
+        let undo = undo::record(&t.path, tmp.path(), &j.undo_path(index), cancel, |path| {
+            j.register_scratch(index, path)
+        })?;
+        #[cfg(all(test, target_os = "linux"))]
+        crash::stop("delta-published");
+        #[cfg(target_os = "linux")]
+        {
+            j.records[index].scratch = None;
+        }
         j.records[index].undo = Some(undo);
     }
     let prepared = Stamp::read(tmp.path())?;
@@ -119,6 +129,8 @@ fn perform(
     let (_handle, temp) = tmp.keep()?;
     if update {
         storage::exchange(&step.source, &temp)?;
+        #[cfg(all(test, target_os = "linux"))]
+        crash::stop("exchanged");
         sync_dir(parent(&step.source)?)?;
         sync_dir(&folder)?;
         if !matches(&temp, t.stamp) || !matches(&step.source, prepared) {
@@ -153,6 +165,8 @@ fn perform(
                 }
                 return Err(error);
             }
+            #[cfg(all(test, target_os = "linux"))]
+            crash::stop("renamed");
             sync_dir(parent(&step.source)?)?;
         }
     } else {
