@@ -12,14 +12,26 @@ pub(super) fn stop(point: &str) {
 }
 
 fn child(root: &Path) -> Result<()> {
+    if env::var("DUBPLATE_TEST_STOP").as_deref() == Ok("cleanup-removed") {
+        let log = journals(&root.join("journal"))?.remove(0);
+        Journal::open(&log)?.cleanup(0)?;
+        panic!("Missed cleanup stop");
+    }
     let source = root.join("original.flac");
     let cancel = Cancel::default();
     let track = media::read(&source, &cancel)?;
     let mut patch = Patch::default();
     patch.put(&track.tags, "TITLE", vec!["Changed".into()])?;
-    patch.rename(&source, "Sub/new.flac".into())?;
+    if env::var_os("DUBPLATE_TEST_IN_PLACE").is_none() {
+        patch.rename(&source, "Sub/new.flac".into())?;
+    }
     let plan = Plan::build(vec![Item { track, patch }], Mode::Update, &cancel)?;
     let report = run(plan, &root.join("journal"), &cancel, |r| {
+        if r.phase == Phase::Swapped
+            && env::var("DUBPLATE_TEST_STOP").as_deref() == Ok("rolled-back")
+        {
+            fs::write(&r.destination, b"late arrival").unwrap();
+        }
         stop(&format!("{:?}", r.phase))
     })?;
     assert_eq!(report.error, None);
@@ -29,11 +41,20 @@ fn child(root: &Path) -> Result<()> {
 
 fn interrupted(root: &Path, point: &str) -> Result<std::path::PathBuf> {
     let source = root.join("original.flac");
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
-        &source,
-    )?;
-    let result = process::Command::new(env::current_exe()?)
+    if point != "cleanup-removed" {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
+            &source,
+        )?;
+    }
+    let mut command = process::Command::new(env::current_exe()?);
+    let point = if let Some(point) = point.strip_prefix("in-place/") {
+        command.env("DUBPLATE_TEST_IN_PLACE", "1");
+        point
+    } else {
+        point
+    };
+    let result = command
         .args(["--exact", "save::crash::restart_across_save_and_restore"])
         .env("DUBPLATE_TEST_DIR", root)
         .env("DUBPLATE_TEST_STOP", point)
@@ -57,6 +78,7 @@ fn restart_across_save_and_restore() -> Result<()> {
         ("Prepared", Prepared),
         ("exchanged", Swapped),
         ("Swapped", Swapped),
+        ("rolled-back", Restored),
         ("renamed", Completed),
         ("Completed", Completed),
         ("displaced-removed", Completed),
@@ -65,6 +87,9 @@ fn restart_across_save_and_restore() -> Result<()> {
         ("restore-renamed", Restoring),
         ("restore-exchanged", Restored),
         ("restore-cleaned", Restored),
+        ("in-place/exchanged", Completed),
+        ("in-place/restore-ready", Completed),
+        ("in-place/restore-exchanged", Restored),
     ] {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
@@ -84,9 +109,46 @@ fn restart_across_save_and_restore() -> Result<()> {
             "{point}"
         );
         assert_eq!(fs::read(root.join("original.flac"))?, original, "{point}");
-        assert_eq!(fs::read_dir(root.join("Sub"))?.count(), 0, "{point}");
+        if point == "rolled-back" {
+            assert_eq!(fs::read(root.join("Sub/new.flac"))?, b"late arrival");
+        } else if !point.starts_with("in-place/") {
+            assert_eq!(fs::read_dir(root.join("Sub"))?.count(), 0, "{point}");
+        }
         assert_eq!(fs::read_dir(root.join("journal"))?.count(), 1, "{point}");
     }
+    Ok(())
+}
+
+#[test]
+fn interrupted_cleanup_finishes_only_the_recorded_removal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let log = interrupted(root, "Prepared")?;
+    let original = fs::read(root.join("original.flac"))?;
+    interrupted(root, "cleanup-removed")?;
+    assert!(super::latest_interruption(&root.join("journal"))?.is_some());
+    super::settle(&root.join("journal"))?;
+    assert!(super::latest_interruption(&root.join("journal"))?.is_none());
+    assert_eq!(Journal::open(&log)?.records[0].phase, Phase::Cleaned);
+    assert_eq!(fs::read(root.join("original.flac"))?, original);
+    assert_eq!(fs::read_dir(root.join("journal"))?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn unverified_restore_scratch_survives_and_is_reported() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let log = interrupted(root, "restore-written")?;
+    let base = root.join("journal");
+    fs::write(root.join("Sub/new.flac"), b"new contents")?;
+    assert!(super::latest_interruption(&base)?.is_some());
+    assert!(super::settle(&base).is_err());
+    let j = Journal::open(&log)?;
+    let r = &j.records[0];
+    assert_eq!(r.phase, Phase::Conflict);
+    assert!(r.message.is_some());
+    assert!(r.scratch.as_ref().unwrap().0.is_file());
     Ok(())
 }
 

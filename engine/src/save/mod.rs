@@ -162,6 +162,8 @@ fn perform(
                     let record = &mut j.records[index];
                     record.phase = Phase::Restored;
                     record.retained = Some(Stamp::read(&temp)?);
+                    #[cfg(all(test, target_os = "linux"))]
+                    crash::stop("rolled-back");
                 }
                 return Err(error);
             }
@@ -231,7 +233,19 @@ fn run_with_stage(
                 let r = &mut j.records[index];
                 let msg = format!("{e:#}");
                 r.message = Some(msg.clone());
-                if !matches!(r.phase, Phase::Completed | Phase::Swapped | Phase::Restored) {
+                #[cfg(target_os = "linux")]
+                if r.update
+                    && matches!(r.phase, Phase::Completed | Phase::Swapped)
+                    && r.verify_versions(r.phase).is_err()
+                {
+                    // A callback or another writer changed one of the files.
+                    // Leave both names intact and expose the retained bytes.
+                    r.phase = Phase::Conflict;
+                }
+                if !matches!(
+                    r.phase,
+                    Phase::Completed | Phase::Swapped | Phase::Restored | Phase::Conflict
+                ) {
                     r.phase = Phase::Failed;
                 }
                 j.persist(index)?;

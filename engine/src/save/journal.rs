@@ -71,6 +71,10 @@ pub struct Record {
     #[cfg(target_os = "linux")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) scratch: Option<(PathBuf, Stamp)>,
+    /// Cleanup was explicitly requested, but its final record isn't durable yet.
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cleaning: bool,
 }
 impl Record {
     pub fn can_restore(&self) -> bool {
@@ -295,6 +299,11 @@ impl Record {
             }
         }
         if matches(tmp, new) {
+            #[cfg(target_os = "linux")]
+            if self.phase == Swapped && matches(&self.source, self.original) {
+                // A failed publish swapped back before its acknowledgement.
+                return Ok(Restored);
+            }
             if matches!(self.phase, Restoring | Restored) && matches(&self.source, self.original) {
                 return Ok(Restored);
             }
@@ -356,6 +365,8 @@ impl Journal {
                 undo: None,
                 #[cfg(target_os = "linux")]
                 scratch: None,
+                #[cfg(target_os = "linux")]
+                cleaning: false,
             });
             journal.append(index)?;
         }
@@ -599,12 +610,27 @@ impl Journal {
                 && let Some(tmp) = &r.temporary
                 && !(r.undo.is_some() && missing(tmp).unwrap_or(false))
             {
-                if r.phase == Phase::Restored && previous == Phase::Restoring {
+                if r.phase == Phase::Restored
+                    && matches!(previous, Phase::Restoring | Phase::Swapped)
+                {
                     r.retained = Some(Stamp::read(tmp)?);
                     r.installed = Some(Stamp::read(&r.source)?);
                     r.recovered = None;
                 } else if matches!(r.phase, Phase::Completed | Phase::Swapped)
                     && r.retained.is_none()
+                {
+                    r.retained = Some(Stamp::read(tmp)?);
+                }
+                // An exchange can precede both the retained stamp and a
+                // subsequent conflict. Verify the original independently.
+                #[cfg(target_os = "linux")]
+                if r.phase == Phase::Conflict
+                    && r.retained.is_none()
+                    && matches(tmp, r.original)
+                    && let Some(undo) = &r.undo
+                    && undo
+                        .check_version(tmp, &undo.before, &Cancel::default())
+                        .is_ok()
                 {
                     r.retained = Some(Stamp::read(tmp)?);
                 }
@@ -621,7 +647,26 @@ impl Journal {
         for index in 0..journal.records.len() {
             // Finish what a crash or a busy file prevented. The displaced
             // file stays recorded if this fails again.
-            let _ = journal.tidy(index);
+            #[cfg(target_os = "linux")]
+            if journal.records[index].cleaning {
+                let r = &journal.records[index];
+                // Never retry an unlink by name after a crash. Only finish
+                // the bookkeeping if the authorized removal took place.
+                if let Some(tmp) = &r.temporary
+                    && missing(tmp)?
+                {
+                    r.check_paths()?;
+                    storage::local(parent(tmp)?, r.update)?;
+                    storage::sync_dir(parent(tmp)?)?;
+                    journal.finish_cleanup(index)?;
+                    continue;
+                }
+                journal.records[index].cleaning = false;
+                journal.persist(index)?;
+            }
+            if let Err(error) = journal.tidy(index) {
+                journal.records[index].message = Some(format!("Pending cleanup: {error:#}"));
+            }
             // A whole retained version can still be restored without a
             // delta. Once it is gone, never offer an unusable restore.
             #[cfg(target_os = "linux")]
@@ -743,6 +788,7 @@ impl Journal {
             storage::direct(&track)?;
             let folder = parent(&r.destination)?;
             storage::space(folder, r.original.size.saturating_add(1024 * 1024))?;
+            #[cfg(not(target_os = "linux"))]
             ensure!(
                 undo::digest(&r.destination, &cancel)? == undo.after,
                 "The file changed after this save"
@@ -925,9 +971,27 @@ impl Journal {
         if r.phase == Phase::Restored && !matches(&r.source, r.original) {
             bail!("The restored file is no longer available");
         }
-        fs::remove_file(backup)?;
-        storage::sync_dir(parent(backup)?)?;
+        let backup = backup.clone();
+        #[cfg(target_os = "linux")]
+        {
+            self.records[index].cleaning = true;
+            self.persist(index)?;
+        }
+        fs::remove_file(&backup)?;
+        storage::sync_dir(parent(&backup)?)?;
+        #[cfg(all(test, target_os = "linux"))]
+        super::crash::stop("cleanup-removed");
+        self.finish_cleanup(index)
+    }
+
+    fn finish_cleanup(&mut self, index: usize) -> Result<()> {
         self.forget_undo(index)?;
+        #[cfg(target_os = "linux")]
+        {
+            self.records[index].cleaning = false;
+            self.records[index].retained = None;
+            self.records[index].temporary = None;
+        }
         self.records[index].phase = Phase::Cleaned;
         self.persist(index)
     }
@@ -980,7 +1044,7 @@ pub fn settle(base: &Path) -> Result<usize> {
                 continue;
             }
             #[cfg(target_os = "linux")]
-            if record.scratch.is_some() {
+            if record.scratch.is_some() || record.cleaning {
                 scratch.insert(record.index);
             } else {
                 scratch.remove(&record.index);
@@ -1007,6 +1071,14 @@ pub fn settle(base: &Path) -> Result<usize> {
         let Ok(journal) = Journal::open(&path) else {
             continue;
         };
+        #[cfg(target_os = "linux")]
+        for r in &journal.records {
+            ensure!(
+                r.scratch.is_none(),
+                "{}",
+                r.message.as_deref().unwrap_or("Unfinished recovery file")
+            );
+        }
         count += copies
             .into_iter()
             .filter(|&i| {
@@ -1061,6 +1133,10 @@ pub fn latest_interruption(base: &Path) -> Result<Option<String>> {
             phases.push(record.phase);
         } else {
             phases[record.index] = record.phase;
+        }
+        #[cfg(target_os = "linux")]
+        if record.scratch.is_some() || record.cleaning {
+            phases[record.index] = Phase::Staging;
         }
     }
     let interrupted = partial

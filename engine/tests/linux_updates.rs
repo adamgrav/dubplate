@@ -111,6 +111,39 @@ fn direct_flac_update_preserves_metadata_audio_and_restores_rename() -> Result<(
 }
 
 #[test]
+fn callback_metadata_conflict_preserves_both_files() -> Result<()> {
+    for phase in [Phase::Swapped, Phase::Completed] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let path = fixture(root, "01.flac")?;
+        let original = fs::read(&path)?;
+        let mut item = change(&path)?;
+        if phase == Phase::Swapped {
+            item.patch.rename(&path, "renamed.flac".into())?;
+        }
+        let cancel = Cancel::default();
+        let plan = Plan::build(vec![item], Mode::Update, &cancel)?;
+        let mut events = Vec::new();
+        let report = save::run(plan, &root.join("journal"), &cancel, |r| {
+            events.push(r.phase);
+            if r.phase == phase {
+                xattr::set(&r.source, XATTR, VALUE).unwrap();
+            }
+        })?;
+        assert!(report.error.is_some());
+        assert!(report.completed.is_empty());
+        assert!(events.ends_with(&[phase, Phase::Conflict]));
+        assert_eq!(observed(&path)?.4, VALUE);
+        let mut j = Journal::open(&report.journal)?;
+        assert_eq!(j.records[0].phase, Phase::Conflict);
+        assert!(j.restore(0).is_err());
+        let copy = j.extract(0, &root.join("copy.flac"), &cancel)?;
+        assert_eq!(fs::read(copy)?, original);
+    }
+    Ok(())
+}
+
+#[test]
 fn unsupported_modes_and_non_flac_sources_are_copy_only() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
