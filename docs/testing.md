@@ -19,6 +19,7 @@ for the generator. The automated tests do not send sound to an output device.
 | `just bundle` | Relocation, ad hoc signing, dependency and protocol checks, then an isolated smoke test using only bundled helpers |
 | `just package` | Bundle, extract and test the local ad hoc build, then write the DMG, ZIP, media sources and SHA256SUMS to `target/dist/<version>/` |
 | `just check-bundle` | Bundle verification and a second run of the Rust tests using the packaged codecs |
+| `just publish` | Push and publish the notarized release, then compare the public downloads. `--dry-run` only checks it. |
 | `just windows-remote <test, build or check>` | Test, build or check the Windows app on a PC over SSH |
 | `just windows <folder>` | Package programs built on Windows as an update ZIP and installer in `target/windows/<version>/` |
 
@@ -239,8 +240,19 @@ Set the previous version to match the package being tested.
 nix develop -c just check-update 0.1.2
 ```
 
-Attach all of these files together to the stable GitHub release tagged
-`v<version>`. Keep the ZIP filenames unchanged. The app reads
+Write the release notes in `target/release-<version>.md`, then publish from `main`
+with the GitHub CLI signed in.
+
+```sh
+nix develop -c just publish --dry-run
+nix develop -c just publish
+```
+
+The first command only checks that the files, notes, versions and commits belong together.
+The second pushes `main`, attaches all files to a draft tagged `v<version>`, makes it
+public and compares the public downloads. If it stops halfway, run it again.
+
+Keep the ZIP filenames unchanged. The app reads
 `releases/latest/download/latest.json` and checks the Ed25519 signature
 and ZIP digest before trusting a replacement. A separate opt-in check,
 `cargo test --locked -p dubplate-desktop public_download_redirects -- --ignored`,

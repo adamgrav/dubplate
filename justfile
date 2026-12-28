@@ -25,6 +25,7 @@ lint:
     bash -n scripts/dmg/build.sh
     bash -n scripts/dmg/verify.sh
     bash -n scripts/notarize.sh
+    bash -n scripts/publish.sh
     bash -n scripts/windows/remote.sh
     bash -n fixtures/generate.sh
     node --check scripts/icon.cjs
@@ -65,6 +66,11 @@ notarize: bundle
 
 notarize-resume directory:
     bash scripts/notarize.sh {{quote(directory)}}
+
+# Push and publish the notarized release. Add --dry-run to only check it.
+[positional-arguments]
+publish *args:
+    @bash scripts/publish.sh "$@"
 
 check-bundle: bundle ensure-fixtures
     DUBPLATE_FFMPEG="$PWD/target/Dubplate.app/Contents/Helpers" cargo test --locked --workspace
