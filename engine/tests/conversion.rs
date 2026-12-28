@@ -682,3 +682,105 @@ fn several_covers_of_one_type_are_reported_at_review() -> Result<()> {
     build(&item, Format::Mp3, WithArt)?;
     Ok(())
 }
+
+#[test]
+fn paired_numbers_and_lyrics_reach_every_tagged_format() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    let base = item(dir.path())?;
+    let run = |tags: &[(&str, &str)], format, name: &str| -> Result<_> {
+        let mut item = base.clone();
+        for key in ["TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL"] {
+            item.track.tags.remove(key);
+        }
+        for (key, value) in tags {
+            item.track
+                .tags
+                .insert(key.to_string(), vec![value.to_string()]);
+        }
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.metadata = convert::Metadata::TagsOnly;
+        settings.template = format!("{name} {format:?}/{{track:02}} {{title}}");
+        let plan = Plan::build(vec![item], dir.path(), settings, &cancel)?;
+        let path = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+        Ok((media::read(&path, &cancel)?, plan.tasks[0].skipped.clone()))
+    };
+    let words = "First line\nSecond line ♪";
+    let tagged = [Format::Mp3, Format::Aac, Format::Flac, Format::Opus];
+    for format in tagged {
+        let (out, skipped) = run(
+            &[
+                ("TRACKNUMBER", "3/12"),
+                ("DISCNUMBER", "1 / 2"),
+                ("LYRICS", words),
+            ],
+            format,
+            "pair",
+        )?;
+        for (key, value) in [
+            ("TRACKNUMBER", "3"),
+            ("TRACKTOTAL", "12"),
+            ("DISCNUMBER", "1"),
+            ("DISCTOTAL", "2"),
+        ] {
+            assert_eq!(out.get(key), value, "{format:?} {key}");
+        }
+        let key = if format == Format::Mp3 {
+            "UNSYNCEDLYRICS"
+        } else {
+            "LYRICS"
+        };
+        assert_eq!(out.get(key), words, "{format:?}");
+        for key in ["TRACKNUMBER", "DISCNUMBER", "LYRICS"] {
+            assert!(!skipped.contains(&key.to_owned()), "{format:?} {key}");
+        }
+        assert!(
+            out.path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("03 ")
+        );
+    }
+    let both = [
+        ("TRACKNUMBER", "3/12"),
+        ("TRACKTOTAL", "10"),
+        ("LYRICS", "[00:01.00]Timed"),
+        ("UNSYNCEDLYRICS", words),
+    ];
+    for (format, key) in [(Format::Mp3, "UNSYNCEDLYRICS"), (Format::Aac, "LYRICS")] {
+        let (out, skipped) = run(&both, format, "both")?;
+        assert_eq!(out.get("TRACKTOTAL"), "10");
+        assert_eq!(out.get(key), words);
+        assert!(skipped.contains(&"LYRICS".to_owned()));
+    }
+    Ok(())
+}
+
+#[test]
+fn lyrics_survive_leaving_an_mp3() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cancel = Cancel::default();
+    let mut source = item(dir.path())?;
+    let words = vec!["Words".to_string()];
+    source.track.tags.insert("LYRICS".into(), words.clone());
+    for (n, format) in [Format::Mp3, Format::Flac, Format::Aac]
+        .into_iter()
+        .enumerate()
+    {
+        let mut settings = Settings::default();
+        settings.switch(format);
+        settings.template = format!("{n} {{title}}");
+        let plan = Plan::build(vec![source], dir.path(), settings, &cancel)?;
+        let path = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+        source = Item {
+            track: media::read(&path, &cancel)?,
+            patch: Patch::default(),
+        };
+        let key = ["UNSYNCEDLYRICS", "UNSYNCEDLYRICS", "LYRICS"][n];
+        assert_eq!(source.track.tags[key], words);
+    }
+    Ok(())
+}

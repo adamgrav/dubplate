@@ -3,7 +3,7 @@
 use crate::{
     art,
     edit::{self, Patch},
-    media::{self, Track},
+    media::{self, Tags, Track},
     save::{Item, storage},
     tag,
     template::Template,
@@ -426,7 +426,73 @@ const TRANSFER: &[&str] = &[
     "LOCATION",
     "ORIGINALDATE",
     "RELEASEDATE",
+    "LYRICS",
+    "UNSYNCEDLYRICS",
 ];
+
+/// Some comments hold the number and total together, as 3/12. Give each its own
+/// field, as other formats and the naming patterns need. A separate total wins.
+fn split_numbers(tags: &mut Tags) {
+    for (number, total) in [("TRACKNUMBER", "TRACKTOTAL"), ("DISCNUMBER", "DISCTOTAL")] {
+        let Some([pair]) = tags.get(number).map(Vec::as_slice) else {
+            continue;
+        };
+        let Some((n, count)) = pair.split_once('/') else {
+            continue;
+        };
+        let (n, count) = (vec![n.trim().to_owned()], count.trim().to_owned());
+        if edit::validate(number, &n).is_err() || !count.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        tags.insert(number.into(), n);
+        let count = vec![count];
+        if !tags.contains_key(total) && edit::validate(total, &count).is_ok() {
+            tags.insert(total.into(), count);
+        }
+    }
+}
+
+/// Lyrics have two names in comments and one place in the other formats. Plain
+/// text goes first, because LYRICS can also hold timestamps.
+fn place_lyrics(format: Format, tags: &mut Tags, skipped: &mut Vec<String>) {
+    let (plain, any) = ("UNSYNCEDLYRICS", "LYRICS");
+    let wanted = match format {
+        Format::Mp3 => plain,
+        Format::Aac | Format::Alac => any,
+        _ => return,
+    };
+    let (first, second) = (tags.remove(plain), tags.remove(any));
+    if first.is_some() && second.is_some() && first != second {
+        skipped.push(any.into());
+    }
+    if let Some(values) = first.or(second) {
+        // These formats hold one text, not a list.
+        let values = if values.is_empty() {
+            values
+        } else {
+            vec![values.join("\n\n")]
+        };
+        tags.insert(wanted.into(), values);
+    }
+}
+
+/// The tags that an output takes, and the names of those it leaves out.
+fn carried(settings: &Settings, t: &Track) -> (Tags, Vec<String>) {
+    let mut tags = t.tags.clone();
+    let mut skipped = Vec::new();
+    if settings.metadata != Metadata::AudioOnly {
+        place_lyrics(settings.format, &mut tags, &mut skipped);
+    }
+    tags.retain(|k, v| {
+        let keep = portable(settings, t, k, v);
+        if !keep {
+            skipped.push(k.clone());
+        }
+        keep
+    });
+    skipped.sort();
+    (tags, skipped)
+}
 
 // Vorbis comments share text keys and repeated UTF-8 values across these
 // containers. Leave measurements, stream layout and encoder bookkeeping
@@ -491,7 +557,7 @@ fn compatible_comment(format: Format, t: &Track, key: &str) -> bool {
             "PADDING" | "ENCODEDBY" | "BITDEPTH" | "LENGTH" | "MD5" | "CRC32" | "ISFT" | "TOOL"
         )
 }
-// Make one decision during review. Transfer uses that exact list so the
+// Review and transfer decide this the same way, so the
 // user can see what the destination container cannot represent.
 fn portable(settings: &Settings, t: &Track, key: &str, values: &[String]) -> bool {
     if settings.metadata == Metadata::AudioOnly
@@ -525,7 +591,8 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
     let pattern = Template::parse(&settings.template)?;
     for item in items {
         cancel.check()?;
-        let t = item.patch.preview(&item.track);
+        let mut t = item.patch.preview(&item.track);
+        split_numbers(&mut t.tags);
         let (rate, bits) = settings.resolved(&t).with_context(|| {
             t.path
                 .file_name()
@@ -539,12 +606,7 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             "Duplicate output name: {}",
             target.display()
         );
-        let skipped = t
-            .tags
-            .iter()
-            .filter(|(k, v)| !portable(settings, &t, k, v))
-            .map(|(k, _)| k.clone())
-            .collect();
+        let (_, skipped) = carried(settings, &t);
         let audio_bytes = settings.audio_size(&t, rate, bits);
         let size = if bits > 0 {
             audio_bytes.expect("PCM size for resolved depth")
@@ -799,13 +861,12 @@ fn transfer(
     if p.metadata == Metadata::AudioOnly {
         return Ok(tmp);
     }
-    let view = task.item.patch.preview(&task.item.track);
+    let mut view = task.item.patch.preview(&task.item.track);
+    split_numbers(&mut view.tags);
     let output = media::read(tmp.path(), cancel)?;
     let mut patch = Patch::default();
-    for (k, v) in view.tags {
-        if task.skipped.binary_search(&k).is_err() {
-            patch.put(&output.tags, &k, v)?;
-        }
+    for (k, v) in carried(p, &view).0 {
+        patch.put(&output.tags, &k, v)?;
     }
     for pic in artwork(&task.item, p)? {
         patch.art.insert(pic.kind, Some(pic));

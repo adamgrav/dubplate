@@ -69,6 +69,8 @@ may add its own identification.
 The queue lists skipped fields. FLAC, Opus and Vorbis share a comment format,
 so converting between them also carries compatible custom text and repeated
 values. Other combinations use a set of portable descriptive fields.
+A number stored as `3/12` becomes a separate number and total. MP3 and M4A hold one
+text for lyrics, so `UNSYNCEDLYRICS` goes before `LYRICS` when both exist.
 Dubplate omits known technical fields such as ReplayGain, R128, channel masks
 and cue sheets. Use **Audio only** to keep private tags out of listening copies.
 Use **Export copies** to retain the encoded audio and its native metadata.
