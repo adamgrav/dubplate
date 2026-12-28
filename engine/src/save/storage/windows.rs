@@ -173,6 +173,20 @@ mod tests {
     const ROOT: &str = "DUBPLATE_TEST_ROOT";
     const ACTION: &str = "DUBPLATE_TEST_ACTION";
 
+    /// Save in another process that ends at the given step of the exchange.
+    fn crash(root: &Path, action: &str, stop: u32) -> Result<()> {
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--ignored", "--exact"])
+            .arg("save::storage::windows::tests::crashing_process")
+            .env(ROOT, root)
+            .env(ACTION, action)
+            .env(STOP, stop.to_string())
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        assert_eq!(status.code(), Some(86), "{action}, step {stop}");
+        Ok(())
+    }
+
     fn save(root: &Path, rename: bool) -> Result<save::Report> {
         let cancel = Cancel::default();
         let track = media::read(&root.join("a.flac"), &cancel)?;
@@ -185,7 +199,7 @@ mod tests {
         save::run(plan, &root.join("journal"), &cancel, |_| {})
     }
 
-    /// Runs in the process that `every_crash_keeps_both_versions` ends.
+    /// Runs in the process that `crash` ends.
     #[test]
     #[ignore = "started by another test"]
     fn crashing_process() -> Result<()> {
@@ -219,15 +233,7 @@ mod tests {
                 if action == "restore" {
                     assert_eq!(save(&root, false)?.error, None);
                 }
-                let status = std::process::Command::new(std::env::current_exe()?)
-                    .args(["--ignored", "--exact"])
-                    .arg("save::storage::windows::tests::crashing_process")
-                    .env(ROOT, &root)
-                    .env(ACTION, action)
-                    .env(STOP, stop.to_string())
-                    .stdout(std::process::Stdio::null())
-                    .status()?;
-                assert_eq!(status.code(), Some(86), "{label}");
+                crash(&root, action, stop)?;
 
                 let base = root.join("journal");
                 let halfway = usize::from(stop == 2 || stop == 3);
@@ -266,6 +272,38 @@ mod tests {
                 assert_eq!(fs::read(&path)?, original, "{label}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_original_stays_on_record_until_it_can_be_removed() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir()?;
+        let root = save::storage::canonicalize(dir.path())?;
+        let path = root.join("a.flac");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/samples/01.flac"),
+            &path,
+        )?;
+        let original = fs::read(&path)?;
+        crash(&root, "save", 3)?;
+        let base = root.join("journal");
+        let aside = fs::read_dir(&root)?
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.extension().is_some_and(|e| e == "swap"))
+            .context("Nothing was set aside")?;
+        // Another program has the file open and refuses to share it.
+        let busy = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&aside)?;
+        assert!(save::settle(&base).is_err());
+        drop(busy);
+        assert_eq!(fs::read(&aside)?, original);
+        assert_eq!(save::settle(&base)?, 1);
+        assert_eq!(fs::read_dir(&root)?.count(), 2, "only the file and journal");
+        Journal::open(&save::journals(&base)?[0])?.restore(0)?;
+        assert_eq!(fs::read(&path)?, original);
         Ok(())
     }
 

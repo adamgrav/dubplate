@@ -327,6 +327,10 @@ impl Journal {
         let (Some(undo), Some(tmp)) = (&r.undo, &r.temporary) else {
             return Ok(());
         };
+        if storage::unsettled(tmp) {
+            // The displaced file still waits under another name.
+            return Ok(());
+        }
         let gone = missing(tmp)?;
         match r.phase {
             Phase::Completed | Phase::Restored => {}
@@ -707,14 +711,18 @@ pub fn settle(base: &Path) -> Result<usize> {
         let Ok(journal) = Journal::open(&path) else {
             continue;
         };
-        for record in &journal.records {
-            let Some(tmp) = record.temporary.as_ref().filter(|t| pending.contains(*t)) else {
-                continue;
-            };
+        // Settled files may be off the record already, so go by their paths.
+        for tmp in &pending {
+            let record = journal
+                .records
+                .iter()
+                .find(|r| r.temporary.as_ref() == Some(tmp));
             ensure!(
                 !storage::unsettled(tmp),
                 "{}",
-                record.message.as_deref().unwrap_or("A save is unfinished")
+                record
+                    .and_then(|r| r.message.as_deref())
+                    .unwrap_or("A save is unfinished")
             );
             count += 1;
         }
