@@ -199,10 +199,19 @@ impl Record {
         }
         if !self.update {
             if matches(&self.destination, new) {
+                if self
+                    .installed
+                    .is_some_and(|s| s.check(&self.destination).is_err())
+                {
+                    return Ok(Conflict);
+                }
                 return Ok(Completed);
             }
-            if matches(tmp, new) {
+            if new.check(tmp).is_ok() {
                 return Ok(Prepared);
+            }
+            if self.phase == Prepared && missing(tmp)? && missing(&self.destination)? {
+                return Ok(Failed);
             }
             return Ok(Conflict);
         }
@@ -400,12 +409,26 @@ impl Journal {
                 records[index] = record;
             }
         }
+        let mut settled_copies = Vec::new();
         for r in &mut records {
             let previous = r.phase;
             if let Err(error) = r.settle() {
                 r.message = Some(format!("{error:#}"));
             }
             r.phase = r.infer().unwrap_or(Phase::Conflict);
+            // A crash can land after the no-replace rename or removal
+            // but before its acknowledgement. Record the observed result
+            // so the fast startup check won't keep reporting a pending copy.
+            if !r.update
+                && matches!(previous, Phase::Staging | Phase::Prepared)
+                && matches!(r.phase, Phase::Completed | Phase::Failed)
+            {
+                if r.phase == Phase::Completed {
+                    r.installed = Some(Stamp::read(&r.destination)?);
+                    storage::sync_dir(parent(&r.destination)?)?;
+                }
+                settled_copies.push(r.index);
+            }
             // An exchange can finish before its next journal record. Once
             // infer has matched both inodes, bind the post-rename ctimes to
             // their current roles. The old retained version changed sides.
@@ -429,6 +452,9 @@ impl Journal {
             records,
             file,
         };
+        for index in settled_copies {
+            journal.persist(index)?;
+        }
         for index in 0..journal.records.len() {
             // Finish what a crash or a busy file prevented. The displaced
             // file stays recorded if this fails again.
@@ -636,6 +662,8 @@ impl Journal {
             self.records[index].phase = Phase::Cleaned;
             return self.persist(index);
         };
+        #[cfg(target_os = "linux")]
+        storage::local(parent(backup)?, r.update)?;
         if let Some(retained) = r.retained {
             retained.check(backup)?;
         }
@@ -685,6 +713,7 @@ pub fn settle(base: &Path) -> Result<usize> {
     let mut count = 0;
     for path in journals(base)? {
         let mut pending = std::collections::HashSet::new();
+        let mut copies = std::collections::HashSet::new();
         let mut displaced = std::collections::HashMap::new();
         for line in BufReader::new(File::open(&path)?).split(b'\n') {
             // History reports damaged journals. One in use can be unreadable.
@@ -694,13 +723,19 @@ pub fn settle(base: &Path) -> Result<usize> {
             else {
                 break;
             };
+            if !record.update {
+                if matches!(record.phase, Phase::Staging | Phase::Prepared) {
+                    copies.insert(record.index);
+                } else {
+                    copies.remove(&record.index);
+                }
+                continue;
+            }
             // Records from before undo data existed keep their originals.
             let finished =
                 record.undo.is_some() && !matches!(record.phase, Phase::Conflict | Phase::Cleaned);
             displaced.insert(record.index, record.temporary.clone().filter(|_| finished));
-            if record.update
-                && let Some(tmp) = record.temporary
-            {
+            if let Some(tmp) = record.temporary {
                 pending.insert(tmp);
             }
         }
@@ -709,13 +744,22 @@ pub fn settle(base: &Path) -> Result<usize> {
             .flatten()
             .any(|tmp| !missing(&tmp).unwrap_or(true));
         pending.retain(|tmp| storage::unsettled(tmp));
-        if pending.is_empty() && !displaced {
+        if pending.is_empty() && !displaced && copies.is_empty() {
             continue;
         }
         // Opening settles. Another running copy of the app may hold the lock.
         let Ok(journal) = Journal::open(&path) else {
             continue;
         };
+        count += copies
+            .into_iter()
+            .filter(|&i| {
+                journal
+                    .records
+                    .get(i)
+                    .is_some_and(|r| matches!(r.phase, Phase::Completed | Phase::Failed))
+            })
+            .count();
         // Settled files may be off the record already, so go by their paths.
         for tmp in &pending {
             let record = journal

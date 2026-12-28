@@ -3,7 +3,7 @@
 use super::{canonicalize, parent};
 use crate::edit::collision_key;
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{self, AtFlags, CWD, StatVfsMountFlags, StatxFlags};
+use rustix::fs::{self, AtFlags, CWD, OFlags, StatVfsMountFlags, StatxFlags};
 use std::collections::HashMap;
 use std::fs as stdfs;
 use std::os::unix::fs::MetadataExt;
@@ -101,18 +101,20 @@ impl Directory {
     }
 
     pub(crate) fn read(path: &Path) -> Result<Self> {
-        let handle = stdfs::File::open(path)?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let handle = stdfs::File::from(fs::open(path, flags, fs::Mode::empty())?);
         let meta = handle.metadata()?;
-        ensure!(meta.is_dir(), "Expected an output directory");
-        Ok(Self {
+        let dir = Self {
             path: path.into(),
             mount: mount(path)?,
             device: meta.dev(),
             handle: Arc::new(handle),
-        })
+        };
+        dir.check_identity()?;
+        Ok(dir)
     }
 
-    pub(crate) fn check(&self) -> Result<()> {
+    fn check_identity(&self) -> Result<()> {
         let meta = stdfs::symlink_metadata(&self.path)?;
         ensure!(
             canonicalize(&self.path)? == self.path
@@ -122,6 +124,11 @@ impl Directory {
                 && meta.ino() == self.handle.metadata()?.ino(),
             "Output directory changed since review"
         );
+        Ok(())
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        self.check_identity()?;
         local(&self.path, false)?;
         super::writable(&self.path)
     }
@@ -131,6 +138,19 @@ impl Directory {
     pub(crate) fn check_stage(&self, tmp: &mut NamedTempFile) -> Result<()> {
         tmp.disable_cleanup(true);
         let open = tmp.as_file().metadata()?;
+        if let Err(moved) = self.check_identity() {
+            // The old folder may still contain our file. Address it through
+            // its pinned directory, never through an aliased parent.
+            let name = tmp.path().file_name().context("Missing staging name")?;
+            if let Ok(at) = fs::statat(&*self.handle, name, AtFlags::SYMLINK_NOFOLLOW)
+                && at.st_dev == open.dev()
+                && at.st_ino == open.ino()
+            {
+                fs::unlinkat(&*self.handle, name, AtFlags::empty())?;
+                self.handle.sync_all()?;
+            }
+            return Err(moved);
+        }
         let named = stdfs::symlink_metadata(tmp.path())?;
         ensure!(
             named.is_file() && named.dev() == open.dev() && named.ino() == open.ino(),
@@ -138,7 +158,8 @@ impl Directory {
         );
         tmp.disable_cleanup(false);
         ensure!(named.nlink() == 1, "Staging file was linked");
-        self.check()
+        local(&self.path, false)?;
+        super::writable(&self.path)
     }
 
     pub(super) fn check_child(&self, path: &Path) -> Result<()> {

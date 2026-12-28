@@ -262,6 +262,25 @@ fn interrupted_copies_keep_only_a_recognizable_private_stage() -> Result<()> {
                 "Edited"
             );
             assert_eq!(fs::read_dir(out)?.count(), 1);
+            drop(j);
+            // Lose the acknowledgement after the atomic rename. Restart
+            // must confirm publication once and clear the interruption.
+            let bytes = fs::read(&path)?;
+            let end = bytes[..bytes.len() - 1]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .unwrap()
+                + 1;
+            fs::write(&path, &bytes[..end])?;
+            let journal = root.join("journal");
+            assert!(save::latest_interruption(&journal)?.is_some());
+            assert_eq!(save::settle(&journal)?, 1);
+            assert_eq!(save::latest_interruption(&journal)?, None);
+            assert_eq!(save::settle(&journal)?, 0);
+            assert_eq!(
+                save::Journal::open(&path)?.records[0].phase,
+                Phase::Completed
+            );
         }
     }
     Ok(())
@@ -307,4 +326,37 @@ fn filesystem_full_during_staging() -> Result<()> {
     item.track.stamp.check(&item.track.path)?;
     assert_eq!(fs::read_dir(out)?.count(), 0);
     Ok(())
+}
+
+#[test]
+fn moving_a_directory_during_encoding_keeps_the_new_location_untouched() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let item = source(root)?;
+    let cancel = Cancel::default();
+    let out = root.join("out");
+    let moved = root.join("old");
+    fs::create_dir(&out)?;
+    let plan = convert::Plan::build(vec![item.clone()], &out, Settings::default(), &cancel)?;
+    let result = convert::convert(&plan, &plan.tasks[0], &cancel, |progress| {
+        if matches!(progress, Progress::Encoding(_)) && !moved.exists() {
+            fs::rename(&out, &moved).unwrap();
+            fs::create_dir(&out).unwrap();
+            let name = fs::read_dir(&moved)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name();
+            fs::write(out.join(name), b"unrelated").unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_dir(moved)?.count(), 0);
+    assert!(!plan.tasks[0].target.exists());
+    assert_eq!(
+        fs::read(fs::read_dir(out)?.next().unwrap()?.path())?,
+        b"unrelated"
+    );
+    item.track.stamp.check(&item.track.path)
 }
