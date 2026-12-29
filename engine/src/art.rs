@@ -2,11 +2,30 @@
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageDecoder, ImageReader, metadata::Orientation};
 use lofty::{file::TaggedFileExt, probe::Probe};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 pub const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+    #[default]
+    Original,
+    Jpeg,
+    Png,
+}
+
+/// Edit one picture in memory. Defaults preserve the encoded image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Transform {
+    pub format: Format,
+    /// Optional maximum in pixels (32–4096). Never enlarges an image.
+    pub longest_edge: Option<u32>,
+    /// An explicit quality (1–100) requests JPEG recompression even at
+    /// original size. Otherwise use 92 only if an encode is necessary.
+    pub jpeg_quality: Option<u8>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Picture {
@@ -63,29 +82,70 @@ impl Picture {
         }
     }
     pub fn resized(&self, side: u32) -> Result<Self> {
-        ensure!((32..=4096).contains(&side), "Choose 32 to 4096 pixels");
-        let img = self.decode()?;
-        if img.width() <= side && img.height() <= side {
-            return Ok(self.clone());
+        self.transform(Transform {
+            longest_edge: Some(side),
+            ..Default::default()
+        })
+    }
+
+    /// Identify the encoded bytes even when a container has a stale MIME type.
+    pub fn format(&self) -> Result<Format> {
+        match image::guess_format(&self.data)? {
+            image::ImageFormat::Jpeg => Ok(Format::Jpeg),
+            image::ImageFormat::Png => Ok(Format::Png),
+            _ => anyhow::bail!("Choose JPEG or PNG artwork"),
         }
-        let small = img.resize(side, side, image::imageops::FilterType::Lanczos3);
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        if self.mime == "image/png" {
-            small.write_to(&mut bytes, image::ImageFormat::Png)?;
-        } else {
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92)
-                .encode_image(&small)?;
+    }
+
+    /// Produce the actual bytes to preview and stage in a patch. Re-encoding
+    /// bakes in orientation. JPEG composites transparency over white.
+    pub fn transform(&self, options: Transform) -> Result<Self> {
+        if let Some(side) = options.longest_edge {
+            ensure!((32..=4096).contains(&side), "Choose 32 to 4096 pixels");
         }
+        let quality = options.jpeg_quality.unwrap_or(92);
         ensure!(
-            bytes.get_ref().len() <= MAX_PICTURE_BYTES,
-            "Resized image exceeds 32 MiB"
+            (1..=100).contains(&quality),
+            "Choose JPEG quality from 1 to 100"
         );
+        let source = self.format()?;
+        let format = match options.format {
+            Format::Original => source,
+            other => other,
+        };
+        let jpeg = format == Format::Jpeg;
         let mut picture = self.clone();
-        picture.data = bytes.into_inner().into();
+        picture.mime = if jpeg { "image/jpeg" } else { "image/png" }.into();
+        let mut img = self.decode()?;
+        let shrink = options
+            .longest_edge
+            .filter(|&edge| edge < img.width().max(img.height()));
+        if shrink.is_none() && source == format && !(jpeg && options.jpeg_quality.is_some()) {
+            return Ok(picture);
+        }
+        if jpeg && img.color().has_alpha() {
+            alpha(&mut img, Alpha::White);
+            img = DynamicImage::ImageRgb8(img.into_rgb8());
+        }
+        if let Some(edge) = shrink {
+            // The resampler expects premultiplied samples. Keep invisible
+            // colors out of the edges, then return to straight alpha for PNG.
+            alpha(&mut img, Alpha::Multiply);
+            img = img.resize(edge, edge, image::imageops::FilterType::Lanczos3);
+            alpha(&mut img, Alpha::Divide);
+        }
+        let mut bytes = Encoded(Vec::new());
+        if jpeg {
+            img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut bytes, quality,
+            ))?;
+        } else {
+            img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut bytes))?;
+        }
+        picture.data = bytes.0.into();
         Ok(picture)
     }
     pub fn export(&self, path: &Path) -> Result<()> {
-        use std::io::Write;
         crate::save::storage::write_image(path, |tmp| {
             tmp.write_all(&self.data)?;
             Ok(())
@@ -130,6 +190,60 @@ impl Picture {
             h,
             rgba: small.into_raw(),
         })
+    }
+}
+
+struct Encoded(Vec<u8>);
+impl Write for Encoded {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > MAX_PICTURE_BYTES - self.0.len() {
+            return Err(std::io::Error::other("Encoded picture exceeds 32 MiB"));
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+enum Alpha {
+    White,
+    Multiply,
+    Divide,
+}
+
+fn alpha(image: &mut DynamicImage, mode: Alpha) {
+    fn map<T: Copy + Into<u32> + TryFrom<u32>>(
+        samples: &mut [T],
+        channels: usize,
+        max: u32,
+        mode: Alpha,
+    ) {
+        for pixel in samples.chunks_exact_mut(channels) {
+            let (a, colors) = pixel.split_last_mut().unwrap();
+            let a = (*a).into();
+            if a == max {
+                continue;
+            }
+            for c in colors {
+                let v = (*c).into();
+                let value = match mode {
+                    Alpha::White => (v * a + max / 2) / max + (max - a),
+                    Alpha::Multiply => (v * a + max / 2) / max,
+                    Alpha::Divide if a == 0 => 0,
+                    Alpha::Divide => ((v * max + a / 2) / a).min(max),
+                };
+                *c = T::try_from(value).ok().unwrap();
+            }
+        }
+    }
+    match image {
+        DynamicImage::ImageLumaA8(i) => map(i.as_mut(), 2, 255, mode),
+        DynamicImage::ImageRgba8(i) => map(i.as_mut(), 4, 255, mode),
+        DynamicImage::ImageLumaA16(i) => map(i.as_mut(), 2, 65535, mode),
+        DynamicImage::ImageRgba16(i) => map(i.as_mut(), 4, 65535, mode),
+        _ => {}
     }
 }
 
@@ -226,12 +340,43 @@ mod tests {
             data: data.into(),
         };
         assert_eq!(photo.dimensions().unwrap(), (100, 200));
-        for picture in [photo.clone(), photo.resized(64).unwrap()] {
+        let png = photo
+            .transform(Transform {
+                format: Format::Png,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(png.dimensions().unwrap(), (100, 200));
+        assert_eq!(png.mime, "image/png");
+        for picture in [photo.clone(), photo.resized(64).unwrap(), png] {
             let shown = picture.thumbnail(64).unwrap();
             assert_eq!((shown.w, shown.h), (32, 64));
             let (top, bottom) = (&shown.rgba[..3], &shown.rgba[shown.rgba.len() - 4..]);
             assert!(top[0] > 180 && top[2] < 60, "{top:?}");
             assert!(bottom[2] > 180 && bottom[0] < 60, "{bottom:?}");
         }
+    }
+
+    #[test]
+    fn hidden_colors_do_not_bleed_into_a_resized_png() -> Result<()> {
+        let rgba = image::RgbaImage::from_fn(128, 64, |x, _| {
+            image::Rgba(if x % 2 == 0 {
+                [255, 0, 0, 0]
+            } else {
+                [0, 0, 255, 255]
+            })
+        });
+        let mut data = Cursor::new(Vec::new());
+        rgba.write_to(&mut data, image::ImageFormat::Png)?;
+        let source = Picture {
+            kind: 3,
+            description: String::new(),
+            mime: "image/png".into(),
+            data: data.into_inner().into(),
+        };
+        let img = source.resized(64)?.decode()?.into_rgba8();
+        let [r, _, b, a] = img.get_pixel(30, 10).0;
+        assert!(r == 0 && b > 250 && (120..=135).contains(&a));
+        Ok(())
     }
 }
