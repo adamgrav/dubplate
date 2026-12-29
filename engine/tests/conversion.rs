@@ -42,6 +42,29 @@ fn item_with_duration(root: &Path, seconds: &str) -> Result<Item> {
     Ok(Item { track, patch })
 }
 #[test]
+fn raw_aac_can_receive_tags_without_reencoding() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let cancel = Cancel::default();
+    let source = item(root)?;
+    assert!(Plan::wrap_adts(source.clone(), root, &cancel).is_err());
+    let mut settings = Settings::default();
+    settings.switch(Format::Adts);
+    let plan = Plan::build(vec![source], root, settings, &cancel)?;
+    let raw = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+    let bytes = std::fs::read(&raw)?;
+    let track = media::read(&raw, &cancel)?;
+    let mut patch = Patch::default();
+    patch.put(&track.tags, "TITLE", vec!["Listening copy".into()])?;
+    let plan = Plan::wrap_adts(Item { track, patch }, root, &cancel)?;
+    let copy = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
+    assert_eq!(copy.extension().unwrap(), "m4a");
+    assert_eq!(media::read(&copy, &cancel)?.get("TITLE"), "Listening copy");
+    assert_eq!(std::fs::read(raw)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn all_presets() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -86,7 +109,25 @@ fn all_presets() -> Result<()> {
             track: out,
             patch: Patch::default(),
         };
-        let converted = Plan::build(vec![source.clone()], root, next, &cancel)?;
+        let mut converted = Plan::build(vec![source.clone()], root, next, &cancel)?;
+        assert_eq!(converted.needs_lossless_override(), format == Format::Opus);
+        if format == Format::Opus {
+            assert!(convert::convert(&converted, &converted.tasks[0], &cancel, |_| {}).is_err());
+            assert!(!converted.tasks[0].target.exists());
+            converted.allow_lossless_for_this_plan();
+            assert!(!converted.needs_lossless_override());
+            let mut changed = converted.clone();
+            changed.tasks.push(changed.tasks[0].clone());
+            changed.allow_lossless_for_this_plan();
+            assert!(changed.needs_lossless_override());
+            assert!(convert::convert(&changed, &changed.tasks[0], &cancel, |_| {}).is_err());
+            let mut swapped = converted.clone();
+            swapped.tasks[0].item.track.path = root.join("other.opus");
+            assert!(swapped.needs_lossless_override());
+            let mut altered = converted.clone();
+            altered.settings.rate = 32_000;
+            assert!(altered.needs_lossless_override());
+        }
         let second = convert::convert(&converted, &converted.tasks[0], &cancel, |_| {})
             .with_context(|| format!("using {format:?} as input"))?;
         let inspected = media::read(&second, &cancel)?;
@@ -440,6 +481,26 @@ fn comment_conversions_retain_custom_text_but_leave_stream_tags_behind() -> Resu
 }
 
 #[test]
+fn cleared_totals_are_not_recovered_from_combined_source_numbers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut source = item(dir.path())?;
+    source
+        .track
+        .tags
+        .insert("TRACKNUMBER".into(), vec!["3/12".into()]);
+    source
+        .track
+        .tags
+        .insert("TRACKTOTAL".into(), vec!["10".into()]);
+    source.patch.put(&source.track.tags, "TRACKTOTAL", vec![])?;
+    let opts = Settings::default();
+    let preview = convert::preview(vec![source], &opts, &Cancel::default())?;
+    let written = preview[0].output_tags(&opts);
+    assert_eq!(written["TRACKNUMBER"], ["3"]);
+    assert!(!written.contains_key("TRACKTOTAL"));
+    Ok(())
+}
+#[test]
 fn sample_changes_and_audio_estimates_follow_the_resolved_plan() -> Result<()> {
     use convert::Estimate;
     let dir = tempfile::tempdir()?;
@@ -621,6 +682,16 @@ fn float_audio_above_full_scale_is_not_clipped_silently() -> Result<()> {
             patch.put(&track.tags, "TITLE", vec!["Tone".into()])?;
             let item = Item { track, patch };
             let plan = Plan::build(vec![item], dir.path(), settings, &cancel)?;
+            assert_eq!(
+                convert::Estimate::from_tasks(&plan.tasks).rounds_float,
+                format.lossless()
+            );
+            assert_eq!(
+                plan.tasks[0]
+                    .check_headroom(&plan.settings, &cancel)
+                    .is_ok(),
+                fits || !format.lossless()
+            );
             let result = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {});
             if fits || !format.lossless() {
                 result?;
@@ -773,7 +844,11 @@ fn lyrics_survive_leaving_an_mp3() -> Result<()> {
         let mut settings = Settings::default();
         settings.switch(format);
         settings.template = format!("{n} {{title}}");
-        let plan = Plan::build(vec![source], dir.path(), settings, &cancel)?;
+        let mut plan = Plan::build(vec![source], dir.path(), settings, &cancel)?;
+        assert_eq!(plan.needs_lossless_override(), format == Format::Flac);
+        if plan.needs_lossless_override() {
+            plan.allow_lossless_for_this_plan();
+        }
         let path = convert::convert(&plan, &plan.tasks[0], &cancel, |_| {})?;
         source = Item {
             track: media::read(&path, &cancel)?,

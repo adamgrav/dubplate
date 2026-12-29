@@ -74,9 +74,22 @@ pub(crate) fn copy(mut input: impl Read, mut output: impl Write, cancel: &Cancel
 /// Hash only the ordered encoded audio packets, with no tag bytes, headers or
 /// embedded images. A format-aware reader also checks unrelated container data.
 pub fn payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
+    packet_hash(path, false, cancel)
+}
+
+/// Compare the AAC access units, excluding ADTS framing that M4A cannot carry.
+pub(crate) fn adts_payload(path: &Path, cancel: &Cancel) -> Result<blake3::Hash> {
+    packet_hash(path, true, cancel)
+}
+
+fn packet_hash(path: &Path, adts: bool, cancel: &Cancel) -> Result<blake3::Hash> {
     let mut cmd = tools::command("ffmpeg");
     tools::input(&mut cmd, path)?;
-    cmd.args(["-map", "0:a:0", "-c:a", "copy", "-f", "data", "pipe:1"]);
+    cmd.args(["-map", "0:a:0", "-c:a", "copy"]);
+    if adts {
+        cmd.args(["-bsf:a", "aac_adtstoasc"]);
+    }
+    cmd.args(["-f", "data", "pipe:1"]);
     tools::stream(&mut cmd, cancel, Duration::from_secs(3600), |mut input| {
         let mut h = blake3::Hasher::new();
         let mut data = vec![0; 128 * 1024];

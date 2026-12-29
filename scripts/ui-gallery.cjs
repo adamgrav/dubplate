@@ -30,6 +30,7 @@ const fixtures = {
     drafts: ["draft-scroll", "open-draft-0", "discard-draft-0"],
     retry: ["draft-warning", "draft-stay", "draft-retry", "draft-abandon"],
     convert: ["my-presets","preset-everyday","preset-efficient","preset-compatible","preset-archive","preset-studio","size-efficient","size-everyday","advice","estimate","format", "quality", "pattern", "job-0", "destination"],
+    "lossless-review": ["format", "destination", "job-0", "allow-lossless-once"],
     "save-preset": ["edit-preset","preset-name","cancel-preset","confirm-preset"],
     collision: ["queue-problem", "pattern", "format", "destination"],
     history: ["history", "back"],

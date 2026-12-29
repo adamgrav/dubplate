@@ -20,6 +20,7 @@ pub(super) enum Action {
     Wav,
     Choose,
     Deliver,
+    AllowOnce,
     Start,
     StopBeforeRun,
     Retry,
@@ -57,7 +58,9 @@ impl Model for Conversion {
         if s["planning"] == true {
             moves.push(Deliver);
         }
-        if s["ready"] == true {
+        if s["blocked"] == true {
+            moves.push(AllowOnce);
+        } else if s["ready"] == true {
             moves.push(Start);
         }
         moves
@@ -101,6 +104,7 @@ impl Model for Conversion {
                 w.tick();
                 check("plan-delivered", w.rt.state.queue.busy(), false)?;
             }
+            AllowOnce => w.click("allow-lossless-once")?,
             Start => w.click("start-queue")?,
             StopBeforeRun => {
                 w.click("stop-convert")?;
@@ -161,7 +165,7 @@ impl Model for Conversion {
 
     fn observe(&self) -> Value {
         let q = &self.window.rt.state.queue;
-        json!({"planning":q.busy() && !q.running, "ready":q.plan.is_some(),
+        json!({"planning":q.busy() && !q.running, "ready":q.plan.is_some(), "blocked":q.plan.as_ref().is_some_and(|p| p.needs_lossless_override()),
             "format":self.format, "template":self.template, "folder":self.folder,
             "running":q.running, "finished":q.finished, "count":q.tasks().len()})
     }

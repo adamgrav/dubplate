@@ -117,7 +117,9 @@ fn guidance(settings: &Settings, stats: &Estimate) -> String {
     } else if settings.rate == 0 {
         advice.push("Keep the source rate unless a player requires another.");
     }
-    if stats.lower_depth {
+    if stats.rounds_float {
+        advice.push("Floating-point samples will be rounded to integers.");
+    } else if stats.lower_depth {
         advice.push("Reducing bit depth loses precision.");
     }
     if stats.lossy_source {
@@ -143,7 +145,9 @@ pub(super) fn advice(settings: &Settings, stats: &Estimate, ready: bool, p: Pale
     } else {
         ("Audio size", "—".into())
     };
-    let status = if f.lossless() && (stats.lower_depth || stats.downsample || stats.upsample) {
+    let status = if f.lossless()
+        && (stats.rounds_float || stats.lower_depth || stats.downsample || stats.upsample)
+    {
         "Sample changes"
     } else if f.lossless() {
         "Lossless codec"

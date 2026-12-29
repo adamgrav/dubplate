@@ -725,6 +725,44 @@ fn demo_exports_copies_only() {
 }
 
 #[test]
+fn lossless_override_belongs_to_one_reviewed_queue() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    open_demo(&mut rt);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    rt.click("convert-button");
+    rt.frame(DT);
+    rt.state.set_format(dubplate_engine::convert::Format::Flac);
+    rt.frame(DT);
+    rt.click("destination");
+    rt.frame(DT);
+    rt.resolve_file_dialog(Some(temp.path().to_path_buf()))
+        .unwrap();
+    wait(&mut rt, |s| s.queue.plan.is_some());
+    assert!(rt.find("allow-lossless-once").is_some());
+    rt.state.start_queue();
+    assert!(!rt.state.queue.running);
+    rt.click("allow-lossless-once");
+    rt.frame(DT);
+    assert!(rt.find("start-queue").is_some());
+    assert!(!rt.state.queue.running);
+    assert!(
+        !rt.state
+            .queue
+            .plan
+            .as_ref()
+            .unwrap()
+            .needs_lossless_override()
+    );
+    rt.state.set_format(dubplate_engine::convert::Format::Wav);
+    rt.frame(DT);
+    wait(&mut rt, |s| s.queue.plan.is_some());
+    assert!(rt.find("allow-lossless-once").is_some());
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn encode_and_compare_from_queue() {
     let temp = tempfile::tempdir().unwrap();
     let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));

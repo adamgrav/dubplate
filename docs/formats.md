@@ -56,10 +56,24 @@ finish larger or smaller. MP3 V0/V2 and Vorbis quality modes have no fixed
 target. FLAC and ALAC show the PCM size before compression. The disk space
 check uses a separate allowance. Completed rows show actual file sizes.
 
-Available rates depend on the encoder. Mono Opus accepts up to 256 kbps. When
-MP3 or AAC cannot carry the requested bitrate at the source rate, the preview
-identifies the file. Select a lower bitrate or choose a supported rate in the queue.
-Converting a lossy source to a lossless format cannot recover discarded information.
+Automatic rate keeps the input rate when the encoder accepts it. Otherwise
+MP3 and AAC use a supported lower rate. Vorbis above 200 kHz uses 176.4
+or 192 kHz. Opus always uses 48 kHz. Check the rate and bit depth in the
+preview, especially when converting floating-point sources to integer PCM.
+Mono Opus accepts up to 256 kbps. When MP3 or AAC cannot carry the
+requested bitrate at the source rate, the preview identifies the file.
+Select a lower bitrate or choose a supported rate in the queue.
+
+Lossless output cannot recover information discarded by a lossy encoder.
+When any selected stream is lossy or unclassified, the entire lossless queue
+waits for **Allow for this queue**. Use it when you specifically need a
+lossless working file, then click **Convert**. Editing the settings or starting
+another queue requires a new review. Presets never retain this permission.
+
+Engine consumers can also call `Plan::wrap_adts` to place raw AAC in a
+taggable M4A. The engine verifies both the encoded AAC packets and the
+decoded samples after tagging. The desktop encoder presets still request
+an encode.
 
 Conversion starts from the edited view of each track. **Tags + artwork** carries
 portable descriptive fields and supported pictures. M4A takes the front image

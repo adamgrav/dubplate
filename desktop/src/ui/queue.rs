@@ -476,6 +476,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             p.muted,
         )));
     }
+    let blocked = q.plan.as_ref().is_some_and(|p| p.needs_lossless_override());
     let next = if q.running {
         button("stop-convert", "Stop queue", p).on_press(|s: &mut State| s.queue.stop())
     } else if q.finished {
@@ -493,6 +494,10 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
         actions
     } else if q.preset_edit.is_some() {
         inactive("start-queue", "Convert", p)
+    } else if blocked {
+        button("allow-lossless-once", "Allow for this queue", p)
+            .help("Allow lossless output from lossy or unverified audio for this queue only. You still need to click Convert.")
+            .on_press(State::allow_lossless_once)
     } else if q.plan.is_some() {
         primary("start-queue", "Convert", p).on_press(State::start_queue)
     } else if q.folder.is_some() {
@@ -502,6 +507,8 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
     };
     let msg = if q.checking() {
         "Checking files…".to_owned()
+    } else if blocked {
+        "Lossy or unknown source. Lossless output cannot restore detail.".to_owned()
     } else if q.tasks().is_empty() && q.error.is_some() {
         "No files queued".to_owned()
     } else {
@@ -515,7 +522,7 @@ pub(super) fn view(s: &State, p: Palette, insets: rune::ChromeInsets) -> El {
             .gap(12.)
             .items_center()
             .grain(Panel, p)
-            .child(small(&msg, p).color(if q.error.is_some() {
+            .child(small(&msg, p).color(if blocked || q.error.is_some() {
                 p.accent_text
             } else {
                 p.ink

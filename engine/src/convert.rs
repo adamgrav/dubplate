@@ -3,7 +3,7 @@
 use crate::{
     art,
     edit::{self, Patch},
-    media::{self, Tags, Track},
+    media::{self, Fidelity, Tags, Track},
     save::{Item, storage},
     tag,
     template::Template,
@@ -176,6 +176,52 @@ impl Default for Settings {
         }
     }
 }
+fn automatic_rate(format: Format, source: u32) -> Result<u32> {
+    let rates: &[u32] = match format {
+        // libvorbis accepts arbitrary rates through 200 kHz. Above that
+        // resolve to a conventional rate in the same family.
+        Format::Vorbis if source > 200_000 => &[176_400, 192_000],
+        Format::Mp3 => &[8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000],
+        Format::Aac | Format::Adts => &[
+            7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000,
+        ],
+        _ => return Ok(source),
+    };
+    // Preserve native rates, including the 44.1 kHz family when reducing
+    // high-resolution material. Never raise an unusual rate implicitly.
+    let max = rates[rates.len() - 1];
+    let limit = if source > max && source.is_multiple_of(44_100) {
+        max / 48_000 * 44_100
+    } else {
+        source
+    };
+    rates
+        .iter()
+        .rev()
+        .copied()
+        .find(|r| *r <= limit)
+        .context("Sample rate too low for this preset. Choose a rate explicitly.")
+}
+
+#[test]
+fn automatic_rate_does_not_upsample_or_switch_44100_families() {
+    for (format, source, expected) in [
+        (Format::Mp3, 37_800, 32_000),
+        (Format::Aac, 37_800, 32_000),
+        (Format::Mp3, 88_200, 44_100),
+        (Format::Aac, 88_200, 88_200),
+        (Format::Aac, 176_400, 88_200),
+        (Format::Adts, 192_000, 96_000),
+        (Format::Flac, 37_800, 37_800),
+        (Format::Vorbis, 200_000, 200_000),
+        (Format::Vorbis, 352_800, 176_400),
+        (Format::Vorbis, 384_000, 192_000),
+    ] {
+        assert_eq!(automatic_rate(format, source).unwrap(), expected);
+    }
+    assert!(automatic_rate(Format::Aac, 6_000).is_err());
+}
+
 impl Settings {
     pub fn switch(&mut self, format: Format) {
         let previously = self.format;
@@ -217,7 +263,9 @@ impl Settings {
             Some((t.duration * f64::from(self.quality) * 125.).round() as u64)
         }
     }
-    fn resolved(&self, t: &Track) -> Result<(u32, u16)> {
+    /// Resolve the encoder's rate and integer depth for a source without
+    /// opening a destination or preparing an export.
+    pub fn resolved(&self, t: &Track) -> Result<(u32, u16)> {
         ensure!(
             self.format.choices().iter().any(|t| t.0 == self.quality)
                 && self.format.rates().contains(&self.rate),
@@ -231,28 +279,7 @@ impl Settings {
         let rate = if self.rate > 0 {
             self.rate
         } else {
-            match self.format {
-                Format::Mp3
-                    if ![8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
-                        .contains(&t.rate) =>
-                {
-                    if t.rate.is_multiple_of(44100) {
-                        44100
-                    } else {
-                        48000
-                    }
-                }
-                Format::Aac | Format::Adts
-                    if ![
-                        7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000,
-                        88200, 96000,
-                    ]
-                    .contains(&t.rate) =>
-                {
-                    48000
-                }
-                _ => t.rate,
-            }
+            automatic_rate(self.format, t.rate)?
         };
         if t.channels > 2 {
             ensure!(
@@ -331,8 +358,30 @@ pub struct Task {
     pub skipped: Vec<String>,
     pub required: u64,
     pub audio_bytes: Option<u64>,
+    fidelity: Fidelity,
+    wrap_adts: bool,
     #[cfg(target_os = "linux")]
     reviewed: Option<storage::Directory>,
+}
+impl Task {
+    /// A preview can check float peaks before asking for approval. The
+    /// converter repeats the check on the verified input before encoding.
+    pub fn check_headroom(&self, settings: &Settings, cancel: &Cancel) -> Result<()> {
+        if settings.format.lossless() && self.fidelity == Fidelity::Float {
+            let t = &self.item.track;
+            t.stamp.check(&t.path)?;
+            check_headroom(t, settings.format, cancel)?;
+            t.stamp.check(&t.path)?;
+        }
+        Ok(())
+    }
+
+    /// Fields the tag writer will request, after number and lyrics mapping.
+    pub fn output_tags(&self, settings: &Settings) -> Tags {
+        let mut view = self.item.patch.preview(&self.item.track);
+        split_numbers(&mut view.tags, &self.item.patch);
+        carried(settings, &view).0
+    }
 }
 /// Estimates describe audio data, excluding tags, artwork and container
 /// overhead. The space check uses a separate, more conservative budget.
@@ -342,6 +391,7 @@ pub struct Estimate {
     pub seconds: f64,
     pub audio_bytes: Option<u64>,
     pub lower_depth: bool,
+    pub rounds_float: bool,
     pub downsample: bool,
     pub upsample: bool,
     pub lossy_source: bool,
@@ -363,7 +413,8 @@ impl Estimate {
             total.lower_depth |= task.bits > 0 && task.bits < t.bits;
             total.downsample |= task.rate < t.rate;
             total.upsample |= task.rate > t.rate;
-            total.lossy_source |= matches!(t.codec.as_str(), "MP3" | "AAC" | "Opus" | "Vorbis");
+            total.lossy_source |= !task.fidelity.allows_lossless();
+            total.rounds_float |= task.bits > 0 && task.fidelity == Fidelity::Float;
         }
         total
     }
@@ -374,8 +425,35 @@ pub struct Plan {
     pub root: PathBuf,
     pub settings: Settings,
     pub tasks: Vec<Task>,
+    // Deliberately absent from settings, saved presets and new plans.
+    exception: Option<Box<Exception>>,
 }
-const LOSSLESS_SOURCES: &[&str] = &["FLAC", "WAV", "AIFF", "ALAC", "WavPack", "APE"];
+
+// A Plan exposes its tasks for inspection. Keep the approved identities
+// private so replacing a task cannot transfer approval to a new source.
+#[derive(Clone, Debug)]
+struct Exception {
+    root: PathBuf,
+    settings: Settings,
+    tracks: Vec<(PathBuf, media::Stamp, PathBuf, u32, u16)>,
+    allowed: bool,
+}
+impl Exception {
+    fn matches(&self, plan: &Plan) -> bool {
+        self.settings == plan.settings
+            && self.root == plan.root
+            && self.tracks.len() == plan.tasks.len()
+            && self.tracks.iter().zip(&plan.tasks).all(
+                |((path, stamp, target, rate, bits), task)| {
+                    *path == task.item.track.path
+                        && *stamp == task.item.track.stamp
+                        && *target == task.target
+                        && *rate == task.rate
+                        && *bits == task.bits
+                },
+            )
+    }
+}
 const TRANSFER: &[&str] = &[
     "TITLE",
     "SUBTITLE",
@@ -434,7 +512,7 @@ const TRANSFER: &[&str] = &[
 
 /// Some comments hold the number and total together, as 3/12. Give each its own
 /// field, as other formats and the naming patterns need. A separate total wins.
-fn split_numbers(tags: &mut Tags) {
+fn split_numbers(tags: &mut Tags, patch: &Patch) {
     for (number, total) in [("TRACKNUMBER", "TRACKTOTAL"), ("DISCNUMBER", "DISCTOTAL")] {
         let Some([pair]) = tags.get(number).map(Vec::as_slice) else {
             continue;
@@ -448,7 +526,10 @@ fn split_numbers(tags: &mut Tags) {
         }
         tags.insert(number.into(), n);
         let count = vec![count];
-        if !tags.contains_key(total) && edit::validate(total, &count).is_ok() {
+        if !tags.contains_key(total)
+            && !patch.fields.contains_key(total)
+            && edit::validate(total, &count).is_ok()
+        {
             tags.insert(total.into(), count);
         }
     }
@@ -585,7 +666,7 @@ fn portable(settings: &Settings, t: &Track, key: &str, values: &[String]) -> boo
     }
 }
 /// Resolve relative output names and the format policy without touching a
-/// destination. Only a successful Plan::build authorizes conversion.
+/// destination. A preview alone cannot authorize conversion.
 pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result<Vec<Task>> {
     ensure!(!items.is_empty(), "Choose tracks to convert");
     let mut names = HashSet::new();
@@ -594,7 +675,7 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
     for item in items {
         cancel.check()?;
         let mut t = item.patch.preview(&item.track);
-        split_numbers(&mut t.tags);
+        split_numbers(&mut t.tags, &item.patch);
         let (rate, bits) = settings.resolved(&t).with_context(|| {
             t.path
                 .file_name()
@@ -612,6 +693,12 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
         let audio_bytes = settings.audio_size(&t, rate, bits);
         let size = if bits > 0 {
             audio_bytes.expect("PCM size for resolved depth")
+        } else if settings.format == Format::Vorbis {
+            // Quality-based VBR has no bitrate ceiling. Independent stereo
+            // noise at 96 kHz can exceed 780 kbps at Q6. Reserve a byte
+            // per channel sample through 96 kHz, keeping the old floor.
+            let per_second = (rate.min(96_000) * u32::from(t.channels)).max(48_000);
+            (t.duration * f64::from(per_second)) as u64
         } else {
             let kbps = if settings.quality <= 10 {
                 320
@@ -621,7 +708,19 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
             (t.duration * f64::from(kbps) * 150.) as u64
         }
         .saturating_add(256 * 1024);
+        // Only a probe can distinguish e.g. companded WAV or hybrid WV.
+        // For lossless targets inspect every source regardless of its label.
+        let fidelity = match (settings.format.lossless(), t.codec.as_str()) {
+            (false, "FLAC" | "ALAC" | "APE") => Fidelity::Lossless,
+            (false, "MP3" | "AAC" | "Opus" | "Vorbis") => Fidelity::Lossy,
+            _ => {
+                item.track.stamp.check(&item.track.path)?;
+                media::probe(&item.track.path, cancel)?.fidelity(&item.track.path, cancel)?
+            }
+        };
         tasks.push(Task {
+            fidelity,
+            wrap_adts: false,
             item,
             target,
             rate,
@@ -648,8 +747,67 @@ pub fn preview(items: Vec<Item>, settings: &Settings, cancel: &Cancel) -> Result
 }
 
 impl Plan {
+    /// Lossless output from lossy or unclassified audio requires an explicit
+    /// decision for this review. A mixed queue is held before its first item.
+    pub fn needs_lossless_override(&self) -> bool {
+        self.exception
+            .as_ref()
+            .is_some_and(|e| !e.allowed || !e.matches(self))
+    }
+
+    pub fn allow_lossless_for_this_plan(&mut self) {
+        let matches = self.exception.as_ref().is_some_and(|e| e.matches(self));
+        if let Some(e) = &mut self.exception {
+            e.allowed = matches;
+        }
+    }
+
     pub fn build(
         items: Vec<Item>,
+        root: &Path,
+        settings: Settings,
+        cancel: &Cancel,
+    ) -> Result<Self> {
+        let tasks = preview(items, &settings, cancel)?;
+        Self::prepare(tasks, root, settings, cancel)
+    }
+
+    /// Place a raw ADTS track in a taggable M4A without encoding it.
+    /// No rate or bitrate change is requested. Ordinary conversion plans
+    /// retain their explicit encoder settings.
+    pub fn wrap_adts(item: Item, root: &Path, cancel: &Cancel) -> Result<Self> {
+        let t = &item.track;
+        t.stamp.check(&t.path)?;
+        ensure!(media::demuxer(&t.path) == Some("aac"), "Expected raw ADTS");
+        let probe = media::probe(&t.path, cancel)?;
+        ensure!(
+            probe.streams.len() == 1
+                && probe.audio().codec_name == "aac"
+                && probe.rate() == t.rate
+                && probe.audio().channels == t.channels,
+            "Expected one AAC stream"
+        );
+        let settings = Settings::default();
+        let mut view = item.patch.preview(t);
+        split_numbers(&mut view.tags, &item.patch);
+        let task = Task {
+            target: Template::parse(&settings.template)?.render(&view, "m4a")?,
+            rate: t.rate,
+            bits: 0,
+            skipped: carried(&settings, &view).1,
+            required: t.stamp.size.saturating_add(256 * 1024),
+            audio_bytes: Some(t.stamp.size),
+            fidelity: Fidelity::Lossy,
+            wrap_adts: true,
+            item,
+            #[cfg(target_os = "linux")]
+            reviewed: None,
+        };
+        Self::prepare(vec![task], root, settings, cancel)
+    }
+
+    fn prepare(
+        mut tasks: Vec<Task>,
         root: &Path,
         settings: Settings,
         cancel: &Cancel,
@@ -657,7 +815,6 @@ impl Plan {
         let root = storage::canonicalize(root)?;
         storage::writable(&root)?;
         storage::local(&root, false)?;
-        let mut tasks = preview(items, &settings, cancel)?;
         #[cfg(target_os = "linux")]
         let mut directories = std::collections::HashMap::new();
         let mut required = 8_000_000u64;
@@ -690,11 +847,35 @@ impl Plan {
             );
             required = required.saturating_add(task.required);
         }
-        storage::space(&root, required)?;
+        // A temporary tagged copy can coexist with the encoded file.
+        let peak = tasks.iter().map(|t| t.required).max().unwrap_or(0);
+        storage::space(&root, required.saturating_add(peak))?;
+        let exception = (settings.format.lossless()
+            && tasks.iter().any(|t| !t.fidelity.allows_lossless()))
+        .then(|| {
+            Box::new(Exception {
+                settings: settings.clone(),
+                root: root.clone(),
+                allowed: false,
+                tracks: tasks
+                    .iter()
+                    .map(|t| {
+                        (
+                            t.item.track.path.clone(),
+                            t.item.track.stamp,
+                            t.target.clone(),
+                            t.rate,
+                            t.bits,
+                        )
+                    })
+                    .collect(),
+            })
+        });
         Ok(Self {
             root,
             settings,
             tasks,
+            exception,
         })
     }
 }
@@ -716,11 +897,16 @@ fn encoding(cmd: &mut Command, task: &Task, p: &Settings) -> Result<()> {
         "-vn",
         "-sn",
         "-dn",
-        "-ar",
-        &rate,
-        "-threads",
-        "1",
     ]);
+    if task.wrap_adts {
+        ensure!(
+            p.format == Format::Aac && task.rate == t.rate,
+            "Invalid AAC copy settings"
+        );
+        cmd.args(["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]);
+        return Ok(());
+    }
+    cmd.args(["-ar", &rate, "-threads", "1"]);
     let bits = task.bits;
     if p.format.lossless() {
         let sample = match (bits, p.format) {
@@ -890,11 +1076,9 @@ fn transfer(
     if p.metadata == Metadata::AudioOnly {
         return Ok(tmp);
     }
-    let mut view = task.item.patch.preview(&task.item.track);
-    split_numbers(&mut view.tags);
     let output = media::read(tmp.path(), cancel)?;
     let mut patch = Patch::default();
-    for (k, v) in carried(p, &view).0 {
+    for (k, v) in task.output_tags(p) {
         patch.put(&output.tags, &k, v)?;
     }
     for pic in artwork(&task.item, p)? {
@@ -909,16 +1093,6 @@ fn transfer(
 /// Floating-point audio can exceed full scale. Whole-number samples cannot, and
 /// comparing both files as whole numbers clips each the same way. Look first.
 fn check_headroom(t: &Track, format: Format, cancel: &Cancel) -> Result<()> {
-    if !format.lossless() || !LOSSLESS_SOURCES.contains(&t.codec.as_str()) {
-        return Ok(());
-    }
-    let probe = media::probe(&t.path, cancel)?;
-    if !["flt", "dbl"]
-        .iter()
-        .any(|p| probe.audio().sample_fmt.starts_with(p))
-    {
-        return Ok(());
-    }
     let mut cmd = tools::command("ffmpeg");
     tools::input(&mut cmd, &t.path)?;
     cmd.args([
@@ -945,9 +1119,11 @@ fn check_headroom(t: &Track, format: Format, cancel: &Cancel) -> Result<()> {
                     break;
                 }
                 let (samples, rest) = buf[..held + got].as_chunks::<4>();
-                peak = samples
-                    .iter()
-                    .fold(peak, |p, b| p.max(f32::from_le_bytes(*b).abs()));
+                peak = samples.iter().try_fold(peak, |p, b| -> Result<f32> {
+                    let sample = f32::from_le_bytes(*b);
+                    ensure!(sample.is_finite(), "Invalid floating-point sample");
+                    Ok(p.max(sample.abs()))
+                })?;
                 held = rest.len();
                 let end = samples.len() * 4;
                 buf.copy_within(end..end + held, 0);
@@ -1045,6 +1221,13 @@ fn verify(temp: &Path, task: &Task, settings: &Settings, cancel: &Cancel) -> Res
         );
     }
     let decoded = pcm(temp, cancel)?;
+    if task.wrap_adts {
+        ensure!(
+            tag::adts_payload(&t.path, cancel)? == tag::payload(temp, cancel)?
+                && decoded == pcm(&t.path, cancel)?,
+            "AAC copy changed packet data or decoded samples"
+        );
+    }
     let duration = decoded.0 as f64 / 4. / t.channels as f64 / task.rate as f64;
     ensure!(
         (duration - t.duration).abs() < 0.20_f64.max(t.duration * 0.002),
@@ -1056,7 +1239,7 @@ fn verify(temp: &Path, task: &Task, settings: &Settings, cancel: &Cancel) -> Res
         && t.bits > 0
         && task.rate == t.rate
         && settings.format.lossless()
-        && LOSSLESS_SOURCES.contains(&t.codec.as_str())
+        && task.fidelity.allows_lossless()
     {
         ensure!(
             decoded == pcm(&t.path, cancel)?,
@@ -1084,6 +1267,25 @@ pub fn convert_verified(
     cancel.check()?;
     let t = &task.item.track;
     t.stamp.check(&t.path)?;
+    ensure!(
+        !plan.needs_lossless_override(),
+        "Lossless output from a lossy or unknown source needs approval for this queue"
+    );
+    if plan.settings.format.lossless() {
+        let fidelity = media::probe(&t.path, cancel)?.fidelity(&t.path, cancel)?;
+        ensure!(
+            plan.tasks
+                .iter()
+                .any(|reviewed| reviewed.item.track.stamp == t.stamp
+                    && reviewed.item.track.path == t.path
+                    && reviewed.target == task.target
+                    && reviewed.rate == task.rate
+                    && reviewed.bits == task.bits)
+                && fidelity == task.fidelity
+                && (plan.exception.is_some() || fidelity.allows_lossless()),
+            "Review this source before creating lossless output"
+        );
+    }
     #[cfg(target_os = "linux")]
     task.reviewed
         .as_ref()
@@ -1096,7 +1298,7 @@ pub fn convert_verified(
     let staging = storage::Stage::new(&dir)?;
     let mut tmp = tag::temporary(&dir, plan.settings.format.extension())?;
     let identity = media::Stamp::read(tmp.path())?;
-    check_headroom(t, plan.settings.format, cancel)?;
+    task.check_headroom(&plan.settings, cancel)?;
     staging
         .observe(&mut tmp, |file| {
             encode(task, &plan.settings, file, cancel, &mut report)

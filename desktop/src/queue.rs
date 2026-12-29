@@ -404,6 +404,19 @@ impl State {
         }));
         true
     }
+    pub fn allow_lossless_once(&mut self) {
+        if self.queue.running
+            || self.queue.finished
+            || self.queue.preset_edit.is_some()
+            || self.check_queue()
+        {
+            return;
+        }
+        if let Some(plan) = &mut self.queue.plan {
+            Arc::make_mut(plan).allow_lossless_for_this_plan();
+        }
+    }
+
     pub fn start_queue(&mut self) {
         if self.queue.running
             || self.queue.finished
@@ -429,6 +442,9 @@ impl State {
         let Some(plan) = self.queue.plan.clone() else {
             return;
         };
+        if plan.needs_lossless_override() {
+            return;
+        }
         // Reuse the reviewed sources, drafts and destinations even if the
         // user browsed elsewhere. convert() rechecks each source and target.
         let pending: Vec<_> = self

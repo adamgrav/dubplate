@@ -27,6 +27,7 @@ pub const ALL: &[Scene] = &[
     ("drafts", drafts),
     ("retry", retry),
     ("convert", convert),
+    ("lossless-review", lossless_review),
     ("save-preset", save_preset),
     ("collision", collision),
     ("history", history),
@@ -343,6 +344,23 @@ fn convert(s: &mut State) {
         !s.queue.busy()
     });
     assert_eq!(s.queue.tasks().len(), 5);
+}
+
+fn lossless_review(s: &mut State) {
+    convert(s);
+    let output = tempfile::tempdir().unwrap();
+    s.set_format(dubplate_engine::convert::Format::Flac);
+    s.queue.folder = Some(output.path().to_path_buf());
+    let mut tx = rune::Tx::default();
+    wait(|| {
+        s.poll_queue(&mut tx);
+        !s.queue.busy()
+    });
+    let plan = s.queue.plan.as_ref().expect("expected a reviewed queue");
+    assert!(plan.needs_lossless_override());
+    assert!(output.path().read_dir().unwrap().next().is_none());
+    // Keep the host path and random temporary name out of the capture.
+    s.queue.folder = Some("Tidal Studies/Working copies".into());
 }
 
 fn save_preset(s: &mut State) {

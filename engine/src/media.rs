@@ -13,6 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+mod fidelity;
+pub use fidelity::Fidelity;
+
 pub type Tags = BTreeMap<String, Vec<String>>;
 
 pub fn value<'a>(tags: &'a Tags, key: &str) -> &'a str {
