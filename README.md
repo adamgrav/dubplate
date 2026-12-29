@@ -148,6 +148,10 @@ Click the album title for a larger cover or the artwork to edit it.
   paste, an empty cell keeps its value and a single dash clears it.
 - Drop one JPEG or PNG to stage a front cover. In **Art**, choose the cover role
   first to replace a back cover or booklet. Review the selection before applying.
+- Choose **Resize & convert…** to preview a JPEG or PNG with its actual dimensions
+  and encoded size. Pick **Original size** under **Longest edge** to change format
+  alone. **Apply** stages the displayed picture for the selected tracks. Undo
+  reverses the group edit. [Compare cover sizes](docs/artwork.md).
 - Use **⌘J** to number each disc in table order. Enable **Set total** to write
   the final number per disc or specify a count. Preview a rename such as
   `Disc {disc:01}/{track:02} - {title}`. The extension is automatic. **From name**

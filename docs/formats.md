@@ -22,6 +22,8 @@ to refuse a write. Do not expect every binary frame to appear as editable text.
 JPEG and PNG imports are limited to 32 MiB each, with separate decoded-image
 limits. Replacing a role replaces every picture of that role on the selection.
 Extract any pictures you want to keep first. M4A only accepts a front-cover edit.
+See [artwork conversion](artwork.md) for sizing, transparency, quality and
+the smaller limit on individual FLAC metadata blocks.
 
 ## Choosing an output
 

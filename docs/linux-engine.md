@@ -50,10 +50,13 @@ TrueType font in a minimal runtime.
 
 1. Give `media::read` an absolute path to a stable, regular input. Keep the
    returned track and its file stamp together. Use `art::embedded` for artwork
-   and `analysis::analyze` for measurements.
+   and `analysis::analyze` for measurements. Use [`Picture::transform`](artwork.md)
+   to prepare a cover once and share its exact encoded bytes across a selection.
 2. Stage fields, pictures and filenames with `edit::Patch`. Inspect
    `Patch::preview` and `convert::preview`, including skipped fields. A preview
-   authorizes no writes. Rebuild the plan after any change.
+   authorizes no writes. Rebuild the plan after any change. The edition example
+   tries a 600 px JPEG at quality 84 when a front cover exists and verifies
+   the embedded bytes after conversion.
 3. For an edited copy, build a `save::Plan` with `Mode::Copies` and pass a
    private, persistent journal directory to `save::run`. Check the returned
    report for an error and the list of completed tracks. Reopen the journal
