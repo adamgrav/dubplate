@@ -22,6 +22,7 @@ const fixtures = {
     table: ["column-scroll", "tag-ALBUMARTIST", "columns"],
     fields: ["extra-name","field-list","field-options","suggest-ORIGINALDATE","extra-value","extra-add","field-hint"],
     artwork: ["image-well", "choose-art", "front", "back", "leaflet"],
+    "art-preview": ["art-preview", "art-result", "art-original", "art-jpeg", "art-png", "art-edge", "art-quality", "cancel-resize", "apply-resize"],
     "batch-art": ["batch-panel", "set-total", "image-well", "sidebar-cover"],
     rename: ["batch-panel", "rename", "stage-batch", "batch-input"],
     review: ["review-scroll", "copy-folder", "write"],

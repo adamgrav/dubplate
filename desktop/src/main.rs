@@ -419,6 +419,7 @@ impl State {
             Key::Command('0') => self.reset_scope(),
             Key::Command('b') => self.compare(tx),
             Key::Command('j') => self.batch_open(tx),
+            Key::Escape if self.artwork.adjustment.is_some() => self.artwork.adjustment = None,
             Key::Escape if self.batch.active => self.batch_open(tx),
             Key::Command('o') if ev.mods.shift => self.reopen(tx),
             Key::Command('o') => self.choose(tx),

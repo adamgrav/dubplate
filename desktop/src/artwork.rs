@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use dubplate_engine::{
-    art::{Picture, Thumbnail},
+    art::{Format, Picture, Thumbnail, Transform},
     media::Stamp,
 };
 use rune::{FileDialogOptions, Tx};
@@ -53,8 +53,63 @@ impl Preview {
 }
 
 type Import = Job<Result<(Picture, Target)>>;
+
+/// A preview never enters history. Each change starts from the same
+/// source, and Apply uses the exact encoded bytes shown by this worker.
+pub struct Adjustment {
+    pub source: Picture,
+    pub options: Transform,
+    pub output: Option<(Picture, Cover)>,
+    pub error: Option<String>,
+    job: Option<Job<Result<(Picture, Thumbnail)>>>,
+    targets: Target,
+    active: Option<usize>,
+    revision: u64,
+}
+
+impl Adjustment {
+    pub fn jpeg(&self) -> bool {
+        match self.options.format {
+            Format::Original => self.source.format().ok() == Some(Format::Jpeg),
+            format => format == Format::Jpeg,
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        self.output.as_ref().is_some_and(|(pic, _)| {
+            !Arc::ptr_eq(&pic.data, &self.source.data) || pic.mime != self.source.mime
+        })
+    }
+
+    fn current(&self, s: &State) -> bool {
+        self.active == s.library.active
+            && self.revision == s.editor.revision
+            && s.editor.tab == Tab::Artwork
+            && s.artwork.kind == self.source.kind
+            && s.ops.page == crate::operations::Page::Library
+            && !s.batch.active
+            && !s.artwork.pending()
+            && self.targets.len() == s.library.selected.len()
+            && self
+                .targets
+                .iter()
+                .zip(&s.library.selected)
+                .all(|((path, stamp), &i)| {
+                    s.library.rows[i]
+                        .track
+                        .as_ref()
+                        .is_some_and(|t| t.path == *path && t.stamp == *stamp)
+                })
+            && s.pictures()
+                .iter()
+                .find(|p| p.kind == self.source.kind)
+                .is_some_and(|p| Arc::ptr_eq(&p.data, &self.source.data))
+    }
+}
+
 pub struct Artwork {
     pub kind: u8,
+    pub adjustment: Option<Adjustment>,
     front: Preview,
     other: Preview,
     inputs: std::collections::BTreeMap<u8, Option<Import>>,
@@ -64,6 +119,7 @@ impl Default for Artwork {
     fn default() -> Self {
         Self {
             kind: 3,
+            adjustment: None,
             front: Preview::default(),
             other: Preview::default(),
             inputs: Default::default(),
@@ -73,6 +129,7 @@ impl Default for Artwork {
 }
 impl Artwork {
     pub fn cancel_imports(&mut self) {
+        self.adjustment = None;
         self.inputs.clear();
     }
     pub fn pending(&self) -> bool {
@@ -80,6 +137,7 @@ impl Artwork {
     }
     pub fn busy(&self) -> bool {
         self.pending()
+            || self.adjustment.as_ref().is_some_and(|a| a.job.is_some())
             || self.export.is_some()
             || self.front.thumb.is_some()
             || self.other.thumb.is_some()
@@ -127,6 +185,7 @@ impl State {
             .collect()
     }
     pub fn set_picture(&mut self, kind: u8, pic: Option<Picture>) {
+        self.artwork.adjustment = None;
         self.artwork.inputs.remove(&kind);
         let ids = self.library.chosen();
         let count = ids.len();
@@ -214,7 +273,7 @@ impl State {
             },
         );
     }
-    pub fn resize_picture(&mut self, pic: Picture, side: u32) {
+    pub fn resize_picture(&mut self, pic: Picture, tx: &mut Tx) {
         let targets = match self.targets(pic.kind) {
             Ok(t) => t,
             Err(e) => {
@@ -222,12 +281,56 @@ impl State {
                 return;
             }
         };
-        self.artwork.inputs.insert(
-            pic.kind,
-            Some(Job::launch(Lane::Artwork, &self.wake, move |out| {
-                out.send(pic.resized(side).map(|p| (p, targets)));
-            })),
-        );
+        self.artwork.adjustment = Some(Adjustment {
+            source: pic,
+            targets,
+            active: self.library.active,
+            revision: self.editor.revision,
+            options: Transform::default(),
+            output: None,
+            error: None,
+            job: None,
+        });
+        self.adjust_picture(|o| o.longest_edge = Some(600));
+        tx.scroll_to_instant("inspector", 0., 0.);
+    }
+
+    pub fn adjust_picture(&mut self, change: impl FnOnce(&mut Transform)) {
+        let Some(a) = &mut self.artwork.adjustment else {
+            return;
+        };
+        let old = a.options;
+        change(&mut a.options);
+        if a.options == old {
+            return;
+        }
+        a.output = None;
+        a.error = None;
+        let source = a.source.clone();
+        let options = a.options;
+        a.job = Some(Job::launch(Lane::Artwork, &self.wake, move |out| {
+            let result = source.transform(options).and_then(|picture| {
+                out.cancel.check()?;
+                let thumb = picture.thumbnail(720)?;
+                Ok((picture, thumb))
+            });
+            out.send(result);
+        }));
+    }
+
+    pub fn apply_picture(&mut self) {
+        let Some(a) = self.artwork.adjustment.take() else {
+            return;
+        };
+        if !a.current(self) {
+            self.status = "Artwork or selection changed. Preview again.".into();
+            return;
+        }
+        if a.changed()
+            && let Some((picture, _)) = a.output
+        {
+            self.set_picture(picture.kind, Some(picture));
+        }
     }
     pub fn export_image(&mut self, pic: Picture, tx: &mut Tx) {
         let ext = match pic.mime.as_str() {
@@ -261,6 +364,21 @@ impl State {
     pub fn poll_art(&mut self) -> bool {
         let busy = self.artwork.busy();
         let mut changed = false;
+        if let Some(a) = &self.artwork.adjustment
+            && !a.current(self)
+        {
+            self.artwork.adjustment = None;
+            changed = true;
+        }
+        if let Some(a) = &mut self.artwork.adjustment {
+            for result in Job::drain(&mut a.job, 2) {
+                match result {
+                    Ok((pic, thumb)) => a.output = Some((pic, Cover::decode(thumb, 1))),
+                    Err(error) => a.error = Some(format!("{error:#}")),
+                }
+                changed = true;
+            }
+        }
         let results = self
             .artwork
             .inputs

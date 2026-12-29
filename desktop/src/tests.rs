@@ -381,6 +381,64 @@ fn spreadsheet_paste_and_validation() {
 }
 
 #[test]
+fn artwork_preview_is_reversible_and_uses_the_shown_bytes() {
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(true, 1.));
+    open_demo(&mut rt);
+    rt.click("art");
+    wait(&mut rt, |s| !s.artwork.busy());
+    let original = rt.state.pictures()[0].clone();
+    rt.click("resize-art");
+    rt.frame(DT);
+    rt.click("art-edge");
+    rt.frame(DT);
+    rt.resolve_popup(Some("0")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
+    rt.click("art-jpeg");
+    rt.frame(DT);
+    rt.click("art-quality");
+    rt.frame(DT);
+    rt.resolve_popup(Some("84")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    assert!(a.changed());
+    assert_eq!(a.options.jpeg_quality, Some(84));
+    rt.click("art-png");
+    wait(&mut rt, |s| !s.artwork.busy());
+    let (shown, cover) = rt
+        .state
+        .artwork
+        .adjustment
+        .as_ref()
+        .unwrap()
+        .output
+        .as_ref()
+        .unwrap();
+    assert_eq!((cover.width, cover.height), (640, 640));
+    assert_eq!(shown.mime, "image/png");
+    let bytes = shown.data.clone();
+    assert_eq!(rt.state.pictures()[0], original);
+    assert!(rt.state.editor.history.pending().is_empty());
+    rt.click("apply-resize");
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert!(std::sync::Arc::ptr_eq(&rt.state.pictures()[0].data, &bytes));
+    rt.key(KeyEvent::from(Key::Command('z')));
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.pictures()[0], original);
+    rt.click("resize-art");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert!(rt.state.artwork.adjustment.is_none());
+    rt.click("resize-art");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.frame(DT);
+    assert!(rt.state.artwork.adjustment.is_none());
+    assert!(rt.state.editor.history.pending().is_empty());
+}
+
+#[test]
 fn artwork_add_export_resize_and_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     open_demo(&mut rt);
@@ -404,7 +462,12 @@ fn artwork_add_export_resize_and_undo() {
     assert_eq!(std::fs::read(pic).unwrap(), std::fs::read(dest).unwrap());
     rt.click("resize-art");
     rt.frame(DT);
+    rt.click("art-edge");
+    rt.frame(DT);
     rt.resolve_popup(Some("320")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert_eq!(rt.state.artwork.preview().unwrap().width, 640);
+    rt.click("apply-resize");
     wait(&mut rt, |s| !s.artwork.busy());
     assert_eq!(rt.state.artwork.preview().unwrap().width, 320);
     rt.click("remove-art");
@@ -2219,8 +2282,8 @@ fn shared_album_artist_and_cover_survive_a_direct_album_save() -> anyhow::Result
     );
     wait(&mut rt, |s| !s.artwork.busy());
     rt.click("resize-art");
-    rt.frame(DT);
-    rt.resolve_popup(Some("600")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    rt.click("apply-resize");
     wait(&mut rt, |s| !s.artwork.busy());
     rt.click("review-button");
     wait(&mut rt, |s| !s.ops.busy());
