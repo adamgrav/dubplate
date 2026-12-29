@@ -1,25 +1,35 @@
 # Resize and convert artwork
 
-Open **Art**, choose a picture role, then **Resize & convert…**. The preview
-uses the active track's picture. Each choice starts from the same source.
-Changing settings repeatedly does not accumulate JPEG loss. The preview
-shows the encoded image, upright dimensions and bytes per track.
+Open **Art**, choose a picture role, then **Resize & convert…**. **Original**
+shows the active track's unmodified picture. Switch back to **Convert** to
+resume your settings. Every preview starts from that same source, so moving a
+slider repeatedly won't accumulate JPEG loss.
 
-- **Original** keeps the detected image format. Choose **JPEG** or **PNG**
-  to convert. **Original size** keeps both dimensions. A numeric longest edge
-  sets an upper bound and preserves the aspect ratio without cropping.
-  A 1600 × 1000 cover fitted to 600 becomes 600 × 375.
-- **Auto** retains JPEG bytes when no resizing is needed. A new JPEG uses
-  quality 92 unless you choose a number. A number explicitly requests a new
-  encode even at original size. PNG ignores the JPEG quality setting.
-- JPEG uses white behind transparent pixels. PNG keeps transparency. A new
-  encode bakes orientation into the pixels and can discard image metadata
-  such as EXIF and color profiles. Keep the original for archival use.
+- **Longest edge** starts at 1200 px and never exceeds the source. A 1600 × 1000
+  cover becomes 1200 × 750. A 640 × 640 cover stays 640 × 640. Drag near a mark
+  to snap to it, click the size, or type an exact value and press Return. With
+  a slider focused, use the arrow keys for single steps and Home or End to
+  reach its limits.
+- To change format alone, move the slider to the original size. For artwork
+  larger than the slider's 4096 px limit, choose **Full**.
+- **Format** starts at JPEG. New JPEGs start at quality 84. If the original
+  JPEG already fits, Dubplate keeps its bytes until you adjust quality or
+  reduce its size. PNG hides the quality slider and keeps transparency.
+  JPEG uses white behind transparent pixels. A new encode bakes orientation
+  into the pixels and can discard metadata such as EXIF and color profiles.
+
+Click the **magnifier** to compare in the center of the window. Drag the divider
+between the original on the left and the preview on the right. **2×** enlarges
+the center and **Fit** restores the whole image. Display previews are limited
+to 1600 px for responsiveness. The dimensions and file size describe the actual
+encoded result. Hover over the size for exact bytes per track. Press Escape
+to close the split view and keep your settings.
 
 **Apply** stages the exact preview for the selection as one undoable edit.
 It replaces **all** pictures of that role with this picture. Other roles stay
-intact. Cancel or Escape discards the preview. Save edits explicitly or convert
-from the draft to make a new audio file. M4A has a single untyped cover role.
+intact. Cancel or Escape in the inspector discards the preview. Save edits
+explicitly or convert from the draft to make a new audio file. M4A has a
+single untyped cover role.
 During audio conversion to M4A, Dubplate selects the front or the first
 available picture. Check the [format rules](formats.md) before saving.
 
@@ -37,7 +47,7 @@ use dubplate_engine::edit::Patch;
 fn preview(front: &Picture) -> anyhow::Result<Picture> {
     let picture = front.transform(Transform {
         format: Format::Jpeg,
-        longest_edge: Some(600),
+        longest_edge: Some(1200),
         jpeg_quality: Some(84),
     })?;
     let (w, h) = picture.dimensions()?;
@@ -51,7 +61,9 @@ fn apply(patch: &mut Patch, reviewed: &Picture) {
 ```
 
 `Transform::default()` preserves format, dimensions and bytes. Use `None`
-for original size or automatic quality. The API accepts 32–4096 px and
+for original size or automatic quality. Automatic quality preserves a fitting
+JPEG and uses 92 when encoding is necessary. A numeric quality requests a
+fresh JPEG even at original size. The API accepts 32–4096 px and
 quality 1–100. The picture keeps its kind and description. The encoded
 bytes determine the MIME type. `Picture::resized` remains a shortcut for
 an original-format fit. JPEG and PNG inputs and outputs are limited to

@@ -287,7 +287,7 @@ fn form(s: &State, p: Palette, raw: bool) -> El {
     }
     body
 }
-pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
+pub(super) fn view(s: &State, p: Palette, width: f32, height: f32) -> El {
     let mut tabs = row().w_full().gap(1.).px(9.).h(46.).items_center();
     for (k, name, tab) in [
         ("tags", "Tags", Tab::Tags),
@@ -312,7 +312,7 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
         Tab::Info => super::info(s, p).key("info-panel"),
         Tab::Tags => form(s, p, false).key("tag-form"),
         Tab::Raw => form(s, p, true).key("raw-form"),
-        Tab::Artwork => artwork(s, p, width).key("artwork-panel"),
+        Tab::Artwork => artwork(s, p, width, height).key("artwork-panel"),
     };
     col()
         .key("details")
@@ -332,11 +332,11 @@ pub(super) fn view(s: &State, p: Palette, width: f32) -> El {
                 .child(body),
         )
 }
-fn artwork(s: &State, p: Palette, width: f32) -> El {
+fn artwork(s: &State, p: Palette, width: f32, height: f32) -> El {
     let mut body = col().w_full().padding(15.).gap(10.);
     let art = &s.artwork;
     if let Some(adjustment) = &art.adjustment {
-        return adjust_art(s, p, width, adjustment);
+        return super::art::inspector(s, p, width, height, adjustment);
     }
     let kind = art.kind;
     let mut tabs = row().w_full().gap(4.);
@@ -441,7 +441,7 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
                 .px(6.)
                 .grow(1.)
                 .help("Resize or convert this artwork")
-                .disabled(art.pending())
+                .disabled(art.pending() || art.preview().is_none())
                 .on_press(move |s: &mut State, tx: &mut Tx| s.resize_picture(pic.clone(), tx));
             body = body.child(
                 row()
@@ -481,159 +481,4 @@ fn artwork(s: &State, p: Palette, width: f32) -> El {
         }
     }
     body
-}
-
-fn adjust_art(s: &State, p: Palette, width: f32, a: &crate::artwork::Adjustment) -> El {
-    use dubplate_engine::art::Format;
-    let side = (width - 30.).min(196.);
-    let mut image = el().size(side, side).radius(8.).fill(p.line).center();
-    let summary = if let Some((pic, cover)) = &a.output {
-        image = image
-            .pixels_fit(&cover.pixels, rune::SurfaceFit::Fit)
-            .clip_rounded(8.);
-        let format = if a.jpeg() { "JPEG" } else { "PNG" };
-        format!(
-            "{format}  ·  {} × {} px  ·  {} bytes",
-            cover.width,
-            cover.height,
-            pic.data.len()
-        )
-    } else if let Some(error) = &a.error {
-        error.clone()
-    } else {
-        "Preparing preview…".into()
-    };
-    let mut formats = row().w_full().gap(3.);
-    for (id, name, format) in [
-        ("art-original", "Original", Format::Original),
-        ("art-jpeg", "JPEG", Format::Jpeg),
-        ("art-png", "PNG", Format::Png),
-    ] {
-        formats = formats.child(
-            pill(id, name, a.options.format == format, p)
-                .px(1.)
-                .w(0.)
-                .grow(1.)
-                .on_press(move |s: &mut State| s.adjust_picture(|o| o.format = format)),
-        );
-    }
-    let edge = a.options.longest_edge;
-    let value = edge.map_or_else(|| "Original".into(), |n| format!("{n} px"));
-    let size = menu_button("art-edge", &value, p)
-        .w_full()
-        .label(format!("Longest edge · {value}"))
-        .help("Fit within this edge without enlarging the picture")
-        .on_press(move |_: &mut State, tx: &mut Tx| {
-            let items = [0, 320, 600, 800, 1000, 1200, 1600, 2000, 2400, 3000, 4096]
-                .into_iter()
-                .map(|n| {
-                    (
-                        n.to_string(),
-                        if n == 0 {
-                            "Original size".to_owned()
-                        } else {
-                            format!("{n} px")
-                        },
-                    )
-                });
-            tx.popup_menu(
-                PopupMenu::picker(items, &edge.unwrap_or(0).to_string()),
-                "art-edge",
-                |s: &mut State, id, _| {
-                    if let Some(n) = id.and_then(|v| v.parse().ok()) {
-                        s.adjust_picture(|o| o.longest_edge = (n != 0).then_some(n));
-                    }
-                },
-            );
-        });
-    let count = s.library.selected.len();
-    let title = format!("{} · Resize & convert", a.source.name());
-    let body = col()
-        .w_full()
-        .padding(15.)
-        .gap(8.)
-        .child(head(title, p))
-        .child(
-            row().w_full().center().child(
-                image
-                    .key("art-preview")
-                    .label(format!("{} artwork preview · {summary}", a.source.name())),
-            ),
-        )
-        .child(
-            text(summary)
-                .key("art-result")
-                .w_full()
-                .wrap()
-                .font(TextStyle::new(12., 550.))
-                .color(p.ink),
-        )
-        .child(line(p))
-        .child(head("Format", p))
-        .child(formats);
-    let control = |title: &str, picker: El| {
-        col()
-            .w(0.)
-            .grow(1.)
-            .gap(5.)
-            .child(head(title, p))
-            .child(picker)
-    };
-    let mut settings = row().w_full().gap(6.).child(control("Longest edge", size));
-    if a.jpeg() {
-        let q = a.options.jpeg_quality;
-        let name = q.map_or_else(|| "Auto".into(), |n| n.to_string());
-        let quality = menu_button("art-quality",&name,p).w_full().label(format!("JPEG quality · {name}"))
-            .help("Auto keeps the original JPEG when possible and uses 92 for a new encode. A number forces recompression.")
-            .on_press(move |_: &mut State, tx:&mut Tx| {
-                let items = [0,50,60,70,76,80,84,88,90,92,95,98,100].into_iter()
-                    .map(|n| (n.to_string(), if n == 0 {"Auto".to_owned()} else {n.to_string()}));
-                tx.popup_menu(PopupMenu::picker(items,&q.unwrap_or(0).to_string()), "art-quality",
-                    |s:&mut State,id,_| {
-                        if let Some(n) = id.and_then(|v| v.parse().ok()) {
-                            s.adjust_picture(|o|o.jpeg_quality=(n!=0).then_some(n));
-                        }
-                    });
-            });
-        settings = settings.child(control("JPEG quality", quality));
-    }
-    let note = if a.output.is_some() && !a.changed() {
-        "Already fits. The original bytes are unchanged."
-    } else if a.jpeg() && a.source.format().ok() == Some(Format::Png) {
-        "JPEG places transparent areas on white."
-    } else if a.jpeg() && a.options.jpeg_quality.is_some() {
-        "Choosing a quality creates a new JPEG even at original size."
-    } else if a.jpeg() {
-        "Auto keeps the original JPEG when it fits. New JPEGs use quality 92."
-    } else {
-        "PNG keeps transparency. Pictures are never enlarged."
-    };
-    let caption = if count == 1 {
-        "Apply".into()
-    } else {
-        format!("Apply to {count}")
-    };
-    let apply = if a.changed() {
-        operations::primary("apply-resize", &caption, p).on_press(State::apply_picture)
-    } else {
-        inactive("apply-resize", &caption, p)
-    };
-    body.child(settings)
-        .child(
-            text(note)
-                .w_full()
-                .wrap()
-                .font(TextStyle::new(11., 480.))
-                .color(p.muted),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(6.)
-                .child(
-                    button("cancel-resize", "Cancel", p)
-                        .on_press(|s: &mut State| s.artwork.adjustment = None),
-                )
-                .child(apply.grow(1.)),
-        )
 }

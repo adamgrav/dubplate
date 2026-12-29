@@ -388,22 +388,34 @@ fn artwork_preview_is_reversible_and_uses_the_shown_bytes() {
     wait(&mut rt, |s| !s.artwork.busy());
     let original = rt.state.pictures()[0].clone();
     rt.click("resize-art");
-    rt.frame(DT);
-    rt.click("art-edge");
-    rt.frame(DT);
-    rt.resolve_popup(Some("0")).unwrap();
     wait(&mut rt, |s| !s.artwork.busy());
-    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
-    rt.click("art-jpeg");
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    assert_eq!(a.edge, 640);
+    assert!(!a.changed());
+    assert_eq!(a.options().jpeg_quality, None);
+    assert!(std::sync::Arc::ptr_eq(
+        &a.output.as_ref().unwrap().0.data,
+        &original.data
+    ));
+    rt.click("art-percent");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("79".into())));
     rt.frame(DT);
-    rt.click("art-quality");
-    rt.frame(DT);
-    rt.resolve_popup(Some("84")).unwrap();
+    rt.key(KeyEvent::from(Key::Enter));
     wait(&mut rt, |s| !s.artwork.busy());
     let a = rt.state.artwork.adjustment.as_ref().unwrap();
     assert!(a.changed());
-    assert_eq!(a.options.jpeg_quality, Some(84));
-    rt.click("art-png");
+    assert_eq!(a.options().jpeg_quality, Some(79));
+    rt.click("art-original");
+    rt.frame(DT);
+    assert!(rt.presented("art-quality").is_none());
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
+    rt.click("art-convert");
+    rt.frame(DT);
+    assert_eq!(rt.state.artwork.adjustment.as_ref().unwrap().quality, 79);
+    rt.click("art-format");
+    rt.frame(DT);
+    rt.resolve_popup(Some("PNG")).unwrap();
     wait(&mut rt, |s| !s.artwork.busy());
     let (shown, cover) = rt
         .state
@@ -439,6 +451,110 @@ fn artwork_preview_is_reversible_and_uses_the_shown_bytes() {
 }
 
 #[test]
+fn artwork_sliders_compare_and_commit_only_the_latest_preview() {
+    use rune::rune_a11y::{Action, ActionData};
+    let mut rt = app().headless_runtime_with_on_ready((970., 660.), Env::new(false, 1.));
+    open_demo(&mut rt);
+    rt.click("art");
+    wait(&mut rt, |s| !s.artwork.busy());
+    rt.click("resize-art");
+    rt.frame(DT);
+    let [x, y, w, h] = rt.presented("art-edge").unwrap().0;
+    let at = x + 8. + (w - 16.) * (600. - 32.) / (640. - 32.) + 3.;
+    rt.pointer_down(at, y + h / 2.);
+    rt.pointer_up(at, y + h / 2.);
+    rt.frame(DT);
+    assert_eq!(rt.state.artwork.adjustment.as_ref().unwrap().edge, 600);
+    assert!(rt.accessibility_action("art-edge", Action::Focus, None));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Right));
+    rt.frame(DT);
+    assert_eq!(rt.state.artwork.adjustment.as_ref().unwrap().edge, 601);
+    assert!(rt.accessibility_action(
+        "art-edge",
+        Action::SetValue,
+        Some(ActionData::NumericValue(4000.))
+    ));
+    rt.frame(DT);
+    assert_eq!(rt.state.artwork.adjustment.as_ref().unwrap().edge, 640);
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
+    rt.click("art-compare");
+    wait(&mut rt, |s| !s.artwork.busy());
+    let [x, y, w, h] = rt.presented("art-split").unwrap().0;
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_move(x + w * 0.75, y + h / 2.);
+    rt.pointer_up(x + w * 0.75, y + h / 2.);
+    rt.frame(DT);
+    assert_eq!(rt.state.artwork.adjustment.as_ref().unwrap().divider, 75);
+    rt.click("art-zoom");
+    rt.frame(DT);
+    assert!(rt.state.artwork.adjustment.as_ref().unwrap().zoom);
+    rt.click("art-stop-320");
+    rt.frame(DT);
+    assert!(rt.accessibility_action(
+        "art-quality",
+        Action::SetValue,
+        Some(ActionData::NumericValue(87.))
+    ));
+    rt.frame(DT);
+    rt.state.apply_picture();
+    assert!(rt.state.editor.history.pending().is_empty());
+    wait(&mut rt, |s| !s.artwork.busy());
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    let (shown, c) = a.output.as_ref().unwrap();
+    assert_eq!((c.width, c.height, a.quality), (320, 320, 87));
+    assert_eq!(*shown, a.source.transform(a.options()).unwrap());
+    let bytes = shown.data.clone();
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().compare);
+    assert!(rt.presented("art-split").is_none());
+    assert!(rt.presented("graph").is_some());
+    rt.click("apply-resize");
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert!(std::sync::Arc::ptr_eq(&rt.state.pictures()[0].data, &bytes));
+}
+
+#[test]
+fn artwork_large_landscape_defaults_to_a_1200_pixel_fit() {
+    let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(true, 1.));
+    open_demo(&mut rt);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("landscape.png");
+    image::RgbImage::new(1600, 1000).save(&path).unwrap();
+    rt.drop_files(vec![path], Some((490., 260.)));
+    wait(&mut rt, |s| !s.artwork.busy());
+    rt.click("resize-art");
+    wait(&mut rt, |s| !s.artwork.busy());
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    let (pic, cover) = a.output.as_ref().unwrap();
+    assert_eq!((a.edge, cover.width, cover.height), (1200, 1200, 750));
+    assert_eq!(pic.mime, "image/jpeg");
+    rt.click("art-pixels");
+    rt.key(KeyEvent::from(Key::Command('a')));
+    rt.key(KeyEvent::from(Key::Text("1800".into())));
+    rt.frame(DT);
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(DT);
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    assert_eq!(a.edge, 1600);
+    assert_eq!(a.options().longest_edge, None);
+    rt.click("art-format");
+    rt.frame(DT);
+    rt.resolve_popup(Some("PNG")).unwrap();
+    wait(&mut rt, |s| !s.artwork.busy());
+    assert!(rt.presented("art-quality").is_none());
+    assert!(!rt.state.artwork.adjustment.as_ref().unwrap().changed());
+    rt.click("art-stop-1200");
+    wait(&mut rt, |s| !s.artwork.busy());
+    let a = rt.state.artwork.adjustment.as_ref().unwrap();
+    let (pic, cover) = a.output.as_ref().unwrap();
+    assert_eq!((cover.width, cover.height), (1200, 750));
+    assert_eq!(pic.mime, "image/png");
+}
+
+#[test]
 fn artwork_add_export_resize_and_undo() {
     let mut rt = app().headless_runtime_with_on_ready((1280., 820.), Env::new(false, 1.));
     open_demo(&mut rt);
@@ -462,9 +578,7 @@ fn artwork_add_export_resize_and_undo() {
     assert_eq!(std::fs::read(pic).unwrap(), std::fs::read(dest).unwrap());
     rt.click("resize-art");
     rt.frame(DT);
-    rt.click("art-edge");
-    rt.frame(DT);
-    rt.resolve_popup(Some("320")).unwrap();
+    rt.click("art-stop-320");
     wait(&mut rt, |s| !s.artwork.busy());
     assert_eq!(rt.state.artwork.preview().unwrap().width, 640);
     rt.click("apply-resize");
@@ -2282,6 +2396,8 @@ fn shared_album_artist_and_cover_survive_a_direct_album_save() -> anyhow::Result
     );
     wait(&mut rt, |s| !s.artwork.busy());
     rt.click("resize-art");
+    rt.frame(DT);
+    rt.click("art-stop-600");
     wait(&mut rt, |s| !s.artwork.busy());
     rt.click("apply-resize");
     wait(&mut rt, |s| !s.artwork.busy());

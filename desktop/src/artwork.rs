@@ -9,7 +9,7 @@ use dubplate_engine::{
     art::{Format, Picture, Thumbnail, Transform},
     media::Stamp,
 };
-use rune::{FileDialogOptions, Tx};
+use rune::{FileDialogOptions, TextEdit, Tx};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -54,11 +54,33 @@ impl Preview {
 
 type Import = Job<Result<(Picture, Target)>>;
 
+const DETAIL: u32 = 1600;
+const INITIAL_QUALITY: u8 = 84;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Control {
+    Edge,
+    Quality,
+    Divider,
+}
+
 /// A preview never enters history. Each change starts from the same
 /// source, and Apply uses the exact encoded bytes shown by this worker.
 pub struct Adjustment {
     pub source: Picture,
-    pub options: Transform,
+    pub original: Cover,
+    pub format: Format,
+    pub convert: bool,
+    pub compare: bool,
+    pub zoom: bool,
+    pub divider: u32,
+    pub edge: u32,
+    pub quality: u8,
+    pub edge_text: TextEdit,
+    pub quality_text: TextEdit,
+    explicit_quality: bool,
+    detail: Option<Job<Result<Thumbnail>>>,
+    pub previous: Option<Cover>,
     pub output: Option<(Picture, Cover)>,
     pub error: Option<String>,
     job: Option<Job<Result<(Picture, Thumbnail)>>>,
@@ -68,17 +90,47 @@ pub struct Adjustment {
 }
 
 impl Adjustment {
-    pub fn jpeg(&self) -> bool {
-        match self.options.format {
-            Format::Original => self.source.format().ok() == Some(Format::Jpeg),
-            format => format == Format::Jpeg,
+    pub fn longest(&self) -> u32 {
+        self.original.width.max(self.original.height)
+    }
+
+    pub fn range(&self, control: Control) -> (u32, u32, u32) {
+        match control {
+            Control::Edge => (
+                32.min(self.longest()),
+                self.edge.min(4096),
+                self.longest().min(4096),
+            ),
+            Control::Quality => (1, self.quality.into(), 100),
+            Control::Divider => (0, self.divider, 100),
         }
     }
 
+    pub fn options(&self) -> Transform {
+        // A fitting JPEG stays byte-for-byte intact until the user actually
+        // adjusts quality. Keep the chosen quality across format switches.
+        let encode = self.explicit_quality
+            || self.edge < self.longest()
+            || self.source.format().ok() != Some(Format::Jpeg);
+        Transform {
+            format: self.format,
+            longest_edge: (self.edge < self.longest()).then_some(self.edge),
+            jpeg_quality: (self.format == Format::Jpeg && encode).then_some(self.quality),
+        }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.edge_text.text.parse::<u32>() != Ok(self.edge)
+            || (self.format == Format::Jpeg
+                && self.quality_text.text.parse::<u8>() != Ok(self.quality))
+    }
+
     pub fn changed(&self) -> bool {
-        self.output.as_ref().is_some_and(|(pic, _)| {
-            !Arc::ptr_eq(&pic.data, &self.source.data) || pic.mime != self.source.mime
-        })
+        self.convert
+            && !self.editing()
+            && self.output.as_ref().is_some_and(|(pic, _)| {
+                !Arc::ptr_eq(&pic.data, &self.source.data) || pic.mime != self.source.mime
+            })
     }
 
     fn current(&self, s: &State) -> bool {
@@ -137,7 +189,10 @@ impl Artwork {
     }
     pub fn busy(&self) -> bool {
         self.pending()
-            || self.adjustment.as_ref().is_some_and(|a| a.job.is_some())
+            || self
+                .adjustment
+                .as_ref()
+                .is_some_and(|a| a.job.is_some() || a.detail.is_some())
             || self.export.is_some()
             || self.front.thumb.is_some()
             || self.other.thumb.is_some()
@@ -281,37 +336,141 @@ impl State {
                 return;
             }
         };
+        let Some(original) = self.artwork.preview().cloned() else {
+            return;
+        };
+        let edge = original.width.max(original.height).min(1200);
         self.artwork.adjustment = Some(Adjustment {
             source: pic,
+            original,
             targets,
             active: self.library.active,
             revision: self.editor.revision,
-            options: Transform::default(),
+            format: Format::Jpeg,
+            edge,
+            quality: INITIAL_QUALITY,
+            edge_text: TextEdit::new(edge.to_string()),
+            quality_text: TextEdit::new(INITIAL_QUALITY.to_string()),
+            explicit_quality: false,
+            convert: true,
+            compare: false,
+            zoom: false,
+            divider: 50,
+            detail: None,
+            previous: None,
             output: None,
             error: None,
             job: None,
         });
-        self.adjust_picture(|o| o.longest_edge = Some(600));
+        self.render_picture();
         tx.scroll_to_instant("inspector", 0., 0.);
     }
 
-    pub fn adjust_picture(&mut self, change: impl FnOnce(&mut Transform)) {
+    pub fn compare_artwork(&mut self) {
         let Some(a) = &mut self.artwork.adjustment else {
             return;
         };
-        let old = a.options;
-        change(&mut a.options);
-        if a.options == old {
-            return;
+        a.compare = !a.compare;
+        let (w, h) = a.original.pixels.size();
+        let side = a.longest().min(DETAIL);
+        if a.compare && w.max(h) != side && a.detail.is_none() {
+            let source = a.source.clone();
+            a.detail = Some(Job::launch(Lane::Artwork, &self.wake, move |out| {
+                out.send(source.thumbnail(side));
+            }));
         }
-        a.output = None;
+    }
+
+    pub fn cancel_adjustment(&mut self) {
+        if let Some(a) = &mut self.artwork.adjustment
+            && a.compare
+            && a.convert
+        {
+            a.compare = false;
+        } else {
+            self.artwork.adjustment = None;
+        }
+    }
+
+    pub fn adjust_picture(&mut self, change: impl FnOnce(&mut Adjustment)) {
+        let Some(a) = &mut self.artwork.adjustment else {
+            return;
+        };
+        let old = a.options();
+        change(a);
+        if a.options() != old {
+            self.render_picture();
+        }
+    }
+
+    pub fn set_art_control(&mut self, control: Control, value: u32) {
+        self.adjust_picture(|a| {
+            let (min, _, max) = a.range(control);
+            let n = value.clamp(min, max);
+            match control {
+                Control::Edge => {
+                    a.edge = if value == a.longest() { value } else { n };
+                    a.edge_text = TextEdit::new(a.edge.to_string());
+                }
+                Control::Quality => {
+                    a.explicit_quality = true;
+                    a.quality = n as u8;
+                    a.quality_text = TextEdit::new(n.to_string());
+                }
+                Control::Divider => a.divider = n,
+            }
+        });
+    }
+
+    pub fn finish_art_value(&mut self, control: Control) {
+        let Some(a) = &mut self.artwork.adjustment else {
+            return;
+        };
+        let (field, old) = match control {
+            Control::Edge => (&mut a.edge_text, a.edge),
+            Control::Quality => (&mut a.quality_text, u32::from(a.quality)),
+            Control::Divider => return,
+        };
+        let n = field.text.trim().parse().unwrap_or(old);
+        if n == old {
+            *field = TextEdit::new(old.to_string());
+        } else {
+            self.set_art_control(control, n);
+        }
+    }
+
+    fn render_picture(&mut self) {
+        let Some(a) = &mut self.artwork.adjustment else {
+            return;
+        };
+        if let Some((_, cover)) = a.output.take() {
+            a.previous = Some(cover);
+        }
         a.error = None;
         let source = a.source.clone();
-        let options = a.options;
+        let options = a.options();
+        if options.longest_edge.is_none()
+            && options.jpeg_quality.is_none()
+            && source.format().ok() == Some(options.format)
+            && matches!(
+                (source.mime.as_str(), options.format),
+                ("image/jpeg", Format::Jpeg) | ("image/png", Format::Png)
+            )
+        {
+            a.job = None;
+            a.previous = None;
+            a.output = Some((source, a.original.clone()));
+            return;
+        }
+        let side = a.edge.min(DETAIL);
         a.job = Some(Job::launch(Lane::Artwork, &self.wake, move |out| {
+            crate::jobs::debounce(75);
+            if out.cancel.cancelled() {
+                return;
+            }
             let result = source.transform(options).and_then(|picture| {
                 out.cancel.check()?;
-                let thumb = picture.thumbnail(720)?;
+                let thumb = picture.thumbnail(side)?;
                 Ok((picture, thumb))
             });
             out.send(result);
@@ -319,6 +478,14 @@ impl State {
     }
 
     pub fn apply_picture(&mut self) {
+        if !self
+            .artwork
+            .adjustment
+            .as_ref()
+            .is_some_and(Adjustment::changed)
+        {
+            return;
+        }
         let Some(a) = self.artwork.adjustment.take() else {
             return;
         };
@@ -326,9 +493,7 @@ impl State {
             self.status = "Artwork or selection changed. Preview again.".into();
             return;
         }
-        if a.changed()
-            && let Some((picture, _)) = a.output
-        {
+        if let Some((picture, _)) = a.output {
             self.set_picture(picture.kind, Some(picture));
         }
     }
@@ -371,7 +536,18 @@ impl State {
             changed = true;
         }
         if let Some(a) = &mut self.artwork.adjustment {
+            // The regular preview remains available if a larger decode fails.
+            for thumb in Job::drain(&mut a.detail, 2).into_iter().flatten() {
+                a.original = Cover::decode(thumb, 1);
+                if let Some((pic, cover)) = &mut a.output
+                    && Arc::ptr_eq(&pic.data, &a.source.data)
+                {
+                    *cover = a.original.clone();
+                }
+                changed = true;
+            }
             for result in Job::drain(&mut a.job, 2) {
+                a.previous = None;
                 match result {
                     Ok((pic, thumb)) => a.output = Some((pic, Cover::decode(thumb, 1))),
                     Err(error) => a.error = Some(format!("{error:#}")),

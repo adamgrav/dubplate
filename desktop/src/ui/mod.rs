@@ -11,6 +11,7 @@ use std::borrow::Cow;
 pub const TOOLBAR_HEIGHT: f32 = 59.;
 const PAGE_HEADER_HEIGHT: f32 = 76.;
 pub const ROW_HEIGHT: f32 = 32.;
+mod art;
 mod batch;
 mod chart;
 mod drafts;
@@ -1149,7 +1150,16 @@ fn page(s: &State, cx: &mut Cx<State>) -> El {
         .grow(1.)
         .min_w(0.)
         .clip_rounded(0.);
-    if s.layout != Layout::Spectrum {
+    let comparison = s.artwork.adjustment.as_ref().filter(|a| {
+        right > 0.
+            && a.compare
+            && a.convert
+            && !s.batch.active
+            && s.editor.tab == crate::editor::Tab::Artwork
+    });
+    if let Some(a) = comparison {
+        center = center.child(art::comparison(a, p, width, body_height));
+    } else if s.layout != Layout::Spectrum {
         let rows = table(s, p, width);
         if s.layout == Layout::Table {
             center = center.child(rows.grow(1.))
@@ -1175,7 +1185,7 @@ fn page(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.batch.active {
         center = center.child(batch::view(s, p));
-    } else if s.layout != Layout::Table {
+    } else if comparison.is_none() && s.layout != Layout::Table {
         center = center.child(chart::view(
             s,
             p,
@@ -1192,7 +1202,7 @@ fn page(s: &State, cx: &mut Cx<State>) -> El {
     if right > 0. {
         body = body
             .child(splitter(p, false))
-            .child(tags::view(s, p, right));
+            .child(tags::view(s, p, right, body_height));
     }
     col()
         .key("window")

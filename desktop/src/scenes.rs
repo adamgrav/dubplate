@@ -19,6 +19,7 @@ pub const ALL: &[Scene] = &[
     ("table", table),
     ("artwork", artwork),
     ("art-preview", art_preview),
+    ("art-split", art_split),
     ("fields", fields),
     ("batch-art", batch_art),
     ("rename", rename),
@@ -248,12 +249,15 @@ fn art_preview(s: &mut State) {
     artwork(s);
     let front = s.pictures().into_iter().find(|p| p.kind == 3).unwrap();
     s.resize_picture(front, &mut rune::Tx::default());
-    s.adjust_picture(|o| {
-        o.format = dubplate_engine::art::Format::Jpeg;
-        o.jpeg_quality = Some(84);
-    });
+    s.set_art_control(crate::artwork::Control::Edge, 600);
     settle(s);
     assert!(s.artwork.adjustment.as_ref().unwrap().changed());
+}
+
+fn art_split(s: &mut State) {
+    art_preview(s);
+    s.compare_artwork();
+    settle(s);
 }
 
 fn batch_art(s: &mut State) {
